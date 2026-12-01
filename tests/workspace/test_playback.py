@@ -1070,6 +1070,52 @@ def gated_voutput(gate: threading.Event, length: int = 30) -> VideoOutput:
     return voutput
 
 
+def per_frame_gated_voutput(gates: list[threading.Event]) -> VideoOutput:
+    """A video output whose frame `n` is rendered only once `gates[n]` is set."""
+    base = make_clip(length=len(gates))
+
+    def select(n: int) -> vs.VideoNode:
+        gates[n].wait(10)
+        return base
+
+    clip = base.std.FrameEval(select)
+    voutput = VideoOutput(vs.VideoOutputTuple(clip, None, 0), 0, Packer())
+    voutput.prepared_clip = voutput.packer.pack_clip(clip, None)
+    return voutput
+
+
+@pytest.mark.parametrize(
+    ("step", "expected"),
+    [
+        pytest.param(lambda manager: manager.seek_frame(1), [1, 2, 3], id="frame"),
+        pytest.param(lambda manager: manager.seek_to_neighbor(range(0, 30, 5), forward=True), [5, 10, 15], id="notch"),
+    ],
+)
+def test_repeated_steps_while_a_frame_renders_show_every_step_in_order(
+    playback_manager_setup: PlaybackManagerSetup,
+    use_voutput: Callable[[VideoOutput], VideoOutput],
+    qtbot: QtBot,
+    step: Callable[[PlaybackManager], None],
+    expected: list[int],
+) -> None:
+    manager, _, _, _, _, _ = playback_manager_setup
+    gates = [threading.Event() for _ in range(30)]
+    use_voutput(per_frame_gated_voutput(gates))
+    frames = record_frames(manager)
+
+    for _ in range(4):
+        step(manager)
+    gates[expected[0]].set()
+    qtbot.waitUntil(lambda: frames == expected[:1] and not manager.has_pending_frame, timeout=5000)
+    step(manager)
+    for gate in gates:
+        gate.set()
+    qtbot.waitUntil(lambda: not manager.has_pending_frame and not manager.is_rendering, timeout=5000)
+
+    assert frames == expected
+    assert manager.state.current_frame == expected[-1]
+
+
 def test_a_render_replaced_by_a_tab_change_does_not_reach_the_view(
     playback_manager_setup: PlaybackManagerSetup,
     use_voutput: Callable[[VideoOutput], VideoOutput],

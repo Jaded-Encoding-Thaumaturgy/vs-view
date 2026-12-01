@@ -216,7 +216,7 @@ class PlaybackManager(QObject):
         self.state.video_timer.timeout.connect(self._play_next_frame)
         self.state.audio_timer.timeout.connect(self._play_next_audio_frame)
 
-        self._timeline_rendering = False
+        self._rendering_frame: Frame | None = None
         self._pending_frame: Frame | None = None
 
         self._render_epoch = 0
@@ -231,7 +231,7 @@ class PlaybackManager(QObject):
     @property
     def is_rendering(self) -> bool:
         """Check whether a timeline frame render request is currently in-flight."""
-        return self._timeline_rendering
+        return self._rendering_frame is not None
 
     @property
     def is_idle(self) -> bool:
@@ -242,16 +242,24 @@ class PlaybackManager(QObject):
     def _env(self) -> ManagedEnvironment:
         return self._get_env()
 
+    @property
+    def _seek_base(self) -> int:
+        return self._rendering_frame if self._rendering_frame is not None else self.state.current_frame
+
+    @property
+    def _step_queued(self) -> bool:
+        return self._pending_frame is not None
+
     def render_pending_frame(self) -> None:
         """Dispatch rendering for the current pending coalesced frame, if one exists."""
         if self._pending_frame is None:
-            self._timeline_rendering = False
+            self._rendering_frame = None
             return
 
         frame = self._pending_frame
 
         self._pending_frame = None
-        self._timeline_rendering = True
+        self._rendering_frame = frame
 
         @run_in_loop(return_future=False)
         def on_render_complete(f: Future[int]) -> None:
@@ -381,13 +389,14 @@ class PlaybackManager(QObject):
     @Slot(int)
     def seek_frame(self, delta: int) -> None:
         """Seek by a relative number of frames."""
-        if not (voutput := self._outputs_manager.current_voutput):
+        if not self._outputs_manager.current_voutput:
             logger.warning("No current video output, ignoring seek")
             return
 
-        base = self._pending_frame if self._pending_frame is not None else self.state.current_frame
-        target = Frame(clamp(base + delta, 0, voutput.vs_output.clip.num_frames - 1))
-        self.seek_to_frame_coalesced(target)
+        if self._step_queued:
+            return
+
+        self.seek_to_frame_coalesced(Frame(self._seek_base + delta))
 
     def seek_to_neighbor(self, points: Iterable[int], *, forward: bool) -> None:
         """
@@ -399,8 +408,11 @@ class PlaybackManager(QObject):
             logger.warning("No current video output, ignoring seek")
             return
 
+        if self._step_queued:
+            return
+
         num_frames = voutput.vs_output.clip.num_frames
-        base = self._pending_frame if self._pending_frame is not None else self.state.current_frame
+        base = self._seek_base
 
         if forward:
             target = min((p for p in points if base < p < num_frames), default=None)
@@ -418,9 +430,14 @@ class PlaybackManager(QObject):
     def seek_to_frame_coalesced(self, frame: Frame) -> None:
         """Seek to a frame using single-in-flight coalescing to avoid flooding render threads."""
         self.stop()
+
+        # Relative seeks step from the pending frame, so it must be a real frame of the clip
+        if voutput := self._outputs_manager.current_voutput:
+            frame = Frame(clamp(frame, 0, voutput.vs_output.clip.num_frames - 1))
+
         self._pending_frame = frame
 
-        if not self._timeline_rendering:
+        if self._rendering_frame is None:
             self.render_pending_frame()
 
     @Slot()
@@ -470,7 +487,7 @@ class PlaybackManager(QObject):
         self.timelineCursorChanged.emit(n)
 
     def _begin_playback(self, play_range: range | None = None, loop: bool = False) -> None:
-        if self._timeline_rendering:
+        if self._rendering_frame is not None:
             self._tbar.playback_container.play_pause_btn.setChecked(False)
             return
 
