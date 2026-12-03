@@ -6,7 +6,7 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from random import random
 from types import MethodType
-from typing import TYPE_CHECKING, Any, override
+from typing import TYPE_CHECKING
 
 from PySide6.QtGui import QColor
 
@@ -14,25 +14,24 @@ if TYPE_CHECKING:
     from .api import Parser
 
 
-class ColorGenerator(Generator[QColor, QColor | None]):
+GOLDEN_RATIO_CONJUGATE = 0.618033988749895
+
+
+class ColorGenerator:
     def __init__(self, hue: float | None = None) -> None:
-        self._hue = hue if hue is not None else random()
+        self._hue = random() if hue is None else hue
+        # Shared by the GUI thread and the background import worker.
         self._lock = threading.Lock()
-        self._golden_ratio_conjugate = 0.618033988749895
 
-    @override
-    def send(self, value: QColor | None) -> QColor:
+    def next_color(self) -> QColor:
         with self._lock:
-            if value is not None:
-                self._hue = value.hueF()
+            hue = self._hue
+            self._hue = (hue + GOLDEN_RATIO_CONJUGATE) % 1.0
+        return QColor.fromHsvF(hue, 0.5, 0.55)
 
-            res = QColor.fromHsvF(self._hue, 0.5, 0.55)
-            self._hue = (self._hue + self._golden_ratio_conjugate) % 1.0
-            return res
-
-    @override
-    def throw(self, exc: BaseException, /, *_: Any) -> QColor:  # pyrefly: ignore[bad-override]
-        raise exc
+    def continue_from(self, color: QColor) -> None:
+        with self._lock:
+            self._hue = (color.hueF() + GOLDEN_RATIO_CONJUGATE) % 1.0
 
 
 def color_from_name(name: str) -> QColor:
@@ -40,8 +39,8 @@ def color_from_name(name: str) -> QColor:
 
 
 @contextmanager
-def monkey_patch_parser(parser: Parser, color_gen: Generator[QColor, QColor | None]) -> Generator[None]:
-    setattr(parser, "get_color", MethodType(lambda _: next(color_gen), parser))
+def monkey_patch_parser(parser: Parser, color_gen: ColorGenerator) -> Generator[None]:
+    setattr(parser, "get_color", MethodType(lambda _: color_gen.next_color(), parser))
 
     try:
         yield

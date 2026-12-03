@@ -428,12 +428,10 @@ class SceningPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         )
 
     def load_settings(self) -> None:
-        self._color_gen = ColorGenerator(None)
+        self._color_gen = ColorGenerator()
 
-        # Set the next color based on the last scene
         if scenes := self.settings.local_.scenes:
-            next(self._color_gen)
-            self._color_gen.send(scenes[-1].color)
+            self._color_gen.continue_from(scenes[-1].color)
 
         self._counter = count(len(scenes) + 1)
 
@@ -472,7 +470,7 @@ class SceningPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
 
     @Slot()
     def on_new_scene(self) -> None:
-        new_scene = SceneRow(color=next(self._color_gen), name=f"New Scene {str(next(self._counter)).zfill(2)}")
+        new_scene = SceneRow(color=self._color_gen.next_color(), name=f"New Scene {str(next(self._counter)).zfill(2)}")
 
         idx = self.scenes_model.add_scene(new_scene)
         self.scenes_view.scrollTo(idx)
@@ -874,7 +872,7 @@ class SceningPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
 
         copies = [
             SceneRow(
-                color=next(self._color_gen),
+                color=self._color_gen.next_color(),
                 name=f"{scene.name} (copy)",
                 checked_outputs=set(scene.checked_outputs),
                 ranges=[r.model_copy(update={"id": uuid4()}) for r in scene.ranges],
@@ -926,7 +924,7 @@ class SceningPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         self.settings.local_.scenes = scenes
 
         if scenes:
-            self._color_gen.send(scenes[-1].color)
+            self._color_gen.continue_from(scenes[-1].color)
 
     @Slot(object)
     def _refresh_scene_on_timeline(self, scene: SceneRow, *, update: bool = True) -> None:
