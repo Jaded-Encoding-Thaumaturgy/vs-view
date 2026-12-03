@@ -2,12 +2,24 @@ from __future__ import annotations
 
 import os
 import shutil
+import sys
+from collections.abc import Callable
 from datetime import timedelta
 from logging import getLogger
-from typing import Any, Self, overload
+from typing import Any, Protocol, Self, overload, runtime_checkable
 
 from jetpytools import SPath, cround
 from PySide6.QtCore import QTime
+
+if sys.version_info >= (3, 13):
+    from typing import TypeIs
+else:
+    from typing_extensions import TypeIs
+
+if sys.version_info >= (3, 15):
+    from typing import TypeForm
+else:
+    from typing_extensions import TypeForm
 
 logger = getLogger(__name__)
 
@@ -84,3 +96,12 @@ class VPath(SPath):
         from .app.utils import atomic_write
 
         atomic_write(self, *args, **kwargs)
+
+
+@runtime_checkable
+class PathLike(Protocol):
+    def __fspath__(self) -> str: ...
+
+
+def is_callable[F: Callable[..., Any]](func: object, t: TypeForm[F]) -> TypeIs[F]:
+    return callable(func)

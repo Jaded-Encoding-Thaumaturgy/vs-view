@@ -232,7 +232,7 @@ class SceneRow(UUIDModel):
     display: bool = True
     read_only: bool = Field(default=False, exclude=True)
 
-    ranges: list[RangeFrame | RangeTime] | list[RangeFrame] | list[RangeTime] = Field(default_factory=list)
+    ranges: list[RangeFrame | RangeTime] = Field(default_factory=list)
 
     @classmethod
     def from_script(cls, scene: ScriptScene, color: QColor) -> Self:

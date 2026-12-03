@@ -65,7 +65,7 @@ from ..app.views.components import (
 from ..app.views.video import BaseGraphicsView
 from ..app.workspace.callbacks import CallbackHandle
 from ..logging import get_console_level, setup_web_logger
-from ..types import Frame, Time
+from ..types import Frame, PathLike, Time, is_callable
 from ..vsenv import (
     from_thread,
     run_in_background,
@@ -141,6 +141,7 @@ __all__ = [
     "ObjectType",
     "OutputInfo",
     "Packer",
+    "PathLike",
     "PathListEdit",
     "PathListEditWidget",
     "PlainTextEdit",
@@ -179,6 +180,7 @@ __all__ = [
     "get_reload_count",
     "get_state",
     "hookimpl",
+    "is_callable",
     "is_preview",
     "is_reload",
     "load_icon",

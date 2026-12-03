@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Annotated, Any, override
 
 from cyclopts import App, CycloptsError, Group, Parameter, Token, config, validators
 from cyclopts.help import DefaultFormatter, HelpPanel, InlineText
+from cyclopts.help.protocols import ColumnSpecBuilder
 from cyclopts.help.silent import SILENT
 from cyclopts.help.specs import DefaultStyled, TableSpec, get_default_command_columns, get_default_parameter_columns
 
@@ -55,7 +56,7 @@ class CompactHelpFormatter(DefaultFormatter):
         columns = self.column_specs
         if columns is None:
             columns = get_default_command_columns if help_panel.format == "command" else get_default_parameter_columns
-        if callable(columns):
+        if isinstance(columns, ColumnSpecBuilder):
             columns = columns(console, options, help_panel.entries)
 
         table = (self.table_spec or TableSpec(padding=(0, 2, 0, 0))).build(columns, help_panel.entries)
@@ -370,12 +371,12 @@ def help(*command: Annotated[str, Parameter(show=False)]) -> None:
 
 @config_app.command(name="path")
 def config_path() -> None:
-    """
+    r"""
     Print to stdout the resolved configuration path and exit.
 
     Default base directory is:
 
-    - `%LOCALAPPDATA%\\vsview\\` on Windows,
+    - `%LOCALAPPDATA%\vsview\` on Windows,
     - `~/.config/vsview/` on Linux
     - `~/Library/Application Support/vsview/` on macOS.
     """
@@ -404,14 +405,14 @@ def config_help(*command: Annotated[str, Parameter(show=False)]) -> None:
 
 @settings_app.command(name="path")
 def settings_path() -> None:
-    """
+    r"""
     Print to stdout the resolved global_settings.json path and exit.
 
     The resolved path respects environment scoping if **--settings-env** is active.
 
     Default base directory is:
 
-    - `%LOCALAPPDATA%\\vsview\\` on Windows,
+    - `%LOCALAPPDATA%\vsview\` on Windows,
     - `~/.config/vsview/` on Linux
     - `~/Library/Application Support/vsview/` on macOS.
     """

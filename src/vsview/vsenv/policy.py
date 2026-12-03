@@ -112,7 +112,7 @@ def clear_environment(
 
     unset_environment()
 
-    menv = env.environment if isinstance(env, Script) else env
+    menv = env.environment if not isinstance(env, ManagedEnvironment) else env
 
     if menv.disposed:
         _logger.debug("VS environment already disposed, skipping clear")

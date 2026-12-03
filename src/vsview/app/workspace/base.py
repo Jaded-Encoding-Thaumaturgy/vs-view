@@ -227,7 +227,7 @@ class BaseWorkspace(QMainWindow):
 
         def dispose() -> None:
             wait(after)
-            self._before_disposal(target.environment if isinstance(target, Script) else target)
+            self._before_disposal(target.environment if not isinstance(target, ManagedEnvironment) else target)
             clear_environment(target)
 
         if not after or all(f.done() for f in after):

@@ -332,7 +332,12 @@ class IconReloadMixin:
         """
         Create a QAction with an icon and automatically register it for hot-reload when the icon is an IconName.
         """
-        act = QAction(parent or self, toolTip=tooltip, checkable=checkable, checked=checked)  # pyrefly: ignore[no-matching-overload]
+        act = QAction(
+            parent or self if isinstance(self, QObject) else None,
+            toolTip=tooltip,
+            checkable=checkable,
+            checked=checked,
+        )
 
         icon_size = icon_size or QSize(20, 20)
 

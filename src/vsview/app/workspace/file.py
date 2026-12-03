@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 from collections.abc import Callable, Sequence
 from concurrent.futures import Future
 from contextlib import suppress
@@ -19,7 +18,7 @@ from vsengine.futures import UnifiedFuture
 
 from ...api._helpers import output_metadata
 from ...assets import IconName
-from ...types import Time
+from ...types import PathLike, Time
 from ...vsenv import run_in_loop
 from ..settings import SettingsManager
 from ..settings.models import LocalSettings
@@ -69,7 +68,7 @@ def requires_content[W: BaseGenericFileWorkspace[Any], **P, R0, R1](
     return decorator if func is None else decorator(func)
 
 
-class BaseGenericFileWorkspace[PathLike: os.PathLike[str]](LoaderWorkspace[PathLike]):
+class BaseGenericFileWorkspace[PathLikeT: PathLike](LoaderWorkspace[PathLikeT]):
     """A base workspace for managing and viewing files."""
 
     class FileFilter(NamedTuple):
@@ -220,7 +219,7 @@ class BaseGenericFileWorkspace[PathLike: os.PathLike[str]](LoaderWorkspace[PathL
     @override
     def load_content(
         self,
-        content: PathLike,
+        content: PathLikeT,
         /,
         frame: int | None = None,
         time: float | None = None,

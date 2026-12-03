@@ -9,8 +9,10 @@ from dataclasses import dataclass
 from logging import DEBUG, getLogger
 from typing import Any, override
 
-from jetpytools import Singleton, flatten, inject_self
+from jetpytools import CustomTypeError, Singleton, flatten, inject_self
 from vapoursynth import RawFrame
+
+from vsview.api import is_callable
 
 logger = getLogger(__name__)
 
@@ -33,9 +35,9 @@ class FormatterProperty:
 
     def format_value(self, value: Any) -> str:
         try:
-            if callable(self.value_formatter):
+            if is_callable(self.value_formatter, Callable[[Any], str]):
                 if not isinstance(res := self.value_formatter(value), str):
-                    raise TypeError(f"The formatter returned {type(res).__name__}, expected str")
+                    raise CustomTypeError(f"The formatter returned {type(res).__name__}, expected str")
                 return res
 
             # Dictionary lookup (for enums)

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import inspect
-import sys
 from abc import ABC, ABCMeta, abstractmethod
 from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
@@ -9,7 +8,7 @@ from dataclasses import KW_ONLY, dataclass, field
 from functools import cache, wraps
 from itertools import chain
 from logging import getLogger
-from typing import TYPE_CHECKING, Any, Concatenate, Final, get_args, get_origin, override
+from typing import TYPE_CHECKING, Any, Concatenate, Final, TypeGuard, get_args, get_origin, override
 
 from jetpytools import CustomTypeError, SupportsRichComparison
 from pydantic import TypeAdapter, ValidationError
@@ -26,6 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ...types import is_callable
 from ..utils import get_all_original_bases
 from .secrets import SecretsManager
 from .widgets import (
@@ -36,11 +36,6 @@ from .widgets import (
     LoginCredentialsInput,
     PathListEditWidget,
 )
-
-if sys.version_info >= (3, 13):
-    from typing import TypeIs
-else:
-    from typing_extensions import TypeIs
 
 logger = getLogger(__name__)
 
@@ -117,7 +112,7 @@ class WidgetMetadata[W: QWidget](ABC, metaclass=WidgetMetadataMeta):
         """Get the current value from the widget."""
 
     @contextmanager
-    def apply_transform(self, value: Any, transform: Callable[[Any], Any] | None) -> Generator[Any]:
+    def apply_transform[T0, T1](self, value: T0, transform: Callable[[T0], T1] | None) -> Generator[T0 | T1]:
         if transform:
             try:
                 yield transform(value)
@@ -424,10 +419,10 @@ class Dropdown(WidgetMetadataWithDependency[QComboBox]):
 
         sig = inspect.signature(self.items)
 
-        def is_callable_0_param[R](cb: Callable[..., R]) -> TypeIs[Callable[[], R]]:
+        def is_callable_0_param[R](cb: Callable[..., R]) -> TypeGuard[Callable[[], R]]:
             return len(sig.parameters) == 0
 
-        def is_callable_1_param[R](cb: Callable[..., R]) -> TypeIs[Callable[[Any], R]]:
+        def is_callable_1_param[R](cb: Callable[..., R]) -> TypeGuard[Callable[[Any], R]]:
             return len(sig.parameters) == 1
 
         if self.depends_on is None and is_callable_0_param(self.items):
@@ -602,8 +597,12 @@ class ListEdit[T: SupportsRichComparison](WidgetMetadata[ListEditWidget[T]]):
 
     @override
     def create_widget(self, parent: QWidget | None = None) -> ListEditWidget[T]:
-        default_val = self.default_value() if callable(self.default_value) else self.default_value
-        resolved_items = self.items() if callable(self.items) else self.items
+        default_val = (
+            self.default_value()
+            if is_callable(self.default_value, Callable[[], T | Sequence[T]])
+            else self.default_value
+        )
+        resolved_items = self.items() if is_callable(self.items, Callable[[], Sequence[tuple[str, T]]]) else self.items
         return ListEditWidget(
             self.value_type,
             parent,

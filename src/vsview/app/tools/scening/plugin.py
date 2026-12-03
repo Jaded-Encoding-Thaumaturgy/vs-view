@@ -538,7 +538,7 @@ class SceningPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
                 try:
                     with pfile.open("rb") as f:
                         result = parser.parse(f, pfile.stem, src_fps)
-                    parsed = result if isinstance(result, Sequence) else [result]
+                    parsed = result if not isinstance(result, SceneRow) else [result]
                     for p in parsed:
                         if isinstance(parser, AssParser):
                             AssParser.snap_to_frames(p, v)

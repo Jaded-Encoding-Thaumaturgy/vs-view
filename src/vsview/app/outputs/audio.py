@@ -362,7 +362,8 @@ class AudioSink(QAudioSink):
         super().__init__(format)
         self.ready = False
         # Move the sink to the main thread so it can be controlled from LoaderWorkspace._stop_audio
-        self.moveToThread(QApplication.instance().thread())  # pyrefly: ignore[missing-attribute]
+        if app := QApplication.instance():
+            self.moveToThread(app.thread())
 
     @override
     def setVolume(self, volume: float) -> None:

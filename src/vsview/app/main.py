@@ -64,6 +64,7 @@ from vsengine import UnifiedFuture
 from vsengine.loops import set_loop
 
 from ..assets import app_icon, load_fonts
+from ..types import PathLike
 from ..vsenv import QtEventLoop, get_policy, unregister_policy
 from .cache.session import close_session
 from .garbage import GarbageCollector
@@ -621,10 +622,11 @@ class MainWindow(QMainWindow):
     def _on_open_settings(self) -> None:
         # Get current workspace's script path if available
         dialog = SettingsDialog(
-            wk.content
+            content
             if isinstance((wk := self.stack.currentWidget()), BaseGenericFileWorkspace)
             and hasattr(wk, "content")
-            and Path(wk.content).exists()
+            and isinstance(content := wk.content, PathLike)
+            and Path(content).exists()
             else None,
             self,
         )

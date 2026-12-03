@@ -279,7 +279,7 @@ class BaseWebEnginePage(QWebEnginePage):
 
 
 class BaseWebEngineView[BridgeT: BaseWebChannelBridge[Any, Any]](QWebEngineView, Disposable):
-    _bridge_cls: ClassVar[type[BaseWebChannelBridge[Any, Any]]]
+    _bridge_cls: ClassVar[type[Any]]
     logger_name: ClassVar[str] = "vsview_web_js"
 
     bridge: BridgeT
@@ -305,7 +305,7 @@ class BaseWebEngineView[BridgeT: BaseWebChannelBridge[Any, Any]](QWebEngineView,
             )
         )
 
-        self.bridge = self._bridge_cls(self)  # pyrefly: ignore[bad-assignment]
+        self.bridge: BridgeT = self._bridge_cls(self)
         self._disposed = False
 
         channel = QWebChannel(self, propertyUpdateInterval=-1)

@@ -105,8 +105,9 @@ class GlobalConsoleHub(Singleton):
     @inject_self.property
     def target_width(self) -> int:
         with self._lock:
-            if (target_bridge := EXECUTION_BRIDGE.get()) in self._bridge_widths:
-                return self._bridge_widths[target_bridge]
+            bridge = EXECUTION_BRIDGE.get()
+            if bridge is not None and (width := self._bridge_widths.get(bridge)) is not None:
+                return width
 
             for bridge in self._bridges:
                 if bridge in self._bridge_widths:
