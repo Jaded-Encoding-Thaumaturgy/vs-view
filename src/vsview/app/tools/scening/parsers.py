@@ -9,7 +9,7 @@ from logging import getLogger
 from math import ceil
 from typing import Any, BinaryIO, override
 
-from jetpytools import fallback, to_arr
+from jetpytools import fallback
 
 from vsview.api import VideoOutputProxy
 
@@ -45,7 +45,8 @@ class AssParser(Parser):
     @staticmethod
     def snap_to_frames(parsed: SceneRow | Sequence[SceneRow], v: VideoOutputProxy) -> None:
         """Move the ranges of parsed ASS scenes onto the frames of a video output."""
-        for scene in to_arr(parsed):
+        # SceneRow is iterable over its fields, so jetpytools.to_arr would split one scene into (name, value) tuples.
+        for scene in [parsed] if isinstance(parsed, SceneRow) else parsed:
             for r in scene.ranges:
                 if not isinstance(r, RangeTime):
                     continue
