@@ -158,12 +158,12 @@ class Notch[T: (Time, Frame)]:
             painter.drawLine(self.line)
 
 
-class CustomNotch[T: (Time, Frame)](Notch[T]):
+class CustomNotch(Notch[Time | Frame]):
     def __init__(
         self,
         id: Hashable,
-        data: T,
-        end_data: T | None = None,
+        data: Time | Frame,
+        end_data: Time | Frame | None = None,
         color: Qt.GlobalColor | QColor | QRgba64 | str | int | None = None,
         line: QLineF | None = None,
         end_line: QLineF | None = None,
@@ -188,12 +188,12 @@ class CustomNotch[T: (Time, Frame)](Notch[T]):
 class NotchSpans:
     """The custom notches of one provider, sorted by their left edge, for x-range queries."""
 
-    def __init__(self, source: set[CustomNotch[Any]], version: int) -> None:
+    def __init__(self, source: set[CustomNotch], version: int) -> None:
         self.source = source
         self.version = version
         self.size = len(source)
 
-        entries = list[tuple[float, float, CustomNotch[Any]]]()
+        entries = list[tuple[float, float, CustomNotch]]()
         for notch in source:
             x1 = notch.line.x1()
             x2 = notch.end_line.x1() if notch.end_line is not None else x1
@@ -207,10 +207,10 @@ class NotchSpans:
 
         self.max_width = max((right - left for left, right, _ in entries), default=0.0)
 
-    def is_current(self, source: set[CustomNotch[Any]], version: int) -> bool:
+    def is_current(self, source: set[CustomNotch], version: int) -> bool:
         return self.source is source and self.version == version and self.size == len(source)
 
-    def overlapping(self, left: float, right: float) -> list[CustomNotch[Any]]:
+    def overlapping(self, left: float, right: float) -> list[CustomNotch]:
         start = bisect_left(self.lefts, left - self.max_width)
         end = bisect_right(self.lefts, right)
         return [
@@ -659,7 +659,7 @@ class Timeline(QWidget):
         self._total_frames: int = 0
         self._cum_durations: Sequence[Time] | None = None
 
-        self.custom_notches = dict[str, set[CustomNotch[Any]]]()
+        self.custom_notches = dict[str, set[CustomNotch]]()
         self._notches_version = 0
         self._notch_spans = dict[str, NotchSpans]()
 
@@ -1278,7 +1278,7 @@ class Timeline(QWidget):
             end_line = None
 
         self.custom_notches.setdefault(key, set()).add(
-            CustomNotch(  # pyrefly: ignore[bad-specialization]
+            CustomNotch(
                 id or complex_hash.hash(key, data, end_data),
                 data,  # pyright: ignore[reportArgumentType]
                 end_data,  # pyright: ignore[reportArgumentType]
@@ -1296,11 +1296,7 @@ class Timeline(QWidget):
         self, key: str, data: Frame | Time, end_data: Frame | Time | None = None, id: Hashable | None = None
     ) -> None:
         self.custom_notches.get(key, set()).discard(
-            CustomNotch(  # pyrefly: ignore[bad-specialization]
-                id or complex_hash.hash(key, data, end_data),
-                data,  # pyright: ignore[reportArgumentType]
-                end_data,  # pyright: ignore[reportArgumentType]
-            )
+            CustomNotch(id or complex_hash.hash(key, data, end_data), data, end_data)
         )
         self._notches_version += 1
 
@@ -1397,7 +1393,7 @@ class Timeline(QWidget):
             if not starts_only and notch.end_data is not None:
                 yield notch.end_data
 
-    def custom_notches_in_range(self, left: float, right: float) -> Iterator[CustomNotch[Any]]:
+    def custom_notches_in_range(self, left: float, right: float) -> Iterator[CustomNotch]:
         for key in self._notch_spans.keys() - self.custom_notches.keys():
             del self._notch_spans[key]
 
