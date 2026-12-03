@@ -95,7 +95,7 @@ class FramePropsViewMixin:
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
 
-    def get_row_data(self: FramePropsTreeView | FramePropsTableView, index: QModelIndex) -> RowData:  # type: ignore[misc]
+    def get_row_data(self: FramePropsTreeView | FramePropsTableView, index: QModelIndex) -> RowData:
         model = self.model()
         row = index.row()
         parent = index.parent()
@@ -109,7 +109,7 @@ class FramePropsViewMixin:
         return RowData(raw_key, raw_value)
 
     @Slot(QPoint)
-    def _show_context_menu(self: FramePropsTreeView | FramePropsTableView, pos: QPoint) -> None:  # type: ignore[misc]
+    def _show_context_menu(self: FramePropsTreeView | FramePropsTableView, pos: QPoint) -> None:
         if not (index := self.indexAt(pos)).isValid():
             return
 
@@ -136,7 +136,7 @@ class FramePropsViewMixin:
             menu.addSeparator()
 
         copy_key_action = QAction("Copy Key", self)
-        copy_key_action.triggered.connect(lambda: self._copy_to_clipboard(str(data.raw_key), "key"))
+        copy_key_action.triggered.connect(lambda: self._copy_to_clipboard(data.raw_key, "key"))
         menu.addAction(copy_key_action)
 
         copy_row_action = QAction("Copy as Key=Value", self)
@@ -151,7 +151,7 @@ class FramePropsViewMixin:
 
         menu.exec(self.viewport().mapToGlobal(pos))
 
-    def _copy_to_clipboard(self: FramePropsTreeView | FramePropsTableView, text: str, description: str) -> None:  # type: ignore[misc]
+    def _copy_to_clipboard(self: FramePropsTreeView | FramePropsTableView, text: str, description: str) -> None:
         QApplication.clipboard().setText(text)
 
         logger.debug("Copied %s: %r", description, text)
@@ -390,8 +390,8 @@ class FramePropsTreeView(QTreeView, FramePropsViewMixin):
                 continue
             visible_children = 0
             for child_row in range(cat_item.rowCount()):
-                child_key = str(cat_item.child(child_row, 0).text() or "").lower()
-                child_val = str(cat_item.child(child_row, 1).text() or "").lower()
+                child_key = (cat_item.child(child_row, 0).text() or "").lower()
+                child_val = (cat_item.child(child_row, 1).text() or "").lower()
                 hide = bool(query and query not in child_key and query not in child_val)
                 self.setRowHidden(child_row, cat_index, hide)
                 if not hide:
@@ -510,8 +510,8 @@ class FramePropPreviewGraphicsView(BaseGraphicsView):
                     with packed_clip.get_frame(0) as packed:
                         return self._packer.frame_to_qimage(packed)
 
-        return QImage(
-            get_plane_buffer(frame, 0),  # type: ignore[call-overload]
+        return QImage(  # pyrefly: ignore[no-matching-overload]
+            get_plane_buffer(frame, 0),
             frame.width,
             frame.height,
             frame.get_stride(0),

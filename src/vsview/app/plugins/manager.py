@@ -65,7 +65,7 @@ def ensure_loaded[T: PluginManager, **P, R](
     def decorator(func: Callable[Concatenate[T, P], R]) -> Callable[Concatenate[T, P], R]:
         @wraps(func)
         def wrapper(self: T, *args: P.args, **kwargs: P.kwargs) -> R:
-            if action == "wait" and not self.loaded:
+            if action == "wait" and not self.loaded:  # pyrefly: ignore[bad-argument-type]
                 self.load()
                 self.wait_for_loaded()
             elif action == "entrypoints" and not self._entry_points_loaded:

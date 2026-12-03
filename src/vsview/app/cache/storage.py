@@ -344,14 +344,14 @@ def _get_plane_heights(height: int, subsampling_h: int, num_planes: int) -> list
 def _plain_prop_value(value: Any) -> int | float | str | bytes | None:
     """Return `value` as its exact built-in type, or None when a frame file can't store it."""
     if isinstance(value, int):
-        return int(value)
+        return int(value)  # pyrefly: ignore[unnecessary-type-conversion]
     if isinstance(value, float):
         return float(value)
     if isinstance(value, str):
         # `str()` would give "Class.MEMBER" for a str-based enum.
         return str.__str__(value)
     if isinstance(value, bytes):
-        return bytes(value)
+        return bytes(value)  # pyrefly: ignore[unnecessary-type-conversion]
     return None
 
 

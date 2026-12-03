@@ -863,7 +863,7 @@ def pixmap_data_uri(pixmap: QPixmap) -> str:
     with open_qbuffer() as buffer:
         pixmap.save(buffer, "PNG", 100)
 
-    b64_str = str(buffer.data().toBase64(), "ascii")  # type: ignore[call-overload]
+    b64_str = str(buffer.data().toBase64(), "ascii")  # pyrefly: ignore[bad-argument-type]
 
     return f"data:image/png;base64,{b64_str}"
 
@@ -1747,8 +1747,8 @@ class ProbabilityCurveWidget(QWidget):
             screen_geo = screen.availableGeometry()
             if x + popup_w > screen_geo.right():
                 x = global_pos.x() - popup_w - 12
-            x = int(clamp(x, screen_geo.left() + 5, screen_geo.right() - popup_w - 5))
-            y = int(clamp(y, screen_geo.top() + 5, screen_geo.bottom() - popup_h - 5))
+            x = clamp(x, screen_geo.left() + 5, screen_geo.right() - popup_w - 5)
+            y = clamp(y, screen_geo.top() + 5, screen_geo.bottom() - popup_h - 5)
 
         popup.move(x, y)
         popup.show()

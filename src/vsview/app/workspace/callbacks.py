@@ -43,7 +43,7 @@ class CallbackRegistry:
         with self._lock:
             if key in self._callbacks:
                 return CallbackHandle(remove)
-            self._callbacks[key] = partial(cb, *args, **kwargs) if args or kwargs else cb
+            self._callbacks[key] = partial(cb, *args, **kwargs) if args or kwargs else cb  # pyrefly: ignore[unsupported-operation]
 
         if isinstance(owner := getattr(cb, "__self__", None), QObject):
             owner.destroyed.connect(remove)

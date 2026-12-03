@@ -8,10 +8,10 @@
 import pathlib
 import sys
 
-import qdarkstyle  # type: ignore
+import qdarkstyle  # pyrefly: ignore[missing-import]
 from PySide6.QtWidgets import QApplication
-from qdarkstyle.dark.palette import DarkPalette  # type: ignore
-from qdarkstyle.light.palette import LightPalette  # type: ignore
+from qdarkstyle.dark.palette import DarkPalette  # pyrefly: ignore[missing-import]
+from qdarkstyle.light.palette import LightPalette  # pyrefly: ignore[missing-import]
 
 app = QApplication(sys.argv)
 

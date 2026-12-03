@@ -683,7 +683,7 @@ class RangeTableModel(AbstractTableModel):
         row = len(self._data)
 
         with self.insert_rows(row):
-            scene.ranges.append(range_item)  # type: ignore[arg-type]
+            scene.ranges.append(range_item)  # pyrefly: ignore[bad-argument-type]
             self._data.append((range_item, scene))
 
         self.rangesModified.emit()

@@ -28,7 +28,7 @@ class DefaultUserDict[K, V](UserDict[K, V]):
 
     @override
     @copy_signature(UserDict[K, V].pop)
-    def pop(self, key: K, default: Any = ...) -> Any:
+    def pop(self, key: K, default: Any = ...) -> Any:  # pyrefly: ignore[missing-override-decorator]
         return self.data.pop(key) if default is ... else self.data.pop(key, default)
 
     @override
@@ -47,8 +47,8 @@ class OutputMetadata(DefaultUserDict[str, dict[int, Any]]):
         return super().__getitem__(self._hash_key(key))
 
     @override
-    def __setitem__(self, key: str | PathLike[str], value: dict[int, Any]) -> None:
-        super().__setitem__(self._hash_key(key), value)
+    def __setitem__(self, key: str | PathLike[str], item: dict[int, Any]) -> None:
+        super().__setitem__(self._hash_key(key), item)
 
     @override
     def __delitem__(self, key: str | PathLike[str]) -> None:
@@ -60,9 +60,9 @@ class OutputMetadata(DefaultUserDict[str, dict[int, Any]]):
 
     @override
     @copy_signature(DefaultUserDict[str, dict[int, Any]].pop)
-    def pop(self, key: str | PathLike[str], default: Any = ...) -> Any:
+    def pop(self, key: str | PathLike[str], default: Any = ...) -> Any:  # pyrefly: ignore[missing-override-decorator]
         key_hash = self._hash_key(key)
         return self.data.pop(key_hash) if default is ... else self.data.pop(key_hash, default)
 
 
-output_metadata = OutputMetadata(dict)
+output_metadata = OutputMetadata(dict)  # pyrefly: ignore[bad-argument-type]

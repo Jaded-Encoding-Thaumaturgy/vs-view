@@ -185,7 +185,7 @@ class ExtractFramesWorker(QObject):
     def _qt_save(self, qimage: QImage, path: Path) -> None:
         if self.is_cancelled:
             return
-        if not qimage.save(str(path), "PNG", 75):  # type: ignore[call-overload]
+        if not qimage.save(str(path), "PNG", 75):  # pyrefly: ignore[no-matching-overload]
             raise OSError(f"Could not write the image {path}")
         self.progress_cb(increment=1)
 
@@ -513,7 +513,7 @@ class TMDBWorker(QObject):
                         continue
                     item = TMDBTitleData.validate_logged(res.json(), f"TMDB /{genre_type}/{query}")
                     if item:
-                        titles.append(self._create_title(item, genre_type))  # type: ignore[arg-type]
+                        titles.append(self._create_title(item, genre_type))  # pyrefly: ignore[bad-argument-type]
         return titles
 
     async def _ensure_genres_loaded(self, client: niquests.AsyncSession) -> None:

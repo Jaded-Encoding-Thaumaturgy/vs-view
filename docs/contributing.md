@@ -38,7 +38,7 @@ From the repository root:
     ```bash
     uv run ruff check .
     uv run ruff format --check --diff
-    uv run mypy .
+    uv run pyrefly check
     uv run pytest
     ```
 

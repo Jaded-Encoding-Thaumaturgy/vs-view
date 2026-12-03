@@ -1,7 +1,7 @@
 import pathlib
 import sys
 
-import qdarktheme  # type: ignore
+import qdarktheme  # pyrefly: ignore[missing-import]
 from PySide6.QtWidgets import QApplication
 
 app = QApplication(sys.argv)

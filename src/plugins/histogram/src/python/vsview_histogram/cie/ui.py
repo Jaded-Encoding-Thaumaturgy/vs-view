@@ -325,7 +325,7 @@ class CIEDiagramWidget(QWidget):
 
         # Draw all labels last so they are above all lines/polygons
         for draw in to_draw:
-            pts: GamutRGB = getattr(gamuts, draw.value)  # type: ignore[no-redef]
+            pts: GamutRGB = getattr(gamuts, draw.value)
             # Draw labels near green primary vertices
             painter.setPen(draw.color)
             painter.drawText(

@@ -243,7 +243,7 @@ class SplitPlanesView(PluginGraphicsView):
             case _:
                 raise NotImplementedError
 
-        self.settings.local_.offset_chroma = offset  # type: ignore[assignment]
+        self.settings.local_.offset_chroma = offset
 
         self.refresh()
 

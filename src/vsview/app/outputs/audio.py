@@ -297,7 +297,7 @@ class AudioOutput:
         right_coeffs = [0.0] * audio.num_channels
 
         for i, channel in enumerate(audio.channels):
-            match channel:
+            match channel:  # pyrefly: ignore[non-exhaustive-match]
                 case vs.AudioChannels.FRONT_LEFT:
                     left_coeffs[i] = 1.0
                 case vs.AudioChannels.FRONT_RIGHT:
@@ -362,7 +362,7 @@ class AudioSink(QAudioSink):
         super().__init__(format)
         self.ready = False
         # Move the sink to the main thread so it can be controlled from LoaderWorkspace._stop_audio
-        self.moveToThread(QApplication.instance().thread())  # type: ignore[union-attr]
+        self.moveToThread(QApplication.instance().thread())  # pyrefly: ignore[missing-attribute]
 
     @override
     def setVolume(self, volume: float) -> None:

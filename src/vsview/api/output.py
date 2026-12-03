@@ -260,7 +260,7 @@ def catch_output[**P, N: OutputNode](func: Callable[P, N], /) -> Callable[P, N]:
 
 
 @overload
-def catch_output[**P, N: OutputNode](
+def catch_output[**P, N: OutputNode](  # pyrefly: ignore[inconsistent-overload-default]
     *,
     index: int | Sequence[int] = ...,
     name: str | bool | None = ...,
@@ -324,9 +324,9 @@ def catch_output[**P, N: OutputNode](
 
             effective_name = fn.__name__ if (name is True or name is None) else name
 
-            set_output(  # type: ignore[misc]
-                result,  # type: ignore[arg-type]
-                index,  # type: ignore[arg-type]
+            set_output(  # pyrefly: ignore[no-matching-overload]
+                result,
+                index,
                 effective_name,
                 alpha=alpha,
                 framedurs=framedurs,

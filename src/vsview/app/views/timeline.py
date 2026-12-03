@@ -171,8 +171,7 @@ class CustomNotch[T: (Time, Frame)](Notch[T]):
         hover_label: bool = True,
         seekable: bool = True,
     ) -> None:
-        # mypy bug
-        super().__init__(data, end_data, color, line, end_line, label)  # type: ignore[arg-type]
+        super().__init__(data, end_data, color, line, end_line, label)
         self.id = id
         self.hover_label = hover_label
         self.seekable = seekable
@@ -1279,7 +1278,7 @@ class Timeline(QWidget):
             end_line = None
 
         self.custom_notches.setdefault(key, set()).add(
-            CustomNotch(
+            CustomNotch(  # pyrefly: ignore[bad-specialization]
                 id or complex_hash.hash(key, data, end_data),
                 data,  # pyright: ignore[reportArgumentType]
                 end_data,  # pyright: ignore[reportArgumentType]
@@ -1297,7 +1296,7 @@ class Timeline(QWidget):
         self, key: str, data: Frame | Time, end_data: Frame | Time | None = None, id: Hashable | None = None
     ) -> None:
         self.custom_notches.get(key, set()).discard(
-            CustomNotch(  # type: ignore[type-var]
+            CustomNotch(  # pyrefly: ignore[bad-specialization]
                 id or complex_hash.hash(key, data, end_data),
                 data,  # pyright: ignore[reportArgumentType]
                 end_data,  # pyright: ignore[reportArgumentType]

@@ -797,12 +797,12 @@ class PluginSettings(Generic[TGlobalSettings, TLocalSettings]):
     @property
     def global_(self) -> TGlobalSettings:
         """Get the current global settings."""
-        return _get_controller(self._plugin.api).get_settings_proxy(self._plugin, "global")  # type: ignore[return-value]
+        return _get_controller(self._plugin.api).get_settings_proxy(self._plugin, "global")  # pyrefly: ignore[bad-return]
 
     @property
     def local_(self) -> TLocalSettings:
         """Get the current local settings (resolved with global fallbacks)."""
-        return _get_controller(self._plugin.api).get_settings_proxy(self._plugin, "local")  # type: ignore[return-value]
+        return _get_controller(self._plugin.api).get_settings_proxy(self._plugin, "local")  # pyrefly: ignore[bad-return]
 
 
 class _PluginBase(Generic[TGlobalSettings, TLocalSettings], metaclass=_PluginBaseMeta):

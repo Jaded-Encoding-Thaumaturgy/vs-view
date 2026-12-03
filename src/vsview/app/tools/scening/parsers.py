@@ -282,7 +282,7 @@ class WobblyParser(Parser):
                     if isinstance(preset, list):
                         label = ", ".join(map(str, preset)) if preset else ""
                     else:
-                        label = str(fallback(preset, ""))
+                        label = str(fallback(preset, ""))  # pyrefly: ignore[unnecessary-type-conversion]
                     labels.append(label)
 
             trim = data.get("trim")

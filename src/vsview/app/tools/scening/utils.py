@@ -31,7 +31,7 @@ class ColorGenerator(Generator[QColor, QColor | None]):
             return res
 
     @override
-    def throw(self, exc: BaseException, /, *_: Any) -> QColor:  # type: ignore[override]
+    def throw(self, exc: BaseException, /, *_: Any) -> QColor:  # pyrefly: ignore[bad-override]
         raise exc
 
 

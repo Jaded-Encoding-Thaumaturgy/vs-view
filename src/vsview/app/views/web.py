@@ -305,7 +305,7 @@ class BaseWebEngineView[BridgeT: BaseWebChannelBridge[Any, Any]](QWebEngineView,
             )
         )
 
-        self.bridge = self._bridge_cls(self)  # type: ignore[assignment]
+        self.bridge = self._bridge_cls(self)  # pyrefly: ignore[bad-assignment]
         self._disposed = False
 
         channel = QWebChannel(self, propertyUpdateInterval=-1)
@@ -323,7 +323,7 @@ class BaseWebEngineView[BridgeT: BaseWebChannelBridge[Any, Any]](QWebEngineView,
 
     @copy_signature(QWebEngineView.load)
     @override
-    def load(self, thing: Any, /) -> None:
+    def load(self, thing: Any, /) -> None:  # pyrefly: ignore[missing-override-decorator]
         logger.debug("Loading %s from %s", type(self).__name__, thing)
         return super().load(thing)
 

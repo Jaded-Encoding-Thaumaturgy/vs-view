@@ -131,8 +131,8 @@ class MonacoBridge(BaseWebChannelBridge[PyToJsCommand, JsToPyCommand]):
     def main_content(self) -> str:
         return self._main_content
 
-    @overload  # type: ignore[override]
-    def dispatch(
+    @overload
+    def dispatch(  # pyrefly: ignore[bad-override]
         self,
         command: Literal[
             PyToJsCommand.TOGGLE_WORD_WRAP,
@@ -180,7 +180,7 @@ class MonacoBridge(BaseWebChannelBridge[PyToJsCommand, JsToPyCommand]):
 
     @override
     def on_command_received(self, command: JsToPyCommand, payload: dict[str, Any]) -> None:
-        match command:
+        match command:  # pyrefly: ignore[non-exhaustive-match]
             case JsToPyCommand.MAIN_CONTENT_CHANGED:
                 self._main_content = str(payload.get("content", ""))
             case JsToPyCommand.COPY_TO_CLIPBOARD:
@@ -197,7 +197,8 @@ class MonacoBridge(BaseWebChannelBridge[PyToJsCommand, JsToPyCommand]):
         return {
             "ok": True,
             "type": 2 if p.is_dir() else 1,
-            "ctime": int(getattr(st, "st_birthtime", st.st_ctime) * 1000),  # pyright: ignore[reportDeprecated],
+            # pyrefly: ignore[unsupported-operation] https://github.com/pyrefly-org/pyrefly/issues/5861
+            "ctime": getattr(st, "st_birthtime", st.st_ctime) * 1000,
             "mtime": int(st.st_mtime * 1000),
             "size": st.st_size,
         }

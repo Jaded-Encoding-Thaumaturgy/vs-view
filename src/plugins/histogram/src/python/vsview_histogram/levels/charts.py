@@ -336,7 +336,7 @@ class LevelsChartView(QChartView):
             x_min = 0.0
             x_max = N - 1
 
-        self.line_series.replaceNp(x_coords, downsampled)  # type: ignore[arg-type]
+        self.line_series.replaceNp(x_coords, downsampled)  # pyrefly: ignore[bad-argument-type]
 
         self._raw_hist = raw_hist
         self._total_pixels = total_pixels

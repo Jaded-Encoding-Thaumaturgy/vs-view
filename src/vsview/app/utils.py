@@ -295,7 +295,7 @@ def check_leaks(stage: Literal["before", "after"], *, before: ProcessMemorySnaps
     logger.debug("--- Memory Snapshot (%s) --- %s", stage, mem.format(before if stage == "after" else None))
 
     try:
-        import objgraph  # type: ignore[import-untyped]
+        import objgraph  # pyrefly: ignore[untyped-import]
     except ImportError:
         logger.exception("")
         return
@@ -376,7 +376,7 @@ def check_leaks(stage: Literal["before", "after"], *, before: ProcessMemorySnaps
 
 
 class LRUCache[K, V](UserDict[K, V]):
-    data: OrderedDict[K, V]
+    data: OrderedDict[K, V]  # pyrefly: ignore[bad-override-mutable-attribute]
 
     def __init__(self, cache_size: int = 10) -> None:
         super().__init__()
@@ -392,9 +392,9 @@ class LRUCache[K, V](UserDict[K, V]):
             return val
 
     @override
-    def __setitem__(self, key: K, value: V) -> None:
+    def __setitem__(self, key: K, item: V) -> None:
         with self.lock:
-            self.data[key] = value
+            self.data[key] = item
             self.data.move_to_end(key)
             while len(self.data) > self.cache_size:
                 self.data.popitem(last=False)
@@ -458,12 +458,12 @@ class VideoFramesCache(LRUCache[int, vs.VideoFrame]):
         vs.register_on_destroy(self.clear)
 
     @override
-    def __setitem__(self, key: int, value: vs.VideoFrame) -> None:
+    def __setitem__(self, key: int, item: vs.VideoFrame) -> None:
         with self.lock:
-            if (replaced := self.data.get(key)) is not None and replaced is not value:
+            if (replaced := self.data.get(key)) is not None and replaced is not item:
                 replaced.close()
 
-            self.data[key] = value
+            self.data[key] = item
             self.data.move_to_end(key)
             while len(self.data) > self.cache_size:
                 _, frame = self.data.popitem(last=False)
@@ -802,7 +802,7 @@ def deepmerge(source: Mapping[Any, Any], destination: dict[Any, Any]) -> dict[An
             # Ensure destination[key] is actually a dict before recursing
             node = destination.get(key)
             if not isinstance(node, dict):
-                node = destination[key] = {}
+                node = destination[key] = dict[Any, Any]()
             deepmerge(value, node)
         else:
             destination[key] = value

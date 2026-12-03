@@ -85,27 +85,27 @@ def packrgb[V: (vs.VideoNode, vs.VideoFrame)](
             blank = clip.std.BlankClip(width=width, height=height, format=out_format, keep=True)
 
             if alpha is True:
-                alpha = clip.std.PropToClip("_Alpha")
-                clip = clip.std.RemoveFrameProps("_Alpha")
+                alpha = clip.std.PropToClip("_Alpha")  # pyrefly: ignore[bad-assignment]
+                clip = clip.std.RemoveFrameProps("_Alpha")  # pyrefly: ignore[bad-assignment]
 
             if alpha:
-                _check_alpha(clip, alpha)
+                _check_alpha(clip, alpha)  # pyrefly: ignore[bad-argument-type]
 
-            return blank.std.ModifyFrame(clip if not alpha else [clip, alpha], pack_fn)
+            return blank.std.ModifyFrame(clip if not alpha else [clip, alpha], pack_fn)  # pyrefly: ignore[no-matching-overload]
 
         case vs.VideoFrame(), vs.VideoFrame() | True | None:
             if alpha is True:
-                alpha = clip.props["_Alpha"]
+                alpha = clip.props["_Alpha"]  # pyrefly: ignore[bad-assignment]
 
             if alpha:
-                _check_alpha(clip, alpha)
+                _check_alpha(clip, alpha)  # pyrefly: ignore[bad-argument-type]
 
-            out_frame = pack_fn(n=0, f=[clip, alpha] if alpha else clip)
+            out_frame = pack_fn(n=0, f=[clip, alpha] if alpha else clip)  # pyrefly: ignore[bad-argument-type]
 
             if alpha:
                 out_frame.props.pop("_Alpha", None)
 
-            return out_frame  # pyright: ignore[reportReturnType]
+            return out_frame  # pyright: ignore[reportReturnType]  # pyrefly: ignore[bad-return]
 
         case _:
             raise TypeError("Mismatched types for clip and alpha")

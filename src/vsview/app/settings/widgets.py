@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QSizePolicy,
     QSpinBox,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -203,7 +204,7 @@ class ListEditWidget[T](QWidget, IconReloadMixin):
         btn_layout.addWidget(self.remove_btn)
 
         if self.default_value is None:
-            self.reset_btn = None
+            self.reset_btn: QToolButton | None = None
         else:
             self.reset_btn = self.make_tool_button(IconName.ARROW_U_TOP_LEFT, "Reset to default", self)
             self.reset_btn.clicked.connect(self._reset_to_default)

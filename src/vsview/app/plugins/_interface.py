@@ -79,7 +79,7 @@ class _SettingsProxy[T: BaseModel]:
     def __setattr__(self, name: str, value: Any) -> None:
         if name in _SettingsProxy.__slots__:
             object.__setattr__(self, name, value)
-        elif name not in type(self._model).model_fields:
+        elif name not in type(self._model).model_fields:  # pyrefly: ignore[missing-attribute]
             raise AttributeError(f"{type(self._model).__name__!r} object has no attribute {name!r}")
         elif not self._writable:
             raise TypeError(f"Cannot set {name!r}: the local value is None, so this shows the global value")

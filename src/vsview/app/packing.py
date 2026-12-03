@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import ctypes
-from abc import ABC
 from enum import Enum, IntEnum
 from logging import Filter, LogRecord, getLogger
 from typing import Any, Literal, Self, assert_never, override
@@ -58,7 +57,7 @@ def warn_missing_props(n: int, f: vs.VideoFrame) -> vs.VideoFrame:
     return f
 
 
-class Packer(ABC):
+class Packer:
     """RGB packer"""
 
     class FormatConfig(Enum):
@@ -76,12 +75,12 @@ class Packer(ABC):
             return self.value[0]
 
         @property
-        def sample_type(self) -> vs.SampleType:
+        def sample_type(self) -> vapoursynth.SampleType:
             """The VapourSynth sample type."""
             return self.value[1]
 
         @property
-        def vs(self) -> vs.PresetVideoFormat:
+        def vs(self) -> vapoursynth.PresetVideoFormat:
             """The RGB PresetVideoFormat corresponding to this format config."""
             return vs.PresetVideoFormat(vs.RGB << 28 | self.sample_type << 24 | self.bitdepth << 16)
 
@@ -217,8 +216,8 @@ class Packer(ABC):
             width //= 4
 
         # QImage supports Buffer inputs
-        img = SafeImage(
-            get_plane_buffer(frame, 0),  # type: ignore[call-overload]
+        img = SafeImage(  # pyrefly: ignore[no-matching-overload]
+            get_plane_buffer(frame, 0),
             width,
             frame.height,
             frame.get_stride(0),

@@ -162,7 +162,7 @@ class GraphShortcut(StrEnum):
         if key_sequence.isEmpty():
             return None
 
-        combo = cast(QKeyCombination, key_sequence[0])  # type: ignore[index]
+        combo = cast(QKeyCombination, key_sequence[0])  # pyrefly: ignore[bad-index]
         mods = combo.keyboardModifiers()
         key_text = QKeySequence(combo.key()).toString(QKeySequence.SequenceFormat.PortableText)
 

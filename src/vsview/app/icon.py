@@ -68,12 +68,12 @@ class IconReloadMixin:
         if hasattr(self, "_icon_reload_initialized"):
             return
 
-        self._icon_reload_initialized = True
+        self._icon_reload_initialized = True  # pyrefly: ignore[possibly-uninitialized-attribute]
 
         super().__init__(*args, **kwargs)
-        self._button_reloaders = WeakKeyDictionary[QToolButton, Callable[[QToolButton], None]]()
-        self._action_reloaders = WeakKeyDictionary[QAction, Callable[[QAction], None]]()
-        self._custom_callbacks = list[Callable[[], None]]()
+        self._button_reloaders = WeakKeyDictionary[QToolButton, Callable[[QToolButton], None]]()  # pyrefly: ignore[possibly-uninitialized-attribute]
+        self._action_reloaders = WeakKeyDictionary[QAction, Callable[[QAction], None]]()  # pyrefly: ignore[possibly-uninitialized-attribute]
+        self._custom_callbacks = list[Callable[[], None]]()  # pyrefly: ignore[possibly-uninitialized-attribute]
 
         from ..app.settings import SettingsManager
         from ..app.themes import AppearanceManager
@@ -332,7 +332,7 @@ class IconReloadMixin:
         """
         Create a QAction with an icon and automatically register it for hot-reload when the icon is an IconName.
         """
-        act = QAction(parent or self, toolTip=tooltip, checkable=checkable, checked=checked)  # type: ignore[arg-type]
+        act = QAction(parent or self, toolTip=tooltip, checkable=checkable, checked=checked)  # pyrefly: ignore[no-matching-overload]
 
         icon_size = icon_size or QSize(20, 20)
 

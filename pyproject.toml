@@ -94,7 +94,7 @@ full = [
 dev = [
     "hatchling>=1.29.0",
     "vsstubs>=1.5.0",
-    "mypy>=2.4.0, <2.5.0",
+    "pyrefly>=1.5.2, <1.6.0",
     "ruff>=0.17.0, <0.18.0",
     "objgraph>=3.6.2",
     "graphviz>=0.21",
@@ -213,32 +213,42 @@ disable_warnings = ["couldnt-parse"]
 source = ["src"]
 omit = ["tests/*"]
 
-[tool.mypy]
-mypy_path = "$MYPY_CONFIG_FILE_DIR/stubs"
-exclude_gitignore = true
-exclude = ["^submodules/", "^tests/"]
+[tool.pyrefly]
+project-excludes = [
+    "submodules/**",
+    "stubs/**",
+    "**/.[!/.]*/**",
+    "**/node_modules",
+    "**/__pycache__",
+]
+disable-project-excludes-heuristics = true
+search-path = ["stubs", "src", ".", "src/vspackrgb/tests"]
+python-platform = "all"
+python-version = "3.12"
+min-severity = "warn"
+preset = "strict"
+check-unannotated-defs = true
 
-# Flags changed by --strict
-warn_return_any = false
-extra_checks = false
+[tool.pyrefly.errors]
+implicit-any-lambda = "ignore"
+implicit-reexport = "error"
+incompatible-comparison = "error"
+redundant-cast = "error"
+unannotated-return = "error"
+unknown-base-class = "error"
+unreachable = "error"
+untyped-function-decorator = "error"
+untyped-class-decorator = "error"
 
-# Misc
-warn_unreachable = true
+unknown-attribute-type = "error"
+unknown-argument-type = "error"
 
-enable_error_code = ["explicit-override"]
-allow_redefinition_new = true
-local_partial_types = true
-implicit_reexport = false
-strict = true
+[[tool.pyrefly.sub-config]]
+matches = "src/vsview/app/plugins/api.py"
 
-show_column_numbers = true
-pretty = true
-color_output = true
-error_summary = true
-
-[[tool.mypy.overrides]]
-module = "vapoursynth.*"
-ignore_errors = true
+[tool.pyrefly.sub-config.errors]
+# https://github.com/pyrefly-org/pyrefly/issues/5864
+no-access = "ignore"
 
 [tool.ruff]
 line-length = 120
@@ -252,6 +262,7 @@ exclude = ["stubs/vapoursynth/*"]
 extend-select = [
     "YTT",
     "ASYNC",
+    "ANN",
     "C4",
     "LOG",
     "G",
@@ -271,7 +282,7 @@ extend-select = [
     "FURB",
     "RUF",
 ]
-ignore = ["N802", "N815", "B009", "B010"]
+ignore = ["ANN401", "N802", "N815", "B009", "B010"]
 
 [tool.ruff.lint.per-file-ignores]
 "__init__.*" = ["F401", "F403"]

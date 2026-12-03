@@ -30,7 +30,7 @@ if sys.version_info >= (3, 14):
 
     ZSTD_AVAILABLE = True
 else:
-    zstd = Any
+    zstd: Any = None
     ZSTD_AVAILABLE = False
 
 console = Console(stderr=True)

@@ -26,7 +26,7 @@ def find_executable(name: str) -> str | None:
 
 
 def find_ruff() -> str | None:
-    from ruff import find_ruff_bin  # type: ignore[import-untyped]
+    from ruff import find_ruff_bin
 
     try:
         return find_ruff_bin()

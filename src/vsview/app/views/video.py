@@ -1177,7 +1177,7 @@ class BaseGraphicsView(QGraphicsView):
             image = image.convertToFormat(QImage.Format.Format_RGBA64)
         try:
             # The stubs are actually wrong here
-            saved = image.save(file_path, fmt, SettingsManager.global_settings.view.png_compression_level)  # type: ignore[call-overload]
+            saved = image.save(file_path, fmt, SettingsManager.global_settings.view.png_compression_level)  # pyrefly: ignore[no-matching-overload]
         except Exception:
             logger.exception("Error saving image:")
             self.statusSavingImageErrored.emit("Failed to save image")

@@ -135,7 +135,7 @@ class WidgetMetadata[W: QWidget](ABC, metaclass=WidgetMetadataMeta):
         for arg in chain.from_iterable(get_args(b) for b in all_bases):
             arg = get_origin(arg) or arg
             if isinstance(arg, type) and issubclass(arg, QWidget):
-                return arg  # type: ignore[return-value]
+                return arg  # pyrefly: ignore[bad-return]
         return None
 
 

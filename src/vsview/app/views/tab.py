@@ -249,7 +249,7 @@ class TabViewWidget(BaseTabWidget):
 
     @copy_signature(QTabWidget.addTab)
     @override
-    def addTab(self, *args: Any) -> int:
+    def addTab(self, *args: Any) -> int:  # pyrefly: ignore[missing-override-decorator]
         if not isinstance(args[0], GraphicsView):
             raise TypeError("TabViewWidget can only contain GraphicsViews")
 

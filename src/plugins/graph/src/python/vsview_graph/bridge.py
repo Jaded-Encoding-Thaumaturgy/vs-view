@@ -142,8 +142,10 @@ class ThemeTokens(TypedDict):
 
 
 class GraphBridge(BaseWebChannelBridge[PyToJsCommand, JsToPyCommand]):
-    @overload  # type: ignore[override]
-    def dispatch(self, command: Literal[PyToJsCommand.FIT_VIEW, PyToJsCommand.RESET_VIEW]) -> None: ...
+    @overload
+    def dispatch(  # pyrefly: ignore[bad-override]
+        self, command: Literal[PyToJsCommand.FIT_VIEW, PyToJsCommand.RESET_VIEW]
+    ) -> None: ...
     @overload
     def dispatch(self, command: Literal[PyToJsCommand.SET_DATA], payload: Mapping[str, Any]) -> None: ...
     @overload
