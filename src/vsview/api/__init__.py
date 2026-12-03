@@ -86,6 +86,7 @@ from .info import (
     register_on_workspace_destroy,
 )
 from .output import catch_output, get_output, get_outputs, set_output
+from .scening import ScriptRange, ScriptScene, set_scening
 
 if TYPE_CHECKING:
     from ..app.views.web import (
@@ -152,6 +153,8 @@ __all__ = [
     "QObjectCounter",
     "QObjectSet",
     "SafeSlot",
+    "ScriptRange",
+    "ScriptScene",
     "SecretLineEdit",
     "SecretsError",
     "SegmentedControl",
@@ -185,6 +188,7 @@ __all__ = [
     "run_in_background",
     "run_in_loop",
     "set_output",
+    "set_scening",
     "setup_web_logger",
     "to_thread",
     "to_thread_named",

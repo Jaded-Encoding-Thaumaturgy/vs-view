@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import threading
+import zlib
 from collections.abc import Generator
 from contextlib import contextmanager
 from random import random
@@ -32,6 +33,10 @@ class ColorGenerator(Generator[QColor, QColor | None]):
     @override
     def throw(self, exc: BaseException, /, *_: Any) -> QColor:  # type: ignore[override]
         raise exc
+
+
+def color_from_name(name: str) -> QColor:
+    return QColor.fromHsvF(zlib.crc32(name.encode()) / 0xFFFFFFFF, 0.5, 0.55)
 
 
 @contextmanager

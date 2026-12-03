@@ -31,6 +31,7 @@ from .contracts import AudioOutputProxy, VideoOutputProxy
 from .exceptions import BlockerRefusedError, NoCurrentVideoOutputError, NoCurrentViewError
 
 if TYPE_CHECKING:
+    from vsview.api.scening import ScriptScene
     from vsview.app.outputs import FrameBuffer
     from vsview.app.workspace import LoaderWorkspace
     from vsview.app.workspace.callbacks import CallbackHandle
@@ -125,6 +126,15 @@ class PluginWorkspaceController(QObject):
     @property
     def generation(self) -> int:
         return self.__workspace.lifecycle.generation
+
+    @property
+    def script_scenes(self) -> tuple[ScriptScene, ...]:
+        from vsview.app.workspace import VSEngineWorkspace
+
+        if not isinstance(self.__workspace, VSEngineWorkspace):
+            return ()
+
+        return tuple(self.__workspace.script_scenes.values())
 
     @property
     def voutputs(self) -> list[VideoOutputProxy]:

@@ -14,7 +14,7 @@ from shiboken6 import Shiboken
 from vsengine.loops import Cancelled
 
 from tests.scripts import audio_tracks_script, blank_clip_script, dual_output_script, script_source
-from vsview.api import hookimpl
+from vsview.api import ScriptRange, ScriptScene, hookimpl
 from vsview.app.outputs.video import VideoOutput
 from vsview.app.plugins.api import WidgetPluginBase
 from vsview.app.plugins.exceptions import NoEnvironmentError
@@ -1301,3 +1301,41 @@ def test_reload_with_fewer_audio_tracks_selects_the_last_remaining_track(
     assert ws.outputs_manager.current_audio_index == 0
     assert ws.outputs_manager.current_aoutput is ws.outputs_manager.aoutputs[0]
     assert combo.currentIndex() == 0
+
+
+def _scening_script(op_end: int = 10, with_ed: bool = True) -> None:
+    import vsview
+
+    vsview.set_scening("OP", [(0, op_end)], outputs=0)
+    if with_ed:
+        vsview.set_scening("ED", [90])
+    vsview.set_scening("OP", [(0, op_end, "intro")], outputs=0)
+
+
+def test_script_scenes_reach_plugins_and_are_replaced_on_reload(qtbot: QtBot, tmp_path: Path) -> None:
+    script_file = tmp_path / "scening.vpy"
+    script_file.write_text(
+        script_source(blank_clip_script, length=100) + script_source(_scening_script), encoding="utf-8"
+    )
+    ws = ConcreteScriptWorkspace()
+    qtbot.addWidget(ws)
+    fut = ws.load_content(script_file)
+    qtbot.waitUntil(lambda: fut.done() and ws.stack.currentWidget() is ws.loaded_page, timeout=3000)
+    assert fut.result() == 0
+
+    assert ws.plugin_controller.api.script_scenes == (
+        ScriptScene("OP", (ScriptRange(0, 10, "intro"),), outputs=frozenset({0})),
+        ScriptScene("ED", (ScriptRange(90, 90),)),
+    )
+
+    script_file.write_text(
+        script_source(blank_clip_script, length=100) + script_source(_scening_script, op_end=20, with_ed=False),
+        encoding="utf-8",
+    )
+    fut_reload = ws.reload_content()
+    qtbot.waitUntil(lambda: fut_reload.done() and ws.playback.is_idle, timeout=3000)
+    assert fut_reload.result() == 0
+
+    assert ws.plugin_controller.api.script_scenes == (
+        ScriptScene("OP", (ScriptRange(0, 20, "intro"),), outputs=frozenset({0})),
+    )

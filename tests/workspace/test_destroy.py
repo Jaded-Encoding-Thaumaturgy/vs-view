@@ -1,13 +1,11 @@
 from __future__ import annotations
 
 import linecache
-import sys
-from types import ModuleType
+from collections.abc import Callable
 from typing import Any, override
 
 import pytest
 from PySide6.QtWidgets import QWidget
-from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
 
 from tests.scripts import blank_clip_script, script_source
@@ -132,21 +130,11 @@ def test_teardown_disposes_every_disposable_child(qtbot: QtBot) -> None:
     assert (direct.dispose_calls, nested.dispose_calls) == (1, 1)
 
 
-def test_on_workspace_destroy_inside_preview(mocker: MockerFixture, qtbot: QtBot) -> None:
+def test_on_workspace_destroy_inside_preview(vsview_context: Callable[..., Context], qtbot: QtBot) -> None:
     workspace = BaseWorkspace()
     qtbot.addWidget(workspace)
 
-    ctx = Context(
-        reload_count=0,
-        is_reload=False,
-        persistent_state={},
-        on_workspace_destroy=workspace.register_on_destroy,
-        on_unload=workspace.register_on_destroy,
-    )
-    mod = ModuleType("__vsview__")
-    mod.__vsview_context__ = ctx  # type: ignore[attr-defined]
-
-    mocker.patch.dict(sys.modules, {"__vsview__": mod})
+    vsview_context(on_workspace_destroy=workspace.register_on_destroy, on_unload=workspace.register_on_destroy)
 
     called = False
 

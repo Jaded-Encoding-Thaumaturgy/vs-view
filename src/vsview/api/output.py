@@ -28,8 +28,6 @@ if sys.version_info < (3, 15):
 
 _logger = getLogger(__name__)
 
-# ScenesT = Keyframes | list[tuple[int, int]] | list[Keyframes | list[tuple[int, int]]] | None
-
 
 # VideoNode signature
 @overload
@@ -255,9 +253,6 @@ def set_output(
                 )
             elif isinstance(n, vs.AudioNode):
                 _output_metadata[file][i] = AudioMetadata(effective_name or f"{title} {i}", downmix, kwargs.copy())
-
-        #     if scenes:
-        #         set_scening(scenes, n, effective_name or f"{title} {i}")
 
 
 @overload

@@ -73,6 +73,8 @@ class IconName(StrEnum):
     BRACKETS_SQUARE = "brackets-square"
     CROSSHAIR = "crosshair-simple"
     DATABASE = "database"
+    LOCK = "lock"
+    COPY = "copy"
 
     modifier: str
 
@@ -245,6 +247,7 @@ class MaterialProvider(IconProvider):
         IconName.CLOSE: "close",
         IconName.BRACKETS_SQUARE: "code-brackets",
         IconName.CROSSHAIR: "crosshairs",
+        IconName.COPY: "content-copy",
     }
 
     @property

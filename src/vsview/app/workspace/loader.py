@@ -35,6 +35,7 @@ from vsengine.vpy import ExecutionError, Script, load_code, load_script
 
 from ...api._helpers import output_metadata
 from ...api.info import Context
+from ...api.scening import ScriptScene
 from ...env import getenv_bool
 from ...types import Frame
 from ...vsenv import run_in_background, run_in_loop, unset_environment
@@ -1254,6 +1255,7 @@ class VSEngineWorkspace[T](LoaderWorkspace[T]):
         super().__init__(parent)
         self.vsargs = dict[str, Any]()
         self.persistent_state = State()
+        self.script_scenes = dict[str, ScriptScene]()
 
     @property
     def _script_content(self) -> Any:
@@ -1284,12 +1286,21 @@ class VSEngineWorkspace[T](LoaderWorkspace[T]):
     def loader(self) -> None:
         from ...app.error import show_error
 
+        # A new mapping per run, so a reload drops the scenes of the previous run.
+        self.script_scenes = scenes = dict[str, ScriptScene]()
+
+        def add_script_scene(scene: ScriptScene) -> None:
+            if scene.name in scenes:
+                logger.warning("Scene %r was already declared; replacing it.", scene.name)
+            scenes[scene.name] = scene
+
         ctx = Context(
             reload_count=self.reload_count,
             is_reload=self.reload_count > 0,
             persistent_state=self.persistent_state,
             on_workspace_destroy=self.register_on_destroy,
             on_unload=self.register_on_unload,
+            add_script_scene=add_script_scene,
         )
 
         module = ModuleType("__vsview__")

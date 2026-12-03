@@ -3,16 +3,19 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 from datetime import timedelta
-from typing import Annotated, Any, final, override
-from uuid import UUID, uuid4
+from typing import TYPE_CHECKING, Annotated, Any, Self, final, override
+from uuid import NAMESPACE_OID, UUID, uuid4, uuid5
 
-from jetpytools import fallback
+from jetpytools import CustomTypeError, fallback
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_serializer, model_validator
 from PySide6.QtGui import QColor
 
 from vsview.api import Time, VideoOutputProxy
 
 from .constants import PLUGIN_IDENTIFIER
+
+if TYPE_CHECKING:
+    from vsview.api import ScriptRange, ScriptScene
 
 
 class UUIDModel(BaseModel):
@@ -227,8 +230,21 @@ class SceneRow(UUIDModel):
     name: str
     checked_outputs: set[int] = Field(default_factory=set)
     display: bool = True
+    read_only: bool = Field(default=False, exclude=True)
 
     ranges: list[RangeFrame | RangeTime] | list[RangeFrame] | list[RangeTime] = Field(default_factory=list)
+
+    @classmethod
+    def from_script(cls, scene: ScriptScene, color: QColor) -> Self:
+        row = cls(
+            color=color,
+            name=scene.name,
+            checked_outputs=set(scene.outputs),
+            read_only=True,
+            ranges=[_range_from_script(r) for r in scene.ranges],
+        )
+        row.id = uuid5(NAMESPACE_OID, f"{PLUGIN_IDENTIFIER}.script.{scene.name}")
+        return row
 
     @property
     def notch_id(self) -> str:
@@ -237,3 +253,14 @@ class SceneRow(UUIDModel):
     @field_serializer("color")
     def serialize_color(self, color: QColor) -> str:
         return color.name()
+
+
+def _range_from_script(r: ScriptRange) -> RangeFrame | RangeTime:
+    match r.start, r.end:
+        case int() as s, int() as e:
+            return RangeFrame(start=s, end=e, label=r.label)
+        case timedelta() as s, timedelta() as e:
+            return RangeTime(start=s, end=e, label=r.label)
+
+    # set_scening refuses a range that mixes a frame and a time
+    raise CustomTypeError(f"Invalid script range {r!r}")

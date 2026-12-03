@@ -19,3 +19,6 @@ The user-facing API is used primarily within VapourSynth scripts to register nod
            - get_cached
            - register_on_workspace_destroy
            - register_on_unload
+           - set_scening
+           - ScriptScene
+           - ScriptRange

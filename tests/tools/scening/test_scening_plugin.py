@@ -11,6 +11,7 @@ from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
 from vsengine.policy import ManagedEnvironment
 
+from vsview.api import ScriptRange, ScriptScene
 from vsview.app.outputs.video import VideoOutput
 from vsview.app.tools.scening.api import Serializer
 from vsview.app.tools.scening.models import RangeFrame, RangeTime
@@ -521,3 +522,176 @@ def test_serialize_exported_scene_writes_the_selected_scene(
     fut.result()
 
     assert target.read_text(encoding="utf-8") == expected
+
+
+_OP = ScriptScene("OP", (ScriptRange(0, 10, "intro"),))
+
+
+def _script_scening_plugin(plugin_controller: HarnessPluginController, *scenes: ScriptScene) -> SceningPlugin:
+    plugin = plugin_controller.create_plugin(SceningPlugin)
+    plugin_controller.script_scenes = scenes
+    plugin_controller.on_workspace_loaded()
+    return plugin
+
+
+def _selected_scene_names(plugin: SceningPlugin) -> list[str]:
+    return [
+        idx.data(plugin.scenes_model.SceneRowRole).name for idx in plugin.scenes_view.selectionModel().selectedRows()
+    ]
+
+
+def _scene_contents(plugin: SceningPlugin) -> list[tuple[str, list[tuple[Any, Any, str]]]]:
+    return [(s.name, [(*r.to_tuple(), r.label) for r in s.ranges]) for s in plugin.scenes_model.scenes]  # pyright: ignore[reportReturnType]
+
+
+def _open_scenes_menu(plugin: SceningPlugin, pick: str | None = None) -> dict[str, bool]:
+    """Open the scene table context menu, trigger the action named `pick`, and return each action's enabled state."""
+    states = dict[str, bool]()
+
+    def handle() -> None:
+        if not isinstance(menu := QApplication.activePopupWidget(), QMenu):
+            return
+        states.update((a.text(), a.isEnabled()) for a in menu.actions() if a.text())
+        for action in menu.actions():
+            if action.text() == pick:
+                action.trigger()
+        menu.close()
+
+    QTimer.singleShot(0, handle)
+    plugin.scenes_view.customContextMenuRequested.emit(QPoint(1, 1))
+    return states
+
+
+def test_scening_script_scenes_come_first_and_are_never_saved(plugin_controller: HarnessPluginController) -> None:
+    plugin = _script_scening_plugin(plugin_controller, _OP)
+
+    plugin.on_new_scene()
+
+    assert [(s.name, s.read_only) for s in plugin.scenes_model.scenes] == [("OP", True), ("New Scene 01", False)]
+    assert [s.name for s in plugin.settings.local_.scenes] == ["New Scene 01"]
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        pytest.param(
+            lambda p: p.scenes_model.setData(p.scenes_model.index(0, Col.NAME), "Renamed", Qt.ItemDataRole.EditRole),
+            id="rename",
+        ),
+        pytest.param(
+            lambda p: p.ranges_model.setData(
+                p.ranges_model.index(0, RangeCol.START_FRAME), 5, Qt.ItemDataRole.EditRole
+            ),
+            id="edit-range-start",
+        ),
+        pytest.param(
+            lambda p: p.ranges_model.setData(p.ranges_model.index(0, RangeCol.LABEL), "x", Qt.ItemDataRole.EditRole),
+            id="edit-range-label",
+        ),
+        pytest.param(
+            lambda p: (p.ranges_view.selectRow(0), p.on_remove_range_triggered()),
+            id="remove-range",
+        ),
+        pytest.param(lambda p: p.on_remove_scene_triggered(), id="delete-scene"),
+        pytest.param(lambda p: p.add_frame_action.trigger(), id="add-frame"),
+        pytest.param(
+            lambda p: (p.on_first_frame_toggle(), p.on_last_frame_toggle(), p.add_range_action.trigger()),
+            id="first-last-frame-shortcuts",
+        ),
+    ],
+)
+def test_scening_script_scenes_refuse_edits(
+    plugin_controller: HarnessPluginController, edit: Callable[[SceningPlugin], object]
+) -> None:
+    plugin = _script_scening_plugin(plugin_controller, _OP)
+    plugin.scenes_view.selectRow(0)
+
+    edit(plugin)
+
+    assert _scene_contents(plugin) == [("OP", [(0, 10, "intro")])]
+
+
+def test_scening_range_actions_follow_the_target_scene(plugin_controller: HarnessPluginController) -> None:
+    plugin = _script_scening_plugin(plugin_controller, _OP)
+    plugin.on_new_scene()
+    plugin.range_start_action.setChecked(True)
+
+    plugin.scenes_view.selectRow(0)
+    script_states = [a.isEnabled() for a in (plugin.range_start_action, plugin.add_frame_action)]
+    plugin.scenes_view.selectRow(1)
+    user_states = [a.isEnabled() for a in (plugin.range_start_action, plugin.add_frame_action)]
+
+    assert script_states == [False, False]
+    assert user_states == [True, True]
+    assert plugin.range_start_action.isChecked() is False
+
+
+def test_scening_reload_replaces_script_scenes_and_keeps_user_toggles(
+    plugin_controller: HarnessPluginController,
+) -> None:
+    plugin = _script_scening_plugin(
+        plugin_controller, _OP, ScriptScene("ED", (ScriptRange(90, 90),), outputs=frozenset({0}))
+    )
+    plugin.scenes_view.selectRow(0)
+    plugin.scenes_model.setData(
+        plugin.scenes_model.index(0, Col.DISPLAY), Qt.CheckState.Unchecked.value, ROLE_CHECK_STATE
+    )
+    plugin_controller.script_scenes = (
+        ScriptScene("OP", (ScriptRange(0, 20, "intro"),)),
+        ScriptScene("ED", (ScriptRange(90, 90),), outputs=frozenset({1})),
+    )
+
+    plugin_controller.on_workspace_loaded()
+
+    op, ed = plugin.scenes_model.scenes
+    assert _scene_contents(plugin) == [("OP", [(0, 20, "intro")]), ("ED", [(90, 90, "")])]
+    assert op.display is False
+    assert ed.checked_outputs == {1}
+    assert _selected_scene_names(plugin) == ["OP"]
+    assert [(r.to_tuple(), s.name) for r, s in plugin.ranges_model.ranges] == [((0, 20), "OP")]
+
+
+def test_scening_reload_drops_removed_script_scenes_and_their_notches(
+    plugin_controller: HarnessPluginController,
+) -> None:
+    plugin = _script_scening_plugin(plugin_controller, _OP)
+    plugin.scenes_view.selectRow(0)
+    notch_id = plugin.scenes_model.scenes[0].notch_id
+    assert len(plugin_controller.timeline_proxy.testing._notches.get(notch_id, [])) == 1
+    plugin_controller.script_scenes = ()
+
+    plugin_controller.on_workspace_loaded()
+
+    assert plugin.scenes_model.rowCount() == 0
+    assert plugin_controller.timeline_proxy.testing._notches.get(notch_id, []) == []
+    assert plugin.range_container.isEnabled() is False
+
+
+def test_scening_lock_click_duplicates_a_script_scene_into_a_saved_editable_copy(
+    plugin_controller: HarnessPluginController, qtbot: QtBot
+) -> None:
+    plugin = _script_scening_plugin(plugin_controller, _OP)
+    plugin.resize(600, 400)
+    plugin.show()
+    qtbot.waitExposed(plugin)
+    lock = plugin.scenes_view.visualRect(plugin.scenes_model.index(0, Col.DELETE)).center()
+
+    qtbot.mouseClick(plugin.scenes_view.viewport(), Qt.MouseButton.LeftButton, pos=lock)
+
+    original, copy = plugin.scenes_model.scenes
+    assert _scene_contents(plugin) == [("OP", [(0, 10, "intro")]), ("OP (copy)", [(0, 10, "intro")])]
+    assert copy.read_only is False
+    assert {r.id for r in copy.ranges}.isdisjoint(r.id for r in original.ranges)
+    assert [s.name for s in plugin.settings.local_.scenes] == ["OP (copy)"]
+    assert _selected_scene_names(plugin) == ["OP (copy)"]
+
+
+def test_scening_scene_menu_duplicates_and_only_deletes_user_scenes(plugin_controller: HarnessPluginController) -> None:
+    plugin = _script_scening_plugin(plugin_controller, _OP)
+    plugin.scenes_view.selectRow(0)
+
+    states = _open_scenes_menu(plugin, pick="Duplicate scene")
+
+    assert states == {"Duplicate scene": True, "Delete scene": False}
+    assert [(s.name, s.read_only) for s in plugin.scenes_model.scenes] == [("OP", True), ("OP (copy)", False)]
+    assert _open_scenes_menu(plugin) == {"Duplicate scene": True, "Delete scene": True}

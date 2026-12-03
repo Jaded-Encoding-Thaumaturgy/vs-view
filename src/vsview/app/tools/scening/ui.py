@@ -19,7 +19,7 @@ from PySide6.QtCore import (
     Signal,
     Slot,
 )
-from PySide6.QtGui import QAction, QColor, QCursor, QPainter, QPixmap
+from PySide6.QtGui import QAction, QColor, QCursor, QPainter, QPalette, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QColorDialog,
@@ -124,6 +124,9 @@ class SceneTableModel(AbstractTableModel):
             case _ if role == ROLE_CHECK_STATE and col == Col.DISPLAY:
                 return Qt.CheckState.Checked if scene.display else Qt.CheckState.Unchecked
 
+            case Qt.ItemDataRole.ToolTipRole if scene.read_only and col in (Col.NAME, Col.DELETE):
+                return "Defined by the script. Click the lock or right-click → Duplicate to get an editable copy."
+
             case Qt.ItemDataRole.TextAlignmentRole:
                 if col == Col.DISPLAY:
                     return Qt.AlignmentFlag.AlignCenter
@@ -146,6 +149,9 @@ class SceneTableModel(AbstractTableModel):
 
         scene = self.scenes[index.row()]
         col = Col(index.column())
+
+        if scene.read_only and col in (Col.NAME, Col.COLOR):
+            return False
 
         match role:
             case Qt.ItemDataRole.EditRole if col == Col.NAME:
@@ -177,7 +183,10 @@ class SceneTableModel(AbstractTableModel):
 
         base = Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
 
-        return base | Qt.ItemFlag.ItemIsEditable if Col(index.column()) == Col.NAME else base
+        if Col(index.column()) == Col.NAME and not self.scenes[index.row()].read_only:
+            return base | Qt.ItemFlag.ItemIsEditable
+
+        return base
 
     @override
     def headerData(self, section: int, orientation: Qt.Orientation, role: int = Qt.ItemDataRole.DisplayRole) -> Any:
@@ -192,20 +201,22 @@ class SceneTableModel(AbstractTableModel):
         )
 
     def add_scene(self, scene: SceneRow | Sequence[SceneRow], emit_signal: bool = True) -> QModelIndex:
+        return self.insert_scenes(len(self.scenes), scene, emit_signal)
+
+    def insert_scenes(self, row: int, scene: SceneRow | Sequence[SceneRow], emit_signal: bool = True) -> QModelIndex:
         scenes = [scene] if isinstance(scene, SceneRow) else list(scene)
-        row = len(self.scenes)
 
         if not scenes:
             return QModelIndex()
 
         with self.insert_rows(row, row + len(scenes) - 1):
-            self.scenes.extend(scenes)
+            self.scenes[row:row] = scenes
 
         if emit_signal:
             self.scenesModified.emit()
         return self.index(row, 0)
 
-    def remove_scene(self, row: int | Sequence[int]) -> None:
+    def remove_scene(self, row: int | Sequence[int], emit_signal: bool = True) -> None:
         rows = [row] if isinstance(row, int) else sorted(set(row), reverse=True)
 
         removed_scenes = list[SceneRow]()
@@ -217,7 +228,7 @@ class SceneTableModel(AbstractTableModel):
         for scene in removed_scenes:
             self.sceneRemoved.emit(scene)
 
-        if removed_scenes:
+        if removed_scenes and emit_signal:
             self.scenesModified.emit()
 
 
@@ -226,6 +237,7 @@ class SceneTableDelegate(QStyledItemDelegate):
     DELETE_ICON_SIZE = QSize(16, 16)
 
     colorChosen = Signal(QModelIndex)
+    duplicateRequested = Signal(SceneRow)
 
     def __init__(self, outputs_map: dict[int, str], parent: QWidget) -> None:
         super().__init__(parent)
@@ -234,6 +246,14 @@ class SceneTableDelegate(QStyledItemDelegate):
     @cachedproperty
     def delete_pixmap(self) -> QPixmap:
         return load_icon(IconName.X_CIRCLE, self.DELETE_ICON_SIZE, QColor("#e74c3c"))
+
+    @cachedproperty
+    def lock_pixmap(self) -> QPixmap:
+        return load_icon(
+            IconName.LOCK,
+            self.DELETE_ICON_SIZE,
+            QApplication.palette().color(QPalette.ColorRole.PlaceholderText),
+        )
 
     @override
     def initStyleOption(self, option: QStyleOptionViewItem, index: QModelIndex | QPersistentModelIndex) -> None:
@@ -315,7 +335,8 @@ class SceneTableDelegate(QStyledItemDelegate):
     def _paint_delete(
         self, painter: QPainter, option: QStyleOptionViewItem, index: QModelIndex | QPersistentModelIndex
     ) -> None:
-        pm = self.delete_pixmap
+        scene = index.data(SceneTableModel.SceneRowRole)
+        pm = self.lock_pixmap if isinstance(scene, SceneRow) and scene.read_only else self.delete_pixmap
         painter.drawPixmap(self._center_rect(option.rect, self.DELETE_ICON_SIZE.width()).topLeft(), pm)
 
     @override
@@ -326,7 +347,16 @@ class SceneTableDelegate(QStyledItemDelegate):
         option: QStyleOptionViewItem,
         index: QModelIndex | QPersistentModelIndex,
     ) -> bool:
+        read_only = isinstance(scene := index.data(SceneTableModel.SceneRowRole), SceneRow) and scene.read_only
+
         match Col(index.column()), event.type():
+            case Col.DELETE, QEvent.Type.MouseButtonPress if read_only:
+                self.duplicateRequested.emit(scene)
+                return True
+
+            case Col.COLOR | Col.DELETE, _ if read_only:
+                return True
+
             case Col.DISPLAY, QEvent.Type.MouseButtonPress | QEvent.Type.MouseButtonDblClick:
                 new_state = (
                     Qt.CheckState.Unchecked.value
@@ -557,7 +587,7 @@ class RangeTableModel(AbstractTableModel):
         range_item, scene_row = self._data[index.row()]
         col = RangeCol(index.column())
 
-        if (v := self.current_voutput) is None:
+        if scene_row.read_only or (v := self.current_voutput) is None:
             return False
 
         if role == Qt.ItemDataRole.EditRole:
@@ -592,7 +622,12 @@ class RangeTableModel(AbstractTableModel):
         if not index.isValid():
             return Qt.ItemFlag.NoItemFlags
 
-        return Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsEditable
+        base = Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
+
+        if 0 <= index.row() < len(self._data) and self._data[index.row()][1].read_only:
+            return base
+
+        return base | Qt.ItemFlag.ItemIsEditable
 
     @override
     def headerData(self, section: int, orientation: Qt.Orientation, role: int = Qt.ItemDataRole.DisplayRole) -> Any:
@@ -656,8 +691,11 @@ class RangeTableModel(AbstractTableModel):
     def remove_ranges(
         self, indexes: Iterable[QModelIndex | QPersistentModelIndex]
     ) -> list[tuple[RangeFrame | RangeTime, SceneRow]]:
-        """Remove the rows of `indexes` and return the removed ranges with their scenes."""
-        rows = sorted({row for idx in indexes if 0 <= (row := idx.row()) < len(self._data)}, reverse=True)
+        """Remove the rows of `indexes`, except the ranges of read-only scenes, and return the removed ranges."""
+        rows = sorted(
+            {row for idx in indexes if 0 <= (row := idx.row()) < len(self._data) and not self._data[row][1].read_only},
+            reverse=True,
+        )
         removed = list[tuple[RangeFrame | RangeTime, SceneRow]]()
 
         # Rows are removed by runs of adjacent rows, from the bottom, so the rows above keep their index

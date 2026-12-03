@@ -8,6 +8,7 @@ from .api import (
     register_on_unload,
     register_on_workspace_destroy,
     set_output,
+    set_scening,
 )
 
 __all__ = [
@@ -20,4 +21,5 @@ __all__ = [
     "register_on_unload",
     "register_on_workspace_destroy",
     "set_output",
+    "set_scening",
 ]

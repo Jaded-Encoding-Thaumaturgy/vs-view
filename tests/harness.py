@@ -20,6 +20,7 @@ from pytestqt.qtbot import QtBot
 from vsengine import ManagedEnvironment
 from vsengine.loops import get_loop
 
+from vsview.api.scening import ScriptScene
 from vsview.app.outputs.audio import AudioOutput
 from vsview.app.outputs.video import VideoOutput
 from vsview.app.plugins._controller import WorkspaceBlocker as WorkspaceBlockerImplementation
@@ -236,6 +237,7 @@ class HarnessPluginController(QObject):
         self._current_aoutput: AudioOutputProxy | None = None
         self._busy = False
         self.refused_holds = 0
+        self.script_scenes = tuple[ScriptScene, ...]()
 
         self.destroy_callbacks = CallbackRegistry()
         self.managed_plugins = list[WidgetPluginBase[Any, Any]]()

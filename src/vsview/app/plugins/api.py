@@ -53,6 +53,7 @@ from .contracts import AudioOutputProxy, VideoOutputProxy
 from .exceptions import NoCurrentVideoOutputError
 
 if TYPE_CHECKING:
+    from vsview.api.scening import ScriptScene
     from vsview.app.workspace.callbacks import CallbackHandle
 
 logger = getLogger(__name__)
@@ -563,6 +564,15 @@ class PluginAPI(QObject):
         It changes when a load or reload starts its new content, and when the workspace starts to close.
         """
         return _get_controller(self).generation
+
+    @property
+    def script_scenes(self) -> tuple[ScriptScene, ...]:
+        """
+        Return the scenes the script declared with `set_scening` in its last run.
+
+        The tuple is empty when the workspace does not run a script.
+        """
+        return _get_controller(self).script_scenes
 
     def notify(
         self,

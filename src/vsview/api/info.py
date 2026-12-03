@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Callable, MutableMapping
-from typing import Any, NamedTuple, Self
+from typing import TYPE_CHECKING, Any, NamedTuple, Self
+
+if TYPE_CHECKING:
+    from .scening import ScriptScene
 
 
 def is_preview() -> bool:
@@ -18,6 +21,7 @@ class Context(NamedTuple):
     persistent_state: MutableMapping[Any, Any]
     on_workspace_destroy: Callable[..., Any]
     on_unload: Callable[..., Any]
+    add_script_scene: Callable[[ScriptScene], Any]
 
     @classmethod
     def get(cls) -> Self | None:

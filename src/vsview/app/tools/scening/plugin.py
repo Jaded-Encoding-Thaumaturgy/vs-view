@@ -9,14 +9,15 @@ from itertools import chain, count, cycle, islice
 from logging import getLogger
 from pathlib import Path
 from typing import Annotated, Any, Literal, Self, override
+from uuid import UUID, uuid4
 
 import pluggy
 import vsengine
 from jetpytools import cachedproperty, classproperty, to_arr
 from pathvalidate import sanitize_filename
 from pydantic import BaseModel, ConfigDict, Field
-from PySide6.QtCore import QPoint, QSignalBlocker, Qt, Slot
-from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtCore import QItemSelection, QItemSelectionModel, QPoint, QSignalBlocker, Qt, Slot
+from PySide6.QtGui import QAction, QColor, QKeySequence, QPalette
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -42,6 +43,7 @@ from vsview.api import (
     LocalSettingsModel,
     NotificationSeverity,
     PluginAPI,
+    ScriptScene,
     Time,
     VideoOutputProxy,
     WidgetPluginBase,
@@ -66,7 +68,7 @@ from .ui import (
     SceneTableModel,
     confirm_scene_removal,
 )
-from .utils import ColorGenerator, monkey_patch_parser
+from .utils import ColorGenerator, color_from_name, monkey_patch_parser
 from .worker import FFV1_ARGS, H264_ARGS, ExportQueueManager
 
 logger = getLogger(__name__)
@@ -171,6 +173,7 @@ class SceningPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         self.export_manager = ExportQueueManager(self.api, self.settings)
         self._pending_start: Frame | Time | None = None
         self._pending_end: Frame | Time | None = None
+        self._script_defaults = dict[UUID, tuple[bool, set[int]]]()
 
         self.setup_ui()
         self.setup_shortcuts()
@@ -233,6 +236,7 @@ class SceningPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         self.scenes_model.sceneCheckOutputsModified.connect(self._refresh_scene_on_timeline)
         self.scenes_model.sceneRemoved.connect(self._on_scene_removed)
         self.scenes_delegate = SceneTableDelegate(self.output_map, self.scenes_container)
+        self.scenes_delegate.duplicateRequested.connect(self._on_duplicate_requested)
 
         self.scenes_view = QTableView(self.scenes_container, showGrid=False)
         self.scenes_view.setAlternatingRowColors(False)
@@ -242,6 +246,8 @@ class SceningPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         self.scenes_view.setModel(self.scenes_model)
         self.scenes_view.setItemDelegate(self.scenes_delegate)
         self.scenes_view.selectionModel().selectionChanged.connect(self.on_scene_selection_changed)
+        self.scenes_view.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.scenes_view.customContextMenuRequested.connect(self._on_scenes_context_menu)
 
         # Scenes column sizing
         header = self.scenes_view.horizontalHeader()
@@ -435,12 +441,17 @@ class SceningPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         for scene in self.settings.local_.scenes:
             self.scenes_model.add_scene(scene, emit_signal=False)
 
-    # The loader calls this on a worker thread, and the scene table reads output_map on the main thread.
-    @run_in_loop(return_future=False)
     @override
     def on_workspace_loaded(self) -> None:
+        # The loader calls this on a worker thread. The scenes are read here, because the next run replaces them.
+        self._on_workspace_loaded(self.api.script_scenes)
+
+    # The scene table reads output_map on the main thread.
+    @run_in_loop(return_future=False)
+    def _on_workspace_loaded(self, script_scenes: tuple[ScriptScene, ...]) -> None:
         self.output_map.clear()
         self.output_map.update((out.vs_index, out.vs_name) for out in self.api.voutputs)
+        self._sync_script_scenes(script_scenes)
 
     @override
     def on_workspace_destroy(self) -> None:
@@ -599,14 +610,20 @@ class SceningPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
 
     @Slot()
     def on_remove_scene_triggered(self) -> None:
-        if not (selected_indexes := self.scenes_view.selectionModel().selectedRows()):
+        if not (scenes := [s for s in self._selected_scenes() if not s.read_only]):
             return
 
-        scenes = [idx.data(self.scenes_model.SceneRowRole) for idx in selected_indexes]
         if not confirm_scene_removal(self, scenes):
             return
 
-        rows = sorted((idx.row() for idx in self.scenes_view.selectionModel().selectedRows()), reverse=True)
+        rows = sorted(
+            (
+                idx.row()
+                for idx in self.scenes_view.selectionModel().selectedRows()
+                if not idx.data(self.scenes_model.SceneRowRole).read_only
+            ),
+            reverse=True,
+        )
 
         self.scenes_model.remove_scene(rows)
 
@@ -635,6 +652,8 @@ class SceningPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
                 (scene.notch_id for scene in set(self.scenes_model.scenes).difference(all_scenes)),
                 update=True,
             )
+
+            self._update_range_actions()
         else:
             self.range_container.setDisabled(True)
             self.export_scene_action.setDisabled(True)
@@ -655,6 +674,10 @@ class SceningPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
     def on_range_selection_changed(self) -> None:
         selected = self.ranges_view.selectionModel().selectedRows()
 
+        self.remove_range_action.setEnabled(
+            any(not idx.data(self.ranges_model.SceneRowRole).read_only for idx in selected)
+        )
+
         if len(selected) == 1:
             start, _ = self.ranges_model.data(selected[0], self.ranges_model.RangeRole).as_frames(
                 self.api.current_voutput
@@ -674,6 +697,9 @@ class SceningPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
 
     @Slot()
     def on_first_frame_toggle(self) -> None:
+        if not self.range_start_action.isEnabled():
+            return
+
         if self.range_start_action.isChecked():
             self.range_start_action.setChecked(False)
             return
@@ -698,6 +724,9 @@ class SceningPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
 
     @Slot()
     def on_last_frame_toggle(self) -> None:
+        if not self.range_end_action.isEnabled():
+            return
+
         if self.range_end_action.isChecked():
             self.range_end_action.setChecked(False)
             return
@@ -751,6 +780,9 @@ class SceningPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         self.api.timeline.update()
 
     def _add_range(self, start: Frame | Time, end: Frame | Time, scene: SceneRow) -> None:
+        if scene.read_only:
+            return
+
         r: RangeFrame | RangeTime
 
         if isinstance(start, Frame):
@@ -773,13 +805,124 @@ class SceningPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         if scene.display and (not scene.checked_outputs or self.api.current_voutput.vs_index in scene.checked_outputs):
             self.api.timeline.add_notch(scene.notch_id, [r.to_tuple()], scene.color, r.label, r.id)
 
+    def _selected_scenes(self) -> list[SceneRow]:
+        return [idx.data(self.scenes_model.SceneRowRole) for idx in self.scenes_view.selectionModel().selectedRows()]
+
+    def _update_range_actions(self) -> None:
+        # Ranges are added to the last selected scene, as in on_add_range_triggered
+        editable = bool(scenes := self._selected_scenes()) and not scenes[-1].read_only
+
+        if not editable:
+            self.range_start_action.setChecked(False)
+            self.range_end_action.setChecked(False)
+            self.add_range_action.setEnabled(False)
+
+        for action in (self.range_start_action, self.range_end_action, self.add_frame_action):
+            action.setEnabled(editable)
+
+    def _sync_script_scenes(self, script_scenes: Sequence[ScriptScene]) -> None:
+        old = {scene.id: scene for scene in self.scenes_model.scenes if scene.read_only}
+
+        if not old and not script_scenes:
+            return
+
+        new = list[SceneRow]()
+        defaults = dict[UUID, tuple[bool, set[int]]]()
+
+        for script_scene in script_scenes:
+            scene = SceneRow.from_script(
+                script_scene,
+                QColor(script_scene.color) if script_scene.color else color_from_name(script_scene.name),
+            )
+            defaults[scene.id] = (scene.display, set(scene.checked_outputs))
+
+            # Keep what the user toggled since the last run, and follow the script for the rest
+            if (prev := old.get(scene.id)) is not None and (prev_defaults := self._script_defaults.get(scene.id)):
+                if prev.display != prev_defaults[0]:
+                    scene.display = prev.display
+                if prev.checked_outputs != prev_defaults[1]:
+                    scene.checked_outputs = set(prev.checked_outputs)
+
+            new.append(scene)
+
+        self._script_defaults = defaults
+
+        selection_model = self.scenes_view.selectionModel()
+        selected_ids = {scene.id for scene in self._selected_scenes()}
+
+        with QSignalBlocker(selection_model):
+            self.scenes_model.remove_scene(
+                [row for row, scene in enumerate(self.scenes_model.scenes) if scene.read_only],
+                emit_signal=False,
+            )
+            self.scenes_model.insert_scenes(0, new, emit_signal=False)
+
+            selection = QItemSelection()
+            for row, scene in enumerate(self.scenes_model.scenes):
+                if scene.id in selected_ids:
+                    selection.select(self.scenes_model.index(row, 0), self.scenes_model.index(row, 0))
+            selection_model.select(
+                selection,
+                QItemSelectionModel.SelectionFlag.ClearAndSelect | QItemSelectionModel.SelectionFlag.Rows,
+            )
+
+        self.on_scene_selection_changed()
+
+    def _duplicate_scenes(self, scenes: Sequence[SceneRow]) -> None:
+        if not scenes:
+            return
+
+        copies = [
+            SceneRow(
+                color=next(self._color_gen),
+                name=f"{scene.name} (copy)",
+                checked_outputs=set(scene.checked_outputs),
+                ranges=[r.model_copy(update={"id": uuid4()}) for r in scene.ranges],
+            )
+            for scene in scenes
+        ]
+
+        first = self.scenes_model.add_scene(copies)
+        last = self.scenes_model.index(first.row() + len(copies) - 1, 0)
+
+        self.scenes_view.selectionModel().select(
+            QItemSelection(first, last),
+            QItemSelectionModel.SelectionFlag.ClearAndSelect | QItemSelectionModel.SelectionFlag.Rows,
+        )
+        self.scenes_view.scrollTo(last)
+
+    @Slot(object)
+    def _on_duplicate_requested(self, scene: SceneRow) -> None:
+        self._duplicate_scenes([scene])
+
+    @Slot(QPoint)
+    def _on_scenes_context_menu(self, pos: QPoint) -> None:
+        if not (scenes := self._selected_scenes()):
+            return
+
+        plural = "s" if len(scenes) > 1 else ""
+
+        menu = QMenu(self.scenes_view)
+        menu.addAction(
+            self.make_icon((IconName.COPY, self.palette().color(QPalette.ColorRole.Text))),
+            f"Duplicate scene{plural}",
+            lambda: self._duplicate_scenes(scenes),
+        )
+        menu.addSeparator()
+
+        delete_action = menu.addAction(f"Delete scene{plural}", self.on_remove_scene_triggered)
+        delete_action.setEnabled(any(not scene.read_only for scene in scenes))
+
+        menu.exec(self.scenes_view.viewport().mapToGlobal(pos))
+        menu.deleteLater()
+
     @Slot(object)
     def _on_scene_removed(self, scene: SceneRow) -> None:
         self.api.timeline.clear_notches(scene.notch_id, update=True)
 
     @Slot()
     def _persist_scenes(self) -> None:
-        scenes = self.scenes_model.scenes.copy()
+        scenes = [scene for scene in self.scenes_model.scenes if not scene.read_only]
         self.settings.local_.scenes = scenes
 
         if scenes:

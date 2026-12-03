@@ -132,6 +132,25 @@ The upper panel manages **scenes**, which are named containers for ranges. Each 
 - The **Color** swatch changes the scene's color.
 - The **Outputs** column restricts a scene to specific video outputs.
 - The **Display** checkbox toggles the scene's visibility on the timeline.
+- **Duplicate scene**, in the right-click menu, makes a copy of a scene.
+
+### Scenes from a script
+
+A script can also declare scenes itself with [`set_scening`][vsview.api.set_scening]:
+
+```python
+from vsview import set_scening
+
+set_scening("OP", [(0, 2157, "opening"), 2158])
+set_scening("ED", [("0:21:30.000", "0:23:00.000")], color="#e67e22", outputs=0)
+```
+
+These scenes sit at the top of the list with a :lucide-lock: lock.
+
+Since the script owns them, they are read-only and are not saved with your own scenes: they simply come back each time the script runs.
+Their **Display** and **Outputs** settings stay adjustable, and they survive reloads for as long as the workspace is open.
+
+Clicking the lock gives you an editable copy of the scene.
 
 ### Adding Ranges
 

@@ -49,6 +49,7 @@ from vsengine.loops import NO_LOOP, set_loop
 from vsengine.pytest import PolicyFactory
 
 from tests.harness import HarnessPluginController, MockQObject
+from vsview.api import Context
 from vsview.app.main import Application
 from vsview.app.outputs.audio import AudioOutput
 from vsview.app.outputs.video import VideoOutput
@@ -528,6 +529,31 @@ def plugin_controller(qtbot: QtBot, tmp_path: Path) -> Generator[HarnessPluginCo
     finally:
         controller.on_workspace_destroy()
         Shiboken.delete(controller)
+
+
+@pytest.fixture
+def vsview_context(monkeypatch: pytest.MonkeyPatch) -> Callable[..., Context]:
+    """
+    Factory that runs the test inside a fake VSView script.
+
+    Keyword arguments replace `Context` fields; the other fields get no-op defaults.
+    """
+
+    def install(**fields: Any) -> Context:
+        ctx = Context(
+            reload_count=0,
+            is_reload=False,
+            persistent_state={},
+            on_workspace_destroy=lambda *_, **__: None,
+            on_unload=lambda *_, **__: None,
+            add_script_scene=lambda _: None,
+        )._replace(**fields)
+        mod = ModuleType("__vsview__")
+        mod.__vsview_context__ = ctx  # type: ignore[attr-defined]
+        monkeypatch.setitem(sys.modules, "__vsview__", mod)
+        return ctx
+
+    return install
 
 
 # VapourSynth & Environment Fixtures
