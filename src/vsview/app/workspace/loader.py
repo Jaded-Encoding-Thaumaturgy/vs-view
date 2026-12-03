@@ -67,7 +67,7 @@ logger = getLogger(__name__)
 class LoaderWorkspace[T](BaseWorkspace):
     """A workspace that supports loading content."""
 
-    content: T
+    content: T  # pyrefly: ignore[uninitialized-instance-variable]
     """The content being loaded."""
 
     task_timeout_ms: ClassVar[int] = 10_000
@@ -1248,7 +1248,7 @@ class VSEngineWorkspace[T](LoaderWorkspace[T]):
     content_type: ClassVar[Literal["script", "code"]]
     """The type of content to load."""
 
-    script: Script[ManagedEnvironment]
+    script: Script[ManagedEnvironment]  # pyrefly: ignore[uninitialized-instance-variable]
     """The loaded script. Available only after loader() is called."""
 
     def __init__(self, parent: QWidget | None = None) -> None:

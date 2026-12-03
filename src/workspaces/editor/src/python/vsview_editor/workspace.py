@@ -796,7 +796,7 @@ class EditorWorkspace(
 
     @property
     @override
-    def current_file_path(self) -> Path | None:  # pyrefly: ignore[bad-override]
+    def current_file_path(self) -> Path | None:
         return p if (p := self.code_dock.main_filepath) and p.is_file() else None
 
     @property

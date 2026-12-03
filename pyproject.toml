@@ -235,13 +235,13 @@ implicit-reexport = "error"
 incompatible-comparison = "error"
 redundant-cast = "error"
 unannotated-return = "error"
+uninitialized-instance-variable = "warn"
+unknown-attribute-type = "error"
 unknown-base-class = "error"
+unknown-from-error = "error"
 unreachable = "error"
 untyped-function-decorator = "error"
 untyped-class-decorator = "error"
-
-unknown-attribute-type = "error"
-unknown-argument-type = "error"
 
 [[tool.pyrefly.sub-config]]
 matches = "src/vsview/app/plugins/api.py"

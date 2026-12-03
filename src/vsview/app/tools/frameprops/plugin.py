@@ -5,7 +5,6 @@ from __future__ import annotations
 import operator
 from collections import defaultdict
 from collections.abc import Mapping
-from contextlib import suppress
 from logging import getLogger
 from typing import Annotated, Any, ClassVar, Literal, NamedTuple, override
 
@@ -559,13 +558,13 @@ class FramePropsPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconRelo
     identifier = "jet_vsview_frameprops"
     display_name = "Frame Props"
 
-    current_preview_key: str
-
     MAX_DISPLAYED_PROPS = 100
 
     def __init__(self, parent: QWidget, api: PluginAPI) -> None:
         super().__init__(parent, api)
         IconReloadMixin.__init__(self)
+
+        self.current_preview_key: str | None = None
 
         self._current_props: Mapping[str, Any] | None = None
         self._pending_tree_widths = dict[int, int]()
@@ -794,7 +793,7 @@ class FramePropsPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconRelo
             return
 
         props = self.api.current_voutput.props[current_frame]
-        key = getattr(self, "current_preview_key", None)
+        key = self.current_preview_key
 
         if key and key in props and isinstance(props[key], vs.VideoFrame):
             self.preview_view.set_frame(props[key])
@@ -869,9 +868,7 @@ class FramePropsPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconRelo
     def _hide_preview(self) -> None:
         self.splitter.setSizes([1, 0])
         self.preview_view.reset_scene()
-
-        with suppress(AttributeError):
-            del self.current_preview_key
+        self.current_preview_key = None
 
     def _on_env_destroyed(self) -> None:
         # The model items hold raw prop values, which can be frames or nodes of the disposed environment.

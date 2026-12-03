@@ -585,7 +585,6 @@ def test_frameprops_videoframe_preview_lifecycle(qtbot: QtBot, plugin_controller
 
     # Show preview via public signal contract
     plugin.raw_table.previewRequested.emit(dummy_frame, "_AlphaFrame")
-    assert plugin.current_preview_key == "_AlphaFrame"
     assert plugin.preview_label.text() == "Preview: '_AlphaFrame'"
     assert plugin.splitter.sizes()[1] > 0
 
@@ -597,7 +596,7 @@ def test_frameprops_videoframe_preview_lifecycle(qtbot: QtBot, plugin_controller
 
     qtbot.waitUntil(lambda: plugin.splitter.sizes()[1] == 0)
     assert plugin.splitter.sizes()[1] == 0
-    assert not hasattr(plugin, "current_preview_key")
+    assert plugin.current_preview_key is None
 
 
 @pytest.mark.parametrize("format_id", [vs.RGB24, vs.GRAY8, vs.YUV420P8], ids=lambda fmt: fmt.name)

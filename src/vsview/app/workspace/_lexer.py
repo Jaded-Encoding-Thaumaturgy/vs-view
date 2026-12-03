@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 import sys
 from collections.abc import Iterable, Iterator
-from typing import Any, Protocol, override
+from typing import Any, ClassVar, Protocol, override
 
 from pygments.lexer import Lexer
 from pygments.lexers.python import PythonLexer
@@ -22,7 +22,7 @@ type StateToken = tuple[PatternMatch, _TokenType | ByGroups, str | int | tuple[s
 
 
 class StatefulPythonLexer(PythonLexer):
-    _tokens: dict[str, list[StateToken]]
+    _tokens: ClassVar[dict[str, list[StateToken]]]
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)

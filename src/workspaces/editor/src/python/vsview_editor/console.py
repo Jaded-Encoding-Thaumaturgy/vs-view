@@ -25,8 +25,6 @@ EXECUTION_BRIDGE = ContextVar[MonacoBridge | None]("EXECUTION_BRIDGE", default=N
 
 
 class EditorConsoleHandler(RichHandler):
-    lock: threading.RLock  # pyright: ignore[reportIncompatibleVariableOverride]  # pyrefly: ignore[bad-override-mutable-attribute]
-
     def __init__(self, dispatch: Callable[[Literal["stderr", "stdout"], str], None]) -> None:
         self.dispatch = dispatch
         super().__init__(
