@@ -26,26 +26,8 @@
   },
   "files.insertFinalNewline": true,
   "files.trimTrailingWhitespace": true,
-  "mypy-type-checker.ignorePatterns": ["tests/*.py"],
-  "mypy-type-checker.importStrategy": "fromEnvironment",
   "oxc.enable.oxfmt": true,
   "oxc.enable.oxlint": true,
-  "python.analysis.autoFormatStrings": true,
-  "python.analysis.autoImportCompletions": true,
-  "python.analysis.extraPaths": ["./src/vspackrgb/tests"],
-  "python.analysis.packageIndexDepths": [
-    {
-      "depth": 2,
-      "name": "PySide6"
-    },
-    {
-      "depth": 2,
-      "name": "rich"
-    }
-  ],
-  "python.analysis.typeCheckingMode": "standard",
-  "python.analysis.typeEvaluation.deprecateTypingAliases": true,
-  "python.analysis.typeEvaluation.enableReachabilityAnalysis": true,
   "python.terminal.useEnvFile": true,
   "python.testing.pytestArgs": ["."],
   "python.testing.pytestEnabled": true,
