@@ -6,14 +6,33 @@ packages:
 catalogMode: prefer
 
 catalog:
-  '@types/node': 26.6.6
-  '@vitest/coverage-v8': 5.1.1
+  '@codingame/monaco-vscode-api': 41.0.0
+  '@codingame/monaco-vscode-configuration-service-override': 41.0.0
+  '@codingame/monaco-vscode-editor-api': 41.0.0
+  '@codingame/monaco-vscode-extension-api': 41.0.0
+  '@codingame/monaco-vscode-extensions-service-override': 41.0.0
+  '@codingame/monaco-vscode-files-service-override': 41.0.0
+  '@codingame/monaco-vscode-keybindings-service-override': 41.0.0
+  '@codingame/monaco-vscode-languages-service-override': 41.0.0
+  '@codingame/monaco-vscode-log-service-override': 41.0.0
+  '@codingame/monaco-vscode-model-service-override': 41.0.0
+  '@codingame/monaco-vscode-python-default-extension': 41.0.0
+  '@codingame/monaco-vscode-textmate-service-override': 41.0.0
+  '@codingame/monaco-vscode-theme-defaults-default-extension': 41.0.0
+  '@codingame/monaco-vscode-theme-service-override': 41.0.0
+  '@dagrejs/dagre': 3.1.4
+  '@types/node': 26.6.11
+  '@vitest/coverage-v8': 5.1.2
   'happy-dom': 21.0.4
   'lit-html': 3.3.3
-  'typescript': 7.0.2
-  'vite': npm:@voidzero-dev/vite-plus-core@8.3.8001
-  'vite-plus': 1.8.0
-  'vitest': 5.1.1
+  monaco-editor: npm:@codingame/monaco-vscode-editor-api@41.0.0
+  'typescript': 7.1.0-beta
+  'vite': npm:@voidzero-dev/vite-plus-core@8.4.0
+  'vite-plus': 1.9.0
+  'vitest': 5.1.2
+  vscode: npm:@codingame/monaco-vscode-extension-api@41.0.0
+  vscode-jsonrpc: 10.0.2
+  vscode-languageclient: 12.0.0
 overrides:
   'vite@*': 'catalog:'
   'vitest@*': 'catalog:'
@@ -23,13 +42,13 @@ peerDependencyRules:
   allowedVersions:
     vitest: '*'
 minimumReleaseAgeExclude:
-  - '@voidzero-dev/vite-plus-core@1.5.0 || 1.5.1 || 1.6.0 || 8.3.8000 || 8.3.8001'
-  - '@voidzero-dev/vite-plus-darwin-arm64@1.5.0 || 1.5.1 || 1.6.0 || 1.7.0 || 1.8.0'
-  - '@voidzero-dev/vite-plus-darwin-x64@1.5.0 || 1.5.1 || 1.6.0 || 1.7.0 || 1.8.0'
-  - '@voidzero-dev/vite-plus-linux-arm64-gnu@1.5.0 || 1.5.1 || 1.6.0 || 1.7.0 || 1.8.0'
-  - '@voidzero-dev/vite-plus-linux-arm64-musl@1.5.0 || 1.5.1 || 1.6.0 || 1.7.0 || 1.8.0'
-  - '@voidzero-dev/vite-plus-linux-x64-gnu@1.5.0 || 1.5.1 || 1.6.0 || 1.7.0 || 1.8.0'
-  - '@voidzero-dev/vite-plus-linux-x64-musl@1.5.0 || 1.5.1 || 1.6.0 || 1.7.0 || 1.8.0'
-  - '@voidzero-dev/vite-plus-win32-arm64-msvc@1.5.0 || 1.5.1 || 1.6.0 || 1.7.0 || 1.8.0'
-  - '@voidzero-dev/vite-plus-win32-x64-msvc@1.5.0 || 1.5.1 || 1.6.0 || 1.7.0 || 1.8.0'
-  - vite-plus@1.5.0 || 1.5.1 || 1.6.0 || 1.7.0 || 1.8.0
+  - '@voidzero-dev/vite-plus-core@8.4.0'
+  - '@voidzero-dev/vite-plus-darwin-arm64@1.9.0'
+  - '@voidzero-dev/vite-plus-darwin-x64@1.9.0'
+  - '@voidzero-dev/vite-plus-linux-arm64-gnu@1.9.0'
+  - '@voidzero-dev/vite-plus-linux-arm64-musl@1.9.0'
+  - '@voidzero-dev/vite-plus-linux-x64-gnu@1.9.0'
+  - '@voidzero-dev/vite-plus-linux-x64-musl@1.9.0'
+  - '@voidzero-dev/vite-plus-win32-arm64-msvc@1.9.0'
+  - '@voidzero-dev/vite-plus-win32-x64-msvc@1.9.0'
+  - vite-plus@1.9.0
