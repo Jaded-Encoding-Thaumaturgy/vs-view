@@ -175,7 +175,7 @@ class MonacoBridge(BaseWebChannelBridge[PyToJsCommand, JsToPyCommand]):
     @overload
     def dispatch(self, command: Literal[PyToJsCommand.LSP_CONNECT], payload: LspConnectPayload) -> None: ...
     @override
-    def dispatch(self, command: PyToJsCommand, payload: Mapping[str, Any] | None = None) -> None:
+    def dispatch(self, command: PyToJsCommand, payload: Mapping[str, Any] | None = None) -> None:  # ty: ignore[incompatible-method-override]
         super().dispatch(command, payload)
 
     @override
@@ -198,7 +198,7 @@ class MonacoBridge(BaseWebChannelBridge[PyToJsCommand, JsToPyCommand]):
             "ok": True,
             "type": 2 if p.is_dir() else 1,
             # pyrefly: ignore[unsupported-operation] https://github.com/pyrefly-org/pyrefly/issues/5861
-            "ctime": getattr(st, "st_birthtime", st.st_ctime) * 1000,
+            "ctime": getattr(st, "st_birthtime", st.st_ctime) * 1000,  # ty: ignore[deprecated]
             "mtime": int(st.st_mtime * 1000),
             "size": st.st_size,
         }

@@ -482,7 +482,7 @@ class KeyboardLayoutMapper(Singleton):
             logger.warning("Key sequence unsupported %s", key_sequence)
             return QKeySequence()
 
-        comb = cast(QKeyCombination, key_sequence[0])  # pyrefly: ignore[bad-index]
+        comb = cast(QKeyCombination, key_sequence[0])  # pyrefly: ignore[bad-index]  # ty: ignore[not-subscriptable]
         modifiers = comb.keyboardModifiers()
         upper_base = QKeySequence(comb.key()).toString(QKeySequence.SequenceFormat.PortableText).upper()
 
@@ -506,7 +506,7 @@ class KeyboardLayoutMapper(Singleton):
         if translated_char.isalpha():
             translated_char = translated_char.upper()
 
-        new_key = cast(QKeyCombination, QKeySequence(translated_char)[0]).key()  # pyrefly: ignore[bad-index]
+        new_key = cast(QKeyCombination, QKeySequence(translated_char)[0]).key()  # pyrefly: ignore[bad-index]  # ty: ignore[not-subscriptable]
         self._cache[cache_key] = result_seq = QKeySequence(QKeyCombination(modifiers, new_key))
         return result_seq
 

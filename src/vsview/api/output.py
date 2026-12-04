@@ -199,7 +199,7 @@ def set_output(
     outputs = vs.get_outputs()
     nodes = list[vs.VideoNode | vs.AudioNode](flatten([node]))
 
-    indices = to_arr(index) if index is not None else [max(outputs, default=-1) + 1]
+    indices: list[int] = to_arr(index) if index is not None else [max(outputs, default=-1) + 1]
 
     if not indices:
         raise CustomValueError("The index sequence must not be empty", func)
@@ -337,7 +337,7 @@ def catch_output[**P, N: OutputNode](
                 hdr=hdr,
                 downmix=downmix,
                 **kwargs,
-            )
+            )  # ty: ignore[no-matching-overload]
 
             return result
 

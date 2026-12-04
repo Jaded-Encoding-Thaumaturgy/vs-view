@@ -864,7 +864,7 @@ def pixmap_data_uri(pixmap: QPixmap) -> str:
     with open_qbuffer() as buffer:
         pixmap.save(buffer, "PNG", 100)
 
-    b64_str = str(buffer.data().toBase64(), "ascii")  # pyrefly: ignore[bad-argument-type]
+    b64_str = str(buffer.data().toBase64(), "ascii")  # pyrefly: ignore[bad-argument-type]  # ty: ignore[invalid-argument-type]
 
     return f"data:image/png;base64,{b64_str}"
 

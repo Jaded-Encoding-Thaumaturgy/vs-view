@@ -68,11 +68,11 @@ class VideoOutputProxy:
 
     def time_to_frame(self, time: timedelta, fps: VideoOutputProxy | Fraction | None = None) -> Frame:
         """Convert a time to a frame number for this output."""
-        return VideoOutput.time_to_frame(self, time, fps)  # pyrefly: ignore[bad-argument-type]
+        return VideoOutput.time_to_frame(self, time, fps)  # pyrefly: ignore[bad-argument-type]  # ty: ignore[invalid-argument-type]
 
     def frame_to_time(self, frame: int, fps: VideoOutputProxy | Fraction | None = None) -> Time:
         """Convert a frame number to time for this output."""
-        return VideoOutput.frame_to_time(self, frame, fps)  # pyrefly: ignore[bad-argument-type]
+        return VideoOutput.frame_to_time(self, frame, fps)  # pyrefly: ignore[bad-argument-type]  # ty: ignore[invalid-argument-type]
 
 
 @dataclass(frozen=True, slots=True)

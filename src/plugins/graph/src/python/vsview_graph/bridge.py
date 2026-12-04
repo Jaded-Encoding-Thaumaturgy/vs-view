@@ -167,5 +167,5 @@ class GraphBridge(BaseWebChannelBridge[PyToJsCommand, JsToPyCommand]):
     @overload
     def dispatch(self, command: Literal[PyToJsCommand.THEME_UPDATE], payload: ThemeTokens) -> None: ...
     @override
-    def dispatch(self, command: PyToJsCommand, payload: Mapping[str, Any] | None = None) -> None:
+    def dispatch(self, command: PyToJsCommand, payload: Mapping[str, Any] | None = None) -> None:  # ty: ignore[incompatible-method-override]
         super().dispatch(command, payload)

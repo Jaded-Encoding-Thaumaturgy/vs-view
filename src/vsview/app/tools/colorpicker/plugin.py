@@ -508,7 +508,7 @@ class ColorPickerPlugin(WidgetPluginBase[GlobalSettings], IconReloadMixin):
             # fp16
             if fmt.sample_type == vs.FLOAT and bps == 2:
                 byte_offset = y * stride + x * 2
-                res = unpack("e", buffer[byte_offset : byte_offset + 2])[0]  # pyrefly: ignore[bad-argument-type]
+                res = unpack("e", buffer[byte_offset : byte_offset + 2])[0]  # pyrefly: ignore[bad-argument-type]  # ty: ignore[invalid-argument-type]
             else:
                 res = buffer[y * (stride // bps) + x]
 

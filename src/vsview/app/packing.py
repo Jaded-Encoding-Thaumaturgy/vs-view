@@ -223,7 +223,7 @@ class Packer:
             frame.get_stride(0),
             params.pop("format"),
             **params,
-        )
+        )  # ty: ignore[no-matching-overload]
 
         match frame.props.get("_Primaries"), frame.props.get("_Transfer"):
             case vs.PRIMARIES_BT2020, vs.TRANSFER_ST2084:

@@ -149,7 +149,7 @@ class ListEditWidget[T](QWidget, IconReloadMixin):
         super().__init__(parent)
         self.value_type = value_type
         self.adapter = TypeAdapter[T](value_type)
-        self.default_value = to_arr(default_value) if default_value is not None else None
+        self.default_value: list[T] | None = to_arr(default_value) if default_value is not None else None
         self.allow_empty = allow_empty
         self._items_to_val = dict(items) if items is not None else None
         self._val_to_label = {v: k for k, v in items} if items is not None else None

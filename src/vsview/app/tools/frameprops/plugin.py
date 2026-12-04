@@ -515,7 +515,7 @@ class FramePropPreviewGraphicsView(BaseGraphicsView):
             frame.height,
             frame.get_stride(0),
             fmt,
-        ).copy()
+        ).copy()  # ty: ignore[no-matching-overload]
 
     def frame2clip(self, frame: vs.VideoFrame) -> vs.VideoNode:
         key = hash((frame.width, frame.height, frame.format.id))
