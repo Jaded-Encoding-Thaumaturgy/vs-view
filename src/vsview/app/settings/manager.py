@@ -17,7 +17,7 @@ from PySide6.QtWidgets import QApplication
 from rich.pretty import pretty_repr
 
 from ...env import getenv_bool
-from ...types import VPath
+from ...types import VPath, is_callable
 from ..utils import WeakableSignals
 from .models import BaseSettings, GlobalSettings, LocalSettings, validate_lenient
 
@@ -145,7 +145,7 @@ class SettingsManager(Singleton):
         except Exception:
             logger.exception("There was an error when emitting aboutToSaveGlobal")
 
-        if callable(settings):
+        if is_callable(settings, Callable[[], GlobalSettings]):
             settings = settings()
 
         self._global_settings = settings if settings is not None else self._global_settings

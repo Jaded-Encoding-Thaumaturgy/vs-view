@@ -83,7 +83,7 @@ class SafeSlot(Generic[FallbackT]):
             try:
                 return func(*args, **kwargs)
             except Exception as e:
-                logger.debug("%s failed", func.__name__, stacklevel=2, exc_info=e)
+                logger.debug("%s failed", getattr(func, "__name__", func), stacklevel=2, exc_info=e)
                 return self._fallback
 
         return Slot(*self._types, **self._kwargs)(wrapper)

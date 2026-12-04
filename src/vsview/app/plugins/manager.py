@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Concatenate, cast
 
 import pluggy
 from jetpytools import Singleton, inject_self
+from pydantic import BaseModel
 from vapoursynth import AudioNode, VideoNode
 from vsengine.loops import EventLoop, get_loop
 
@@ -299,7 +300,7 @@ class PluginManager(Singleton):
         from ..settings.dialog import PLUGIN_PREFIX
         from ..settings.models import SettingEntry, extract_settings
 
-        def extract_plugin_settings(model: type, plugin_id: str, section_prefix: str) -> list[SettingEntry]:
+        def extract_plugin_settings(model: type[BaseModel], plugin_id: str, section_prefix: str) -> list[SettingEntry]:
             return [
                 entry._replace(key=f"plugins.{plugin_id}.{entry.key}")
                 for entry in extract_settings(model, section_prefix=section_prefix)

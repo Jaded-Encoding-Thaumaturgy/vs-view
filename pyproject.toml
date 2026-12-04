@@ -102,6 +102,7 @@ dev = [
     "types-psutil>=7.2.2",
     "types-pygments>=2.20.0",
     "vsview-pyapp",
+    "ty>=1.1.0, <1.2.0",
     { include-group = "test" },
     { include-group = "plugins" },
 ]
@@ -248,6 +249,40 @@ matches = "src/vsview/app/plugins/api.py"
 [tool.pyrefly.sub-config.errors]
 # https://github.com/pyrefly-org/pyrefly/issues/5864
 no-access = "ignore"
+
+[tool.ty.environment]
+python-version = "3.12"
+python-platform = "all"
+extra-paths = ["stubs"]
+
+[tool.ty.src]
+exclude = ["submodules/"]
+respect-ignore-files = true
+
+[tool.ty.terminal]
+error-on-warning = true
+
+[tool.ty.rules]
+missing-override-decorator = "error"
+missing-type-argument = "error"
+redundant-cast = "error"
+redundant-condition = "error"
+dynamic-function-decorator-return = "error"
+unused-ignore-comment = "error"
+unused-type-ignore-comment = "error"
+blanket-ignore-comment = "error"
+# possibly-unresolved-reference = "warn"
+unsupported-dynamic-base = "warn"
+
+[tool.ty.analysis]
+strict-equality-semantics = true
+strict-generic-narrowing = true
+
+[[tool.ty.overrides]]
+include = ["stubs/vapoursynth/**"]
+
+[tool.ty.overrides.rules]
+all = "ignore"
 
 [tool.ruff]
 line-length = 120

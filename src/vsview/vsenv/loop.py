@@ -14,7 +14,7 @@ from logging import DEBUG, getLogger
 from typing import Any, Literal, NamedTuple, Protocol, overload, override
 
 import vsengine
-from jetpytools import CustomTypeError, CustomValueError, clamp
+from jetpytools import MISSING, CustomTypeError, CustomValueError, clamp
 from PySide6.QtCore import QEventLoop, QObject, QRunnable, QThread, QThreadPool, Signal, Slot
 from PySide6.QtWidgets import QApplication
 from vsengine.futures import UnifiedFuture
@@ -118,7 +118,9 @@ class QtEventLoop(QObject, EventLoop):
     @override
     def to_thread[**P, R](self, func: Callable[P, R], *args: P.args, **kwargs: P.kwargs) -> UnifiedFuture[R]:
         """Run func in Qt's global thread pool."""
-        return self.to_thread_named(func.__name__, func, *args, **kwargs)
+        if (name := getattr(func, "__name__", MISSING)) is MISSING:
+            name = str(func)
+        return self.to_thread_named(name, func, *args, **kwargs)
 
     def to_thread_named[**P, R](
         self,
@@ -351,7 +353,10 @@ def to_thread[**P, R](func: Callable[P, R], *args: P.args, **kwargs: P.kwargs) -
     Same as `vsengine.to_thread`, but requires the `QtEventLoop` and returns a `UnifiedFuture`.
     This preserves the currently running VapourSynth environment (if any).
     """
-    return to_thread_named(func.__name__, func, *args, **kwargs)
+    if (name := getattr(func, "__name__", MISSING)) is MISSING:
+        name = str(func)
+
+    return to_thread_named(name, func, *args, **kwargs)
 
 
 def to_thread_named[**P, R](name: str, func: Callable[P, R], *args: P.args, **kwargs: P.kwargs) -> UnifiedFuture[R]:

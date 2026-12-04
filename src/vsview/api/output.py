@@ -12,7 +12,7 @@ from types import MappingProxyType
 from typing import Any, Literal, SupportsFloat, assert_never, overload
 
 import vapoursynth as vs
-from jetpytools import CustomRuntimeError, CustomValueError, flatten, to_arr
+from jetpytools import MISSING, CustomRuntimeError, CustomValueError, flatten, to_arr
 
 from ..app.outputs import AudioMetadata, VideoMetadata
 from ._helpers import output_metadata as _output_metadata
@@ -322,7 +322,11 @@ def catch_output[**P, N: OutputNode](
         def wrapper(*fn_args: P.args, **fn_kwargs: P.kwargs) -> N:
             result = fn(*fn_args, **fn_kwargs)
 
-            effective_name = fn.__name__ if (name is True or name is None) else name
+            if name is True or name is None:
+                if (effective_name := getattr(fn, "__name__", MISSING)) is MISSING:
+                    effective_name = str(fn)
+            else:
+                effective_name = name
 
             set_output(  # pyrefly: ignore[no-matching-overload]
                 result,

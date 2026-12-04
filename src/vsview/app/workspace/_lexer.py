@@ -9,6 +9,8 @@ from pygments.lexer import Lexer
 from pygments.lexers.python import PythonLexer
 from pygments.token import Error, Whitespace, _TokenType
 
+from ...types import is_callable
+
 
 class PatternMatch(Protocol):
     def __call__(self, string: str, pos: int = 0, endpos: int = sys.maxsize) -> re.Match[str] | None: ...
@@ -46,7 +48,7 @@ class StatefulPythonLexer(PythonLexer):
 
                 if isinstance(action, _TokenType):
                     yield pos, action, m.group()
-                elif callable(action):
+                elif is_callable(action, ByGroups):
                     yield from action(self, m)
 
                 pos = m.end()
