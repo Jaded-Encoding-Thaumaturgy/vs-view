@@ -519,33 +519,37 @@ export class EditorService implements vscode.Disposable {
   }
 
   public onDidChangeContent(listener: () => void): vscode.Disposable {
-    return this.disposables.add(this.contentChangeEmitter.event(listener));
+    return this.disposables.add(vscode.Disposable.from(this.contentChangeEmitter.event(listener)));
   }
 
   public onDidChangeActiveTab(listener: (uri: string | null) => void): vscode.Disposable {
-    return this.disposables.add(this.activeTabChangeEmitter.event(listener));
+    return this.disposables.add(
+      vscode.Disposable.from(this.activeTabChangeEmitter.event(listener)),
+    );
   }
 
   public onDidChangeMainTab(listener: (uri: string | null) => void): vscode.Disposable {
-    return this.disposables.add(this.mainTabChangeEmitter.event(listener));
+    return this.disposables.add(vscode.Disposable.from(this.mainTabChangeEmitter.event(listener)));
   }
 
   public onDidChangeCursorPosition(
     listener: (e: monaco.editor.ICursorPositionChangedEvent) => void,
   ): vscode.Disposable {
-    return this.disposables.add(this.editor.onDidChangeCursorPosition(listener));
+    return this.disposables.add(
+      vscode.Disposable.from(this.editor.onDidChangeCursorPosition(listener)),
+    );
   }
 
   public onDidRequestSave(listener: () => void): vscode.Disposable {
-    return this.disposables.add(this.saveRequestEmitter.event(listener));
+    return this.disposables.add(vscode.Disposable.from(this.saveRequestEmitter.event(listener)));
   }
 
   public onDidRequestSaveAs(listener: () => void): vscode.Disposable {
-    return this.disposables.add(this.saveAsRequestEmitter.event(listener));
+    return this.disposables.add(vscode.Disposable.from(this.saveAsRequestEmitter.event(listener)));
   }
 
   public onDidRequestFormat(listener: () => void): vscode.Disposable {
-    return this.disposables.add(this.formatRequestEmitter.event(listener));
+    return this.disposables.add(vscode.Disposable.from(this.formatRequestEmitter.event(listener)));
   }
 
   public dispose(): void {

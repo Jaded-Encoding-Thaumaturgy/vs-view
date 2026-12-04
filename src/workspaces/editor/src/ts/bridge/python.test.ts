@@ -325,8 +325,7 @@ describe('BridgeService', () => {
 
   describe('1. Command Bus Dispatching', () => {
     it('dispatches editor.applyFormat with the tab and version it was computed from', () => {
-      using fixture = setupInitializedBridgeService().bridgeService;
-      void fixture;
+      using _fixture = setupInitializedBridgeService().bridgeService;
 
       mockBridgeFixture.emitCommand(
         'editor.applyFormat',
@@ -344,8 +343,7 @@ describe('BridgeService', () => {
     });
 
     it('dispatches editor.setTheme to both editor and console services', () => {
-      using fixture = setupInitializedBridgeService().bridgeService;
-      void fixture;
+      using _fixture = setupInitializedBridgeService().bridgeService;
 
       mockBridgeFixture.emitCommand('editor.setTheme', JSON.stringify({ theme: 'vs-dark' }));
       expect(mockEditor.setTheme).toHaveBeenCalledWith('vs-dark');
@@ -360,16 +358,14 @@ describe('BridgeService', () => {
     });
 
     it('dispatches editor.toggleWordWrap', () => {
-      using fixture = setupInitializedBridgeService().bridgeService;
-      void fixture;
+      using _fixture = setupInitializedBridgeService().bridgeService;
 
       mockBridgeFixture.emitCommand('editor.toggleWordWrap', '{}');
       expect(mockEditor.toggleWordWrap).toHaveBeenCalledOnce();
     });
 
     it('dispatches editor.openTab with explicit and default arguments', () => {
-      using fixture = setupInitializedBridgeService().bridgeService;
-      void fixture;
+      using _fixture = setupInitializedBridgeService().bridgeService;
 
       mockBridgeFixture.emitCommand(
         'editor.openTab',
@@ -433,8 +429,7 @@ describe('BridgeService', () => {
     });
 
     it('logs a failed editor.openTab', () => {
-      using fixture = setupInitializedBridgeService().bridgeService;
-      void fixture;
+      using _fixture = setupInitializedBridgeService().bridgeService;
       const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
       const failure = new Error('model failed');
       mockEditor.openTab.mockReturnValueOnce(Result.err(failure));
@@ -448,8 +443,7 @@ describe('BridgeService', () => {
     });
 
     it('dispatches editor.selectTab and logs a failure', () => {
-      using fixture = setupInitializedBridgeService().bridgeService;
-      void fixture;
+      using _fixture = setupInitializedBridgeService().bridgeService;
       const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
 
       mockBridgeFixture.emitCommand('editor.selectTab', JSON.stringify({ uri: 'file:///a.py' }));
@@ -466,8 +460,7 @@ describe('BridgeService', () => {
     });
 
     it('dispatches editor.tabSaved with and without versionId', () => {
-      using fixture = setupInitializedBridgeService().bridgeService;
-      void fixture;
+      using _fixture = setupInitializedBridgeService().bridgeService;
 
       mockBridgeFixture.emitCommand(
         'editor.tabSaved',
@@ -498,8 +491,7 @@ describe('BridgeService', () => {
 
     it('dispatches editor.triggerSave, editor.triggerSaveAs, editor.triggerFormat', () => {
       const { bridgeService, bridge } = setupInitializedBridgeService();
-      using fixture = bridgeService;
-      void fixture;
+      using _fixture = bridgeService;
 
       mockBridgeFixture.emitCommand('editor.triggerSave', '{}');
       expect(mockEditor.requestSave).toHaveBeenCalledOnce();
@@ -516,8 +508,7 @@ describe('BridgeService', () => {
 
     it('answers editor.triggerRun with the flushed state, then editor.runRequested', () => {
       const { bridgeService, bridge } = setupInitializedBridgeService();
-      using fixture = bridgeService;
-      void fixture;
+      using _fixture = bridgeService;
       mockEditor.emitContentChange();
 
       mockBridgeFixture.emitCommand('editor.triggerRun', '{}');
@@ -530,8 +521,7 @@ describe('BridgeService', () => {
 
     it('sends no main content when the main tab did not change', () => {
       const { bridgeService, bridge } = setupInitializedBridgeService();
-      using fixture = bridgeService;
-      void fixture;
+      using _fixture = bridgeService;
       mockEditor.takeChangedMainSnapshot.mockReturnValue(undefined);
 
       mockBridgeFixture.emitCommand('editor.triggerRun', '{}');
@@ -540,8 +530,7 @@ describe('BridgeService', () => {
     });
 
     it('dispatches editor.updateOptions', () => {
-      using fixture = setupInitializedBridgeService().bridgeService;
-      void fixture;
+      using _fixture = setupInitializedBridgeService().bridgeService;
 
       const validOptions = { 'editor.fontSize': 18, 'editor.tabSize': 2 };
       mockBridgeFixture.emitCommand(
@@ -565,8 +554,7 @@ describe('BridgeService', () => {
     });
 
     it('dispatches editor.updateLspSettings and updates workspace configuration', async () => {
-      using fixture = setupInitializedBridgeService().bridgeService;
-      void fixture;
+      using _fixture = setupInitializedBridgeService().bridgeService;
 
       const settings = { 'python.pyrefly.typeCheckingMode': 'strict' };
       mockBridgeFixture.emitCommand(
@@ -587,8 +575,7 @@ describe('BridgeService', () => {
 
     it('handles corrupted settingsJson in editor.updateLspSettings without throwing', async () => {
       const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-      using fixture = setupInitializedBridgeService().bridgeService;
-      void fixture;
+      using _fixture = setupInitializedBridgeService().bridgeService;
 
       mockBridgeFixture.emitCommand(
         'editor.updateLspSettings',
@@ -638,8 +625,7 @@ describe('BridgeService', () => {
         const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
         const failure = new Error('configuration failed');
         makeThrow(failure);
-        using fixture = setupInitializedBridgeService().bridgeService;
-        void fixture;
+        using _fixture = setupInitializedBridgeService().bridgeService;
 
         mockBridgeFixture.emitCommand(
           'editor.updateLspSettings',
@@ -659,8 +645,7 @@ describe('BridgeService', () => {
     });
 
     it('dispatches console commands (append, toggle)', () => {
-      using fixture = setupInitializedBridgeService().bridgeService;
-      void fixture;
+      using _fixture = setupInitializedBridgeService().bridgeService;
 
       mockBridgeFixture.emitCommand('console.append', JSON.stringify({ text: 'Hello\n' }));
       expect(mockConsole.append).toHaveBeenCalledWith('Hello\n');
@@ -676,8 +661,7 @@ describe('BridgeService', () => {
     });
 
     it('dispatches lsp.connect with complete and partial configs', () => {
-      using fixture = setupInitializedBridgeService().bridgeService;
-      void fixture;
+      using _fixture = setupInitializedBridgeService().bridgeService;
 
       mockBridgeFixture.emitCommand(
         'lsp.connect',
@@ -736,8 +720,7 @@ describe('BridgeService', () => {
     });
 
     it('dispatches lsp.disconnect with and without id', () => {
-      using fixture = setupInitializedBridgeService().bridgeService;
-      void fixture;
+      using _fixture = setupInitializedBridgeService().bridgeService;
 
       mockBridgeFixture.emitCommand('lsp.disconnect', JSON.stringify({ id: 'pyrefly' }));
       expect(mockLsp.disconnect).toHaveBeenCalledWith('pyrefly');
@@ -747,8 +730,7 @@ describe('BridgeService', () => {
     });
 
     it('logs a failed lsp.connect or lsp.disconnect', async () => {
-      using fixture = setupInitializedBridgeService().bridgeService;
-      void fixture;
+      using _fixture = setupInitializedBridgeService().bridgeService;
       const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
       const connectFailure = new Error('socket failed');
       const disconnectFailure = new Error('dispose failed');
@@ -775,8 +757,7 @@ describe('BridgeService', () => {
 
     it('logs debug message on unrecognized commands without throwing', () => {
       const consoleDebugSpy = vi.spyOn(console, 'debug').mockImplementation(() => {});
-      using fixture = setupInitializedBridgeService().bridgeService;
-      void fixture;
+      using _fixture = setupInitializedBridgeService().bridgeService;
 
       expect(() => {
         mockBridgeFixture.emitCommand('custom.nonexistentAction', '{}');
@@ -791,8 +772,7 @@ describe('BridgeService', () => {
   describe('2. JSON Payload Resilience', () => {
     it('safely handles corrupted/invalid JSON strings without throwing', () => {
       const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-      using fixture = setupInitializedBridgeService().bridgeService;
-      void fixture;
+      using _fixture = setupInitializedBridgeService().bridgeService;
 
       expect(() => {
         mockBridgeFixture.emitCommand('editor.applyFormat', '{malformed JSON syntax');
@@ -807,8 +787,7 @@ describe('BridgeService', () => {
 
     it('safely handles non-object JSON payloads (e.g. primitives)', () => {
       vi.spyOn(console, 'error').mockImplementation(() => {});
-      using fixture = setupInitializedBridgeService().bridgeService;
-      void fixture;
+      using _fixture = setupInitializedBridgeService().bridgeService;
 
       expect(() => {
         mockBridgeFixture.emitCommand('editor.applyFormat', '123');
@@ -821,8 +800,7 @@ describe('BridgeService', () => {
     });
 
     it('safely ignores payloads with invalid property types', () => {
-      using fixture = setupInitializedBridgeService().bridgeService;
-      void fixture;
+      using _fixture = setupInitializedBridgeService().bridgeService;
 
       expect(() => {
         mockBridgeFixture.emitCommand(
@@ -986,8 +964,7 @@ describe('BridgeService', () => {
 
     it('batches rapid content changes with a 300ms debounce timer', () => {
       const { bridgeService, bridge } = setupInitializedBridgeService();
-      using fixture = bridgeService;
-      void fixture;
+      using _fixture = bridgeService;
 
       mockEditor.emitContentChange();
       mockEditor.emitContentChange();
@@ -1015,8 +992,7 @@ describe('BridgeService', () => {
 
     it('flushes pending content changes immediately on tab changes', () => {
       const { bridgeService, bridge } = setupInitializedBridgeService();
-      using fixture = bridgeService;
-      void fixture;
+      using _fixture = bridgeService;
 
       // Start debounce timer
       mockEditor.emitContentChange();
@@ -1037,8 +1013,7 @@ describe('BridgeService', () => {
 
     it('flushes pending content changes on main tab changes, before editor.mainTabChanged', () => {
       const { bridgeService, bridge } = setupInitializedBridgeService();
-      using fixture = bridgeService;
-      void fixture;
+      using _fixture = bridgeService;
 
       mockEditor.emitContentChange();
       expect(bridge.dispatchFromJs).not.toHaveBeenCalled();
@@ -1182,8 +1157,7 @@ describe('BridgeService', () => {
 
     it('forwards editor service events to bridge slots', () => {
       const { bridgeService, bridge } = setupInitializedBridgeService();
-      using fixture = bridgeService;
-      void fixture;
+      using _fixture = bridgeService;
 
       mockEditor.emitCursorPositionChange(42, 10);
       expect(bridge.dispatchFromJs).toHaveBeenCalledWith(
@@ -1203,8 +1177,7 @@ describe('BridgeService', () => {
     });
 
     it('forwards console service toggle and resize events to editor layout', () => {
-      using fixture = setupInitializedBridgeService().bridgeService;
-      void fixture;
+      using _fixture = setupInitializedBridgeService().bridgeService;
 
       mockConsole.emitToggle(false);
       expect(mockEditor.layout).toHaveBeenCalledOnce();

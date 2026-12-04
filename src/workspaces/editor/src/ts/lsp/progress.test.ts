@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vite-plus/test';
-import type * as vscode from 'vscode';
+import { vi } from 'vite-plus/test';
+
+vi.mock('vscode', () => ({
+  Disposable: {
+    from: (...disposables: Array<{ dispose?: () => void }>) => ({
+      dispose: () => disposables.forEach((d) => d.dispose?.()),
+    }),
+  },
+}));
+
+import * as vscode from 'vscode';
 
 import { LspProgressTracker } from './progress';
 
@@ -16,12 +26,12 @@ function createMockCancellationToken(): {
     },
     onCancellationRequested(listener: (e: unknown) => unknown): vscode.Disposable {
       listeners.push(listener);
-      return {
+      return vscode.Disposable.from({
         dispose: () => {
           const idx = listeners.indexOf(listener);
           if (idx !== -1) listeners.splice(idx, 1);
         },
-      };
+      });
     },
   };
 

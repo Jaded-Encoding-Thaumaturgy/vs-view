@@ -341,7 +341,7 @@ vi.mock('monaco-editor', () => ({
       const model = new FakeTextModel(
         content,
         language || 'plaintext',
-        uri as typeof FakeUri.prototype,
+        FakeUri.parse(uri.toString()),
       );
       modelsMap.set(uri.toString(), model);
       return model;

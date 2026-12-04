@@ -18,6 +18,7 @@ import {
   KeyCode,
   ScanCodeUtils,
 } from '@codingame/monaco-vscode-api/vscode/vs/base/common/keyCodes';
+import { URI } from '@codingame/monaco-vscode-api/vscode/vs/base/common/uri';
 import { SyncDescriptor } from '@codingame/monaco-vscode-api/vscode/vs/platform/instantiation/common/descriptors';
 import type { IKeyboardEvent } from '@codingame/monaco-vscode-api/vscode/vs/platform/keybinding/common/keybinding';
 import { MarkdownRendererService } from '@codingame/monaco-vscode-api/vscode/vs/platform/markdown/browser/markdownRenderer';
@@ -31,7 +32,7 @@ import getFilesServiceOverride, {
 import getKeybindingsServiceOverride from '@codingame/monaco-vscode-keybindings-service-override';
 import {
   WindowsKeyboardMapper,
-  type WindowsNativeResolvedKeybinding,
+  WindowsNativeResolvedKeybinding,
 } from '@codingame/monaco-vscode-keybindings-service-override/vscode/vs/workbench/services/keybinding/common/windowsKeyboardMapper';
 import getLanguagesServiceOverride from '@codingame/monaco-vscode-languages-service-override';
 import getLogServiceOverride from '@codingame/monaco-vscode-log-service-override';
@@ -41,7 +42,6 @@ import getTextmateServiceOverride from '@codingame/monaco-vscode-textmate-servic
 import textmateWorker from '@codingame/monaco-vscode-textmate-service-override/worker?worker';
 import { whenReady as whenThemeExtensionReady } from '@codingame/monaco-vscode-theme-defaults-default-extension';
 import getThemeServiceOverride from '@codingame/monaco-vscode-theme-service-override';
-import * as monaco from 'monaco-editor';
 import editorWorker from 'monaco-editor/esm/vs/editor/editor.worker?worker';
 import * as vscode from 'vscode';
 import { Result } from 'vsview-shared';
@@ -92,8 +92,8 @@ if (origResolveKeyboardEvent) {
             new ScanCodeChord(chord.ctrlKey, chord.shiftKey, chord.altKey, chord.metaKey, scanCode),
           ]),
         );
-        if (resolved) {
-          return resolved as WindowsNativeResolvedKeybinding;
+        if (resolved instanceof WindowsNativeResolvedKeybinding) {
+          return resolved;
         }
       }
     }
@@ -119,8 +119,8 @@ export async function initVscodeServices(): Promise<Result<void>> {
   const githubExtension = githubExtResult.ok ? githubExtResult.value : null;
 
   // Register memory filesystem files before file service initialization
-  const workspaceDirUri = monaco.Uri.parse('file:///workspace');
-  const workspaceFileUri = monaco.Uri.parse('file:///workspace/workspace.code-workspace');
+  const workspaceDirUri = URI.parse('file:///workspace');
+  const workspaceFileUri = URI.parse('file:///workspace/workspace.code-workspace');
 
   const fsProvider = new RegisteredFileSystemProvider(false);
   const mkdirRes = Result.fromThrowable(() => fsProvider.mkdirSync(workspaceDirUri));

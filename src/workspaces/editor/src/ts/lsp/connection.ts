@@ -1,4 +1,4 @@
-import type * as vscode from 'vscode';
+import * as vscode from 'vscode';
 import {
   AbstractMessageReader,
   AbstractMessageWriter,
@@ -54,7 +54,7 @@ export class WebSocketMessageReader
 
   public override listen(callback: DataCallback): vscode.Disposable {
     if (this.isDisposed) {
-      return { dispose: () => {} };
+      return vscode.Disposable.from({ dispose: () => {} });
     }
     this.callback = callback;
 
@@ -68,11 +68,11 @@ export class WebSocketMessageReader
       }
     }
 
-    return {
+    return vscode.Disposable.from({
       dispose: () => {
         this.callback = null;
       },
-    };
+    });
   }
 
   public override dispose(): void {
