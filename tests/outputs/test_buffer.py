@@ -273,7 +273,7 @@ def test_frame_buffer_get_next_frame_main_and_plugin_error_exception_group(
     fb.register_plugin_node("plug", failing_plugin)
     fb.allocate(range(2))
 
-    with pytest.raises(ExceptionGroup, match=r"Failed to render main frame") as exc_info:
+    with pytest.RaisesGroup(vs.Error, vs.Error, match=r"Failed to render main frame") as exc_info:
         fb.get_next_frame()
 
     assert len(exc_info.value.exceptions) == 2

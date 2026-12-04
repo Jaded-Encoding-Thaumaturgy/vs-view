@@ -693,7 +693,7 @@ def test_graph_plugin_export_graph_formats(
     mocker.patch.object(QFileDialog, "getSaveFileName", return_value=(str(out_file), ""))
 
     plugin.view.bridge.dispatchFromJs(JsToPyCommand.EXPORT_GRAPH, json.dumps({"format": fmt.value, "clipboard": False}))
-    qtbot.waitUntil(lambda: out_file.exists(), timeout=2000)
+    qtbot.waitUntil(out_file.exists, timeout=2000)
     file_text = out_file.read_text(encoding="utf-8")
 
     match fmt:
@@ -773,7 +773,7 @@ def test_graph_context_menu_structure_and_actions(
     dot_path = tmp_path / "menu_export.dot"
     mocker.patch.object(QFileDialog, "getSaveFileName", return_value=(str(dot_path), ""))
     save_action_map["DOT…"].trigger()
-    qtbot.waitUntil(lambda: dot_path.exists(), timeout=2000)
+    qtbot.waitUntil(dot_path.exists, timeout=2000)
     assert "digraph" in dot_path.read_text(encoding="utf-8")
 
 

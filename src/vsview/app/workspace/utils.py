@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-import importlib
 import importlib.metadata
+import importlib.util
 import inspect
 import sys
 import sysconfig
@@ -9,7 +9,6 @@ import textwrap
 from collections import UserDict
 from collections.abc import Iterable
 from functools import cache
-from importlib.util import find_spec
 from logging import getLogger
 from pathlib import Path
 from typing import Any, override
@@ -83,7 +82,7 @@ def evict_packages(packages: Iterable[str]) -> None:
 @cache
 def get_default_script() -> str:
     code = ""
-    if find_spec("vstools"):
+    if importlib.util.find_spec("vstools"):
         code += "from vstools import core, initialize_clip, vs\n"
     else:
         code += "import vapoursynth as vs\n"
@@ -95,7 +94,7 @@ def get_default_script() -> str:
 
     code += "clip = core.std.BlankClip()\n"
 
-    if find_spec("vstools"):
+    if importlib.util.find_spec("vstools"):
         code += "clip = initialize_clip(clip, None)\n"
     else:
         code += textwrap.dedent("""

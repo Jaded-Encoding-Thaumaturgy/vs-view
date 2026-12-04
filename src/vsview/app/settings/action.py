@@ -4,7 +4,7 @@ from typing import Self, override
 from PySide6.QtGui import QKeySequence
 
 
-class ActionDefinition(str):
+class ActionDefinition(str):  # ruff: ignore[subclass-builtin]
     """
     Unified definition and identifier for a shortcut action.
     """
@@ -72,8 +72,8 @@ class ActionID(StrEnum):
     SEEK_PREVIOUS_NOTCH = "workspace.loader.timeline.seek_previous_notch", "Seek Previous Notch Boundary", "Ctrl+Left"
     SEEK_NEXT_NOTCH = "workspace.loader.timeline.seek_next_notch", "Seek Next Notch Boundary", "Ctrl+Right"
     # fmt: off
-    SEEK_PREVIOUS_NOTCH_START = "workspace.loader.timeline.seek_previous_notch_start", "Seek Previous Notch Start", "Ctrl+Shift+Left"  # noqa: E501
-    SEEK_NEXT_NOTCH_START = "workspace.loader.timeline.seek_next_notch_start", "Seek Next Notch Start", "Ctrl+Shift+Right"  # noqa: E501
+    SEEK_PREVIOUS_NOTCH_START = "workspace.loader.timeline.seek_previous_notch_start", "Seek Previous Notch Start", "Ctrl+Shift+Left"  # ruff: ignore[line-too-long]
+    SEEK_NEXT_NOTCH_START = "workspace.loader.timeline.seek_next_notch_start", "Seek Next Notch Start", "Ctrl+Shift+Right"  # ruff: ignore[line-too-long]
     # fmt: on
     JUMP_TO_TIME = "workspace.loader.timeline.jump_to_time", "Jump to Time", "Ctrl+F"
     JUMP_TO_FRAME = "workspace.loader.timeline.jump_to_frame", "Jump to Frame", "Ctrl+G"

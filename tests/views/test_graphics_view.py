@@ -130,7 +130,7 @@ def test_zoom_to_slider_and_slider_to_zoom_conversions(qtbot: QtBot) -> None:
     original_factors = view.zoom_factors.copy()
     view.zoom_factors = [1.0]
     assert view.zoom_to_slider(1.0) == 50
-    assert view.slider_to_zoom(50) == 1.0
+    assert math.isclose(view.slider_to_zoom(50), 1.0)
     view.zoom_factors = original_factors
 
 
@@ -267,40 +267,40 @@ def test_set_sar_and_sar_applied_state(qtbot: QtBot) -> None:
         return view.sar_applied
 
     # 1.0 SAR defaults
-    assert view.sar == 1.0
+    assert math.isclose(view.sar, 1.0)
     assert is_sar_applied() is False
-    assert view.display_sar == 1.0
+    assert math.isclose(view.display_sar, 1.0)
     assert view.apply_sar_action.isEnabled() is False
-    assert view.pixmap_item.transform().m11() == 1.0
+    assert math.isclose(view.pixmap_item.transform().m11(), 1.0)
 
     # Setting non-1.0 SAR enables action but does not apply scaling until requested
     view.set_sar(1.5)
-    assert view.sar == 1.5
+    assert math.isclose(view.sar, 1.5)
     assert view.apply_sar_action.isEnabled() is True
     assert is_sar_applied() is False
-    assert view.display_sar == 1.0
-    assert view.pixmap_item.transform().m11() == 1.0
+    assert math.isclose(view.display_sar, 1.0)
+    assert math.isclose(view.pixmap_item.transform().m11(), 1.0)
 
     # Applying SAR updates display_sar, item transform m11, and action check state
     view.sar_applied = True
     assert is_sar_applied() is True
     assert view.apply_sar_action.isChecked() is True
-    assert view.display_sar == 1.5
-    assert view.pixmap_item.transform().m11() == 1.5
+    assert math.isclose(view.display_sar, 1.5)
+    assert math.isclose(view.pixmap_item.transform().m11(), 1.5)
 
     # Toggling SAR off restores standard 1.0 item transform
     view.sar_applied = False
     assert is_sar_applied() is False
     assert view.apply_sar_action.isChecked() is False
-    assert view.display_sar == 1.0
-    assert view.pixmap_item.transform().m11() == 1.0
+    assert math.isclose(view.display_sar, 1.0)
+    assert math.isclose(view.pixmap_item.transform().m11(), 1.0)
 
     # Re-enabling SAR and then resetting SAR to 1.0 automatically clears applied state
     view.sar_applied = True
     view.set_sar(1.0)
     assert view.apply_sar_action.isEnabled() is False
     assert is_sar_applied() is False
-    assert view.pixmap_item.transform().m11() == 1.0
+    assert math.isclose(view.pixmap_item.transform().m11(), 1.0)
 
 
 def test_sar_display_transform_signal(qtbot: QtBot) -> None:
@@ -320,7 +320,7 @@ def test_sar_display_transform_signal(qtbot: QtBot) -> None:
     assert blocker.args
     emitted_transform = blocker.args[0]
     assert isinstance(emitted_transform, QTransform)
-    assert emitted_transform.m11() == 2.0
+    assert math.isclose(emitted_transform.m11(), 2.0)
 
 
 def test_coordinate_mapping_under_various_sar_and_zoom(qtbot: QtBot) -> None:
@@ -704,7 +704,7 @@ def test_reset_scene_keeps_the_sar_and_clear_scene_removes_every_item(qtbot: QtB
     view.reset_scene()
 
     assert view.sar_applied is True
-    assert view.pixmap_item.transform().m11() == 2.0
+    assert math.isclose(view.pixmap_item.transform().m11(), 2.0)
 
     view.clear_scene()
 

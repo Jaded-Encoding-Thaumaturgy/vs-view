@@ -13,7 +13,6 @@ from logging import DEBUG, LogRecord, getLogger
 from types import TracebackType
 from typing import override
 
-import niquests
 import niquests.structures
 from jetpytools import clamp
 from PySide6.QtCore import QPointF
@@ -150,10 +149,10 @@ def get_temporal_weight(x: float, curve_points: Sequence[QPointF]) -> float:
 
     # Ensure idx is mapped to a valid interval segment [idx-1, idx]
     idx = clamp(idx, 1, len(curve_points) - 1)
-    l, r = curve_points[idx - 1], curve_points[idx]  # noqa: E741
+    l, r = curve_points[idx - 1], curve_points[idx]  # ruff: ignore[ambiguous-variable-name]
 
     # Linear interpolation
-    w = l.y() if (dx := r.x() - l.x()) == 0.0 else l.y() + (r.y() - l.y()) * (x - l.x()) / dx
+    w = l.y() if math.isclose(dx := r.x() - l.x(), 0.0, abs_tol=1e-9) else l.y() + (r.y() - l.y()) * (x - l.x()) / dx
 
     return max(0.0, w)
 

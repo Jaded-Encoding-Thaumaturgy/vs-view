@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import gc
+import math
 import weakref
 from typing import Any, Literal, NamedTuple
 
@@ -89,7 +90,7 @@ def test_hover_popup_update_state(timeline_control_bar: TimelineControlBar) -> N
     popup.update_state(250)
 
     assert popup.hover_x == 250
-    assert popup.zoom_factor == 7.5
+    assert math.isclose(popup.zoom_factor, 7.5)
     assert popup.radius == 80
     assert popup.width() == 160  # radius * 2
 
@@ -440,7 +441,7 @@ def test_timeline_display_scale_follows_the_global_setting(
     SettingsManager.global_settings.timeline.display_scale = 1.75
     SettingsManager.signals.globalChanged.emit()
 
-    assert timeline.display_scale == 1.75
+    assert math.isclose(timeline.display_scale, 1.75)
 
 
 @pytest.mark.parametrize(
@@ -919,7 +920,7 @@ def test_playback_container_speed_reset_goes_back_to_normal_speed(qtbot: QtBot) 
 
     qtbot.mouseClick(container.speed_reset_btn, Qt.MouseButton.LeftButton)
 
-    assert container.settings.speed == 1.0
+    assert math.isclose(container.settings.speed, 1.0)
     assert container.speed_slider.value() == 50
 
 
@@ -954,13 +955,13 @@ def test_playback_container_volume_mute_controls(qtbot: QtBot) -> None:
     container.muteChanged.connect(mute_signals.append)
 
     container.volume = 0.8
-    assert container.volume == 0.8
+    assert math.isclose(container.volume, 0.8)
     assert container.volume_slider.value() == 800
 
     container.is_muted = True
     assert is_muted() is True
-    assert container.volume == 0.0  # Muted volume is 0.0
-    assert container.raw_volume == 0.8  # Preserves raw volume
+    assert math.isclose(container.volume, 0.0, abs_tol=1e-9)  # Muted volume is 0.0
+    assert math.isclose(container.raw_volume, 0.8)  # Preserves raw volume
 
     # Changing slider unmutes
     container.volume_slider.setValue(600)
@@ -977,7 +978,7 @@ def test_playback_container_audio_delay_settings(qtbot: QtBot) -> None:
     container.audioDelayChanged.connect(delay_signals.append)
 
     container.audio_delay = 0.125
-    assert container.audio_delay == 0.125
+    assert math.isclose(container.audio_delay, 0.125)
     assert pytest.approx(container.audio_delay_combo.value()) == 125.0
     assert 0.125 in delay_signals
 
@@ -1262,7 +1263,7 @@ def test_playback_container_context_menu_shows_the_current_settings(
     open_context_menu(container, mocker)
 
     assert container.seek_step_spinbox.value() == 7
-    assert container.settings.speed == 4.5
+    assert math.isclose(container.settings.speed, 4.5)
     assert container.speed_slider.value() == 75
     assert container.uncap_checkbox.isChecked() is True
     assert container.speed_slider.isEnabled() is False
@@ -1290,11 +1291,11 @@ def test_playback_container_audio_delay_reset_to_global(qtbot: QtBot) -> None:
 
     SettingsManager.global_settings.playback.audio_delay = 0.05
     pc.audio_delay = 0.20
-    assert pc.audio_delay == 0.20
+    assert math.isclose(pc.audio_delay, 0.20)
 
     # Trigger reset action
     pc.reset_audio_delay_to_global_action.trigger()
-    assert pc.audio_delay == 0.05
+    assert math.isclose(pc.audio_delay, 0.05)
 
 
 def test_timeline_click_bounds_clamping(timeline_control_bar: TimelineControlBar) -> None:

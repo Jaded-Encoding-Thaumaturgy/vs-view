@@ -161,8 +161,8 @@ def test_scale_value_to_float_16bit_float_passthrough() -> None:
     clip_16f = core.std.BlankClip(format=vs.GRAYS, width=16, height=16, length=1).resize.Point(format=vs.GRAYH)
     frame_16f = clip_16f.get_frame(0)
 
-    assert scale_value_to_float(0.75, frame_16f) == 0.75
-    assert scale_value_to_float(-0.5, frame_16f, chroma=True) == -0.5
+    assert math.isclose(scale_value_to_float(0.75, frame_16f), 0.75)
+    assert math.isclose(scale_value_to_float(-0.5, frame_16f, chroma=True), -0.5)
 
 
 @pytest.mark.parametrize(

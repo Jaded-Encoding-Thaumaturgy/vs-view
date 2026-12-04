@@ -357,7 +357,7 @@ class TabViewWidget(BaseTabWidget):
     @contextmanager
     def disabled(self) -> Generator[None]:
         self.setDisabled(True)
-        yield
+        yield  # ruff: ignore[fallible-context-manager]
         self.setDisabled(False)
 
     @Slot(int)

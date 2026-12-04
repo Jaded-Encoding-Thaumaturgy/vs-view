@@ -20,7 +20,7 @@ class SessionSecrets:
 
     def get(self, context: str, key: str) -> str | None:
         if (context, key) in self._session:
-            return self._session[(context, key)]
+            return self._session[context, key]
 
         try:
             return self._secrets.get(context, key)
@@ -33,7 +33,7 @@ class SessionSecrets:
     def set(self, context: str, key: str, value: str | None) -> None:
         # The field of an unreadable secret starts empty, so saving it could erase the stored secret.
         if (context, key) in self._unreadable:
-            self._session[(context, key)] = value
+            self._session[context, key] = value
             return
 
         try:
@@ -43,7 +43,7 @@ class SessionSecrets:
                 self._secrets.delete(context, key)
         except SecretsError:
             logger.warning("Could not save the %s/%s secret to the keyring", context, key, exc_info=True)
-            self._session[(context, key)] = value
+            self._session[context, key] = value
             self._on_error(WRITE_ERROR_MESSAGE)
         else:
             self._session.pop((context, key), None)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import pkgutil
 from collections.abc import Callable, Generator
 from concurrent.futures import Future
@@ -167,7 +168,7 @@ def test_e2e_complete_user_journey(
     # Export scene via QPFileSerializer
     export_file = tmp_path / "scenes_export.qp"
     scening_plugin.serialize_exported_scene(str(export_file), QPFileSerializer())
-    qtbot.waitUntil(lambda: export_file.is_file(), timeout=3000)
+    qtbot.waitUntil(export_file.is_file, timeout=3000)
 
     assert export_file.is_file()
     assert export_file.read_text(encoding="utf-8") == "24 K\n"
@@ -215,12 +216,12 @@ def test_e2e_multi_tab_lifecycle_and_disposal(
     # 6. Test Zoom synchronization across tabs
     ws.tab_manager.sync_zoom_btn.setChecked(True)
     ws.tab_manager.current_view.set_zoom(2.0)
-    assert ws.tab_manager.current_view.current_zoom == 2.0
+    assert math.isclose(ws.tab_manager.current_view.current_zoom, 2.0)
 
     # Switch back to Tab 0 and verify zoom is preserved via synchronization
     ws.tab_manager.switch_tab(0)
     qtbot.waitUntil(lambda: ws.outputs_manager.current_video_index == 0, timeout=3000)
-    assert ws.tab_manager.current_view.current_zoom == 2.0
+    assert math.isclose(ws.tab_manager.current_view.current_zoom, 2.0)
 
     # 7. Delete workspace and assert clean teardown
     main_window.delete_workspace(btn)

@@ -45,4 +45,4 @@ def monkey_patch_parser(parser: Parser, color_gen: ColorGenerator) -> Generator[
     try:
         yield
     finally:
-        delattr(parser, "get_color")
+        del parser.get_color

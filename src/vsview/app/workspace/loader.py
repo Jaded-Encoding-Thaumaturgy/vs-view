@@ -4,9 +4,9 @@ import gc
 import re
 from abc import abstractmethod
 from collections import deque
-from collections.abc import Callable, Generator, Sequence
+from collections.abc import Callable, Sequence
 from concurrent.futures import Future, wait
-from contextlib import ExitStack, contextmanager, suppress
+from contextlib import ExitStack, suppress
 from functools import partial
 from logging import getLogger
 from pathlib import Path
@@ -383,12 +383,6 @@ class LoaderWorkspace[T](BaseWorkspace):
         """
         return self._unload_callbacks.add(cb, *args, **kwargs)
 
-    @contextmanager
-    def status_loading(self, loading_message: str, completed_message: str) -> Generator[None]:
-        self.statusLoadingStarted.emit(loading_message)
-        yield
-        self.statusLoadingFinished.emit(completed_message)
-
     def get_output_metadata(self) -> dict[int, Any]:
         """
         Get metadata for VapourSynth outputs.
@@ -409,7 +403,7 @@ class LoaderWorkspace[T](BaseWorkspace):
 
         try:
             PluginManager.wait_for_loaded()
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:  # ruff: ignore[blind-except]
             logger.warning("Plugin loading failed (%s); loading the content with the plugins that loaded", e)
 
     def on_views_created(self, views: Sequence[GraphicsView]) -> None:
@@ -589,7 +583,7 @@ class LoaderWorkspace[T](BaseWorkspace):
             else:
                 with QSignalBlocker(self.tab_manager):
                     self.tab_manager.swap_tabs(tabs, self.outputs_manager.current_video_index)
-                current_tab_i = self.loop.from_thread(lambda: self.tab_manager.tabs.currentIndex()).result()
+                current_tab_i = self.loop.from_thread(self.tab_manager.tabs.currentIndex).result()
 
             self.tbar.playback_container.set_audio_outputs(aoutputs, self.outputs_manager.current_audio_index)
 

@@ -164,7 +164,7 @@ class Application(QApplication):
             1000,
             1000,
             Qt.TextFlag.TextWordWrap | Qt.AlignmentFlag.AlignLeft,
-            "日本語（テスト）「漢字」",  # noqa: RUF001
+            "日本語（テスト）「漢字」",  # ruff: ignore[ambiguous-unicode-character-string]
         )
         logger.log(DEBUG - 1, "DirectWrite trigger done")
 

@@ -6,7 +6,6 @@ from typing import TYPE_CHECKING, Any, override
 from uuid import uuid4
 
 from jetpytools import SPath
-from pygments.style import Style
 from pygments.styles import get_style_by_name
 from pygments.token import Token
 from PySide6.QtCore import QMimeData, QRect, QSize, Qt, Signal, Slot

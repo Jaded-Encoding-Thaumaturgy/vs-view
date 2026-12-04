@@ -332,7 +332,7 @@ class TestLineEndings:
     ) -> None:
         send_from_js(editor_workspace, JsToPyCommand.FORMAT_REQUESTED, snapshot(UNTITLED_URI, "a=1\r\nb=2\r\n", 5))
 
-        qtbot.waitUntil(lambda: editor_workspace.code_dock.format_btn.isEnabled(), timeout=10000)
+        qtbot.waitUntil(editor_workspace.code_dock.format_btn.isEnabled, timeout=10000)
         assert dispatch.call_args_list == [
             call(PyToJsCommand.APPLY_FORMAT, {"uri": UNTITLED_URI, "versionId": 5, "text": "a = 1\r\nb = 2\r\n"})
         ]

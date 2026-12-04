@@ -332,7 +332,7 @@ def check_leaks(stage: Literal["before", "after"], *, before: ProcessMemorySnaps
                     highlight=lambda x, this_objs=objs: x in this_objs,
                 )
                 logger.warning("Potential %s leak! Backref graph saved to %s", type_name, filename)
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:  # ruff: ignore[blind-except]
                 logger.debug("Could not generate leak graph for %s: %s", type_name, e)
 
     # Check for QObject leaks
@@ -352,12 +352,12 @@ def check_leaks(stage: Literal["before", "after"], *, before: ProcessMemorySnaps
         logger.debug("--- Lingering QObjects Check (%s) ---", stage)
         for obj in lingering_qobjects:
             if is_valid := Shiboken.isValid(obj):
-                logger.warning("Lingering QObject: %s at %s (C++ Valid: True)", obj.__class__.__name__, hex(id(obj)))
+                logger.warning("Lingering QObject: %s at %#x (C++ Valid: True)", obj.__class__.__name__, id(obj))
             else:
                 logger.debug(
-                    "Reclaimed QObject wrapper in GC heap: %s at %s (C++ Valid: False)",
+                    "Reclaimed QObject wrapper in GC heap: %s at %#x (C++ Valid: False)",
                     obj.__class__.__name__,
-                    hex(id(obj)),
+                    id(obj),
                 )
 
             # If running the check after deletion, generate backref graph for lingering instances
@@ -371,7 +371,7 @@ def check_leaks(stage: Literal["before", "after"], *, before: ProcessMemorySnaps
                         highlight=lambda x, target=obj: x is target,
                     )
                     logger.warning("Potential QObject leak! Backref graph saved to %s", filename)
-                except Exception as e:  # noqa: BLE001
+                except Exception as e:  # ruff: ignore[blind-except]
                     logger.debug("Could not generate QObject leak graph for %s: %s", obj.__class__.__name__, e)
 
 

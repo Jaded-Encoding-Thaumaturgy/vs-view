@@ -1229,7 +1229,7 @@ def test_accepted_warning_is_asked_once_per_dialog(
     def test_then_connect() -> None:
         set_address(workspace, REMOTE_ADDRESS)()
         workspace.dialog.test_btn.click()
-        qtbot.waitUntil(lambda: workspace.dialog.test_btn.isEnabled(), timeout=5000)
+        qtbot.waitUntil(workspace.dialog.test_btn.isEnabled, timeout=5000)
         workspace.dialog.accept()
 
     when_secrets_ready(workspace, test_then_connect)
@@ -1259,7 +1259,7 @@ def test_test_connection_reports_a_wrong_token(
     def test_then_cancel() -> None:
         enter_server(workspace, server, "wrong-token")()
         workspace.dialog.test_btn.click()
-        qtbot.waitUntil(lambda: workspace.dialog.test_btn.isEnabled(), timeout=5000)
+        qtbot.waitUntil(workspace.dialog.test_btn.isEnabled, timeout=5000)
         status.append(workspace.dialog.status_label.text())
         workspace.dialog.reject()
 
@@ -1277,7 +1277,7 @@ def test_test_connection_succeeds_when_the_server_answers(
 
     def test_then_cancel() -> None:
         workspace.dialog.test_btn.click()
-        qtbot.waitUntil(lambda: workspace.dialog.test_btn.isEnabled(), timeout=5000)
+        qtbot.waitUntil(workspace.dialog.test_btn.isEnabled, timeout=5000)
         status.append(workspace.dialog.status_label.text())
         workspace.dialog.reject()
 

@@ -53,7 +53,7 @@ def test_from_thread_execution_main_and_bg(qt_loop: QtEventLoop, qapp: QApplicat
         return val * 2
 
     fut1 = qt_loop.from_thread(main_func, 21)
-    qtbot.waitUntil(lambda: fut1.done(), timeout=2000)
+    qtbot.waitUntil(fut1.done, timeout=2000)
     assert fut1.result() == 42
     assert executed_thread == qapp.thread()
 
@@ -77,7 +77,7 @@ def test_from_thread_exception_handling(qt_loop: QtEventLoop, qtbot: QtBot) -> N
         raise ValueError("standard error")
 
     fut1 = qt_loop.from_thread(error_func)
-    qtbot.waitUntil(lambda: fut1.done(), timeout=2000)
+    qtbot.waitUntil(fut1.done, timeout=2000)
     assert isinstance(fut1.exception(), ValueError)
     with pytest.raises(ValueError, match="standard error"):
         fut1.result()
@@ -87,7 +87,7 @@ def test_from_thread_exception_handling(qt_loop: QtEventLoop, qtbot: QtBot) -> N
         raise Cancelled("cancelled task")
 
     fut2 = qt_loop.from_thread(cancel_func)
-    qtbot.waitUntil(lambda: fut2.done(), timeout=2000)
+    qtbot.waitUntil(fut2.done, timeout=2000)
     assert isinstance(fut2.exception(), Cancelled)
     assert str(fut2.exception()) == "cancelled task"
 
@@ -96,7 +96,7 @@ def test_from_thread_exception_handling(qt_loop: QtEventLoop, qtbot: QtBot) -> N
         raise asyncio.CancelledError("asyncio cancelled")
 
     fut3 = qt_loop.from_thread(asyncio_cancel_func)
-    qtbot.waitUntil(lambda: fut3.done(), timeout=2000)
+    qtbot.waitUntil(fut3.done, timeout=2000)
     assert isinstance(fut3.exception(), asyncio.CancelledError)
     assert str(fut3.exception()) == "asyncio cancelled"
 
@@ -191,7 +191,7 @@ def test_to_thread_pre_cancelled_future(qt_loop: QtEventLoop, qtbot: QtBot) -> N
 def test_next_cycle(qt_loop: QtEventLoop, qtbot: QtBot) -> None:
     # Normal cycle
     fut1 = qt_loop.next_cycle()
-    qtbot.waitUntil(lambda: fut1.done(), timeout=2000)
+    qtbot.waitUntil(fut1.done, timeout=2000)
     assert fut1.result() is None
 
     # Cancelled cycle
@@ -401,7 +401,7 @@ def test_run_in_loop_decorator(qt_loop: QtEventLoop, qtbot: QtBot) -> None:
 
     fut1 = add_sync(3, 4)
     assert isinstance(fut1, UnifiedFuture)
-    qtbot.waitUntil(lambda: fut1.done(), timeout=2000)
+    qtbot.waitUntil(fut1.done, timeout=2000)
     assert fut1.result() == 7
 
     # Sync function with return_future=False
@@ -419,7 +419,7 @@ def test_run_in_loop_decorator(qt_loop: QtEventLoop, qtbot: QtBot) -> None:
 
     fut2 = add_async(5, 6)
     assert isinstance(fut2, UnifiedFuture)
-    qtbot.waitUntil(lambda: fut2.done(), timeout=2000)
+    qtbot.waitUntil(fut2.done, timeout=2000)
     assert fut2.result() == 11
 
     # Async function with return_future=False
@@ -473,6 +473,7 @@ def test_run_coro_existing_event_loop(qt_loop: QtEventLoop) -> None:
         @run_in_loop
         async def innercoro() -> str:
             assert threading.current_thread() == main_thread
+            await asyncio.sleep(0)
             return "simple"
 
         return await innercoro()
@@ -489,6 +490,7 @@ def test_run_coro_existing_event_loop_exception(qt_loop: QtEventLoop) -> None:
         @run_in_loop
         async def innercoro() -> str:
             assert threading.current_thread() == main_thread
+            await asyncio.sleep(0)
             raise ValueError("inner failure")
 
         return await innercoro()
@@ -502,6 +504,7 @@ def test_run_coro_existing_event_loop_exception(qt_loop: QtEventLoop) -> None:
         @run_in_loop
         async def innercoro() -> str:
             assert threading.current_thread() == main_thread
+            await asyncio.sleep(0)
             raise asyncio.CancelledError
 
         return await innercoro()
@@ -526,6 +529,7 @@ def test_run_coro_existing_event_loop_nested(qt_loop: QtEventLoop) -> None:
             @run_in_loop
             async def level3() -> str:
                 assert threading.current_thread() == main_thread
+                await asyncio.sleep(0)
                 return "deep"
 
             return await level3()

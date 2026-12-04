@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import threading
 from collections.abc import Generator
@@ -67,7 +68,7 @@ class TestContentPath:
 
         assert cp.code == code
         assert cp.filename == filename
-        assert cp.__fspath__() == filename
+        assert os.fspath(cp) == filename
         assert len(cp) == len(code)
         assert str(cp) == code
         assert repr(cp) == filename

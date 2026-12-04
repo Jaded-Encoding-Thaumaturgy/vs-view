@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import gc
+import math
 import weakref
 from collections.abc import Callable
 
@@ -122,7 +123,7 @@ class TestLoadIconAndMakeIcon:
             dpr=2.0,
         )
         assert not pixmap.isNull()
-        assert pixmap.devicePixelRatio() == 2.0
+        assert math.isclose(pixmap.devicePixelRatio(), 2.0)
         assert pixmap.size() == QSize(40, 40)
 
     def test_make_icon_simple_tuple_and_stateful_mapping(self, qapp: QApplication) -> None:
@@ -407,7 +408,7 @@ class TestLifecycleAndLeakPrevention:
 
         widget.register_icon_callback(on_reload)
 
-        IconReloadMixin.__init__(widget)
+        IconReloadMixin.__init__(widget)  # ruff: ignore[unnecessary-dunder-call]
 
         SettingsManager.signals.globalChanged.emit()
         qtbot.waitUntil(lambda: calls >= 1)

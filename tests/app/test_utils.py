@@ -97,7 +97,7 @@ def test_qobject_set_safe_mutation_during_iteration_and_concurrent_access() -> N
     visited = list[QObject]()
     for obj in qset:
         visited.append(obj)
-        qset.discard(obj)
+        qset.discard(obj)  # ruff: ignore[loop-iterator-mutation]
 
     assert len(visited) == 20
     assert len(qset) == 0

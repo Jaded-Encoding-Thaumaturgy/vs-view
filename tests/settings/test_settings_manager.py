@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import gc
 import json
+import math
 from collections.abc import Callable
 from pathlib import Path
 
@@ -175,7 +176,7 @@ def test_settings_manager_save_and_signals() -> None:
     assert GlobalSettings.path.exists() is True
     saved_data = json.loads(GlobalSettings.path.read_text(encoding="utf-8"))
     assert saved_data["timeline"]["seek_step"] == 60
-    assert saved_data["playback"]["default_volume"] == 0.85
+    assert math.isclose(saved_data["playback"]["default_volume"], 0.85)
 
 
 def test_settings_manager_local_settings(tmp_path: Path) -> None:
@@ -223,7 +224,7 @@ def test_settings_manager_local_settings(tmp_path: Path) -> None:
     assert expected_path1.exists() is True
     disk_data1 = json.loads(expected_path1.read_text(encoding="utf-8"))
     assert disk_data1["last_frame"] == 350
-    assert disk_data1["playback"]["current_volume"] == 0.3
+    assert math.isclose(disk_data1["playback"]["current_volume"], 0.3)
 
     # Verify local settings hashing isolates settings for different script paths
     expected_path2 = SettingsManager.local_settings_path(script2)

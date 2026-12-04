@@ -147,8 +147,7 @@ class RenderCacheController(QObject):
             parts.append(format_size(store.size_bytes))
 
         if state is JobState.RUNNING and progress is not None and progress.fps > 0:
-            parts.append(f"{progress.fps:.1f} fps")
-            parts.append(f"ETA {format_duration((total - done) / progress.fps)}")
+            parts.extend((f"{progress.fps:.1f} fps", f"ETA {format_duration((total - done) / progress.fps)}"))
 
         return parts
 

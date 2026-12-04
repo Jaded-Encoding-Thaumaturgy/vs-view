@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from typing import Any
 
 import pytest
@@ -42,7 +43,7 @@ def test_formatter_property_dict_formatter() -> None:
     assert prop.format_value(2) == "Wide"
     # Act & Assert - Key misses fall back to default_format
     assert prop.format_value(999) == "999"
-    assert prop.format_value(3.14159) == f"{3.14159:.6g}"
+    assert prop.format_value(math.pi) == f"{math.pi:.6g}"
 
 
 @pytest.mark.parametrize(

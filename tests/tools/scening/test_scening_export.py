@@ -374,7 +374,7 @@ def test_export_clip_pipes_frame_chunks_to_stdin(
 
     written_bytes = bytearray()
     mock_stdin = mocker.MagicMock()
-    mock_stdin.write.side_effect = lambda b: written_bytes.extend(b)
+    mock_stdin.write.side_effect = written_bytes.extend
     mock_stdin.closed = False
 
     mock_proc = mocker.MagicMock()
@@ -438,7 +438,7 @@ def test_export_job_includes_the_last_frame_of_a_range(
     mock_settings.global_.exclusive = exclusive
     written = bytearray()
     mock_stdin = mocker.MagicMock()
-    mock_stdin.write.side_effect = lambda b: written.extend(b)
+    mock_stdin.write.side_effect = written.extend
     mock_stdin.closed = False
     mock_proc = mocker.MagicMock()
     mock_proc.__enter__.return_value = mock_proc

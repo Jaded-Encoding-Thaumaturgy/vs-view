@@ -349,7 +349,7 @@ def _plain_prop_value(value: Any) -> int | float | str | bytes | None:
         return float(value)
     if isinstance(value, str):
         # `str()` would give "Class.MEMBER" for a str-based enum.
-        return str.__str__(value)
+        return str.__str__(value)  # ruff: ignore[unnecessary-dunder-call]
     if isinstance(value, bytes):
         return bytes(value)  # pyrefly: ignore[unnecessary-type-conversion]
     return None

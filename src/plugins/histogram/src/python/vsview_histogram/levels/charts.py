@@ -286,7 +286,7 @@ class LevelsChartView(QChartView):
         setting_val: int,
         clamp_factor: float = 100.0,
     ) -> None:
-        N = len(raw_hist)  # noqa: N806
+        N = len(raw_hist)  # ruff: ignore[non-lowercase-variable-in-function]
 
         if N > 256:
             self.setRenderHint(QPainter.RenderHint.Antialiasing, False)
@@ -300,7 +300,7 @@ class LevelsChartView(QChartView):
         while N // step > target_w:
             step *= 2
 
-        M = N // step  # noqa: N806
+        M = N // step  # ruff: ignore[non-lowercase-variable-in-function]
 
         if step > 1:
             reshaped = raw_hist.reshape(M, step)

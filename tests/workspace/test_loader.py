@@ -465,7 +465,7 @@ def test_reload_content_rejected_when_busy(
     with ws.plugin_controller.api.blocker():
         assert is_busy() is True
         fut_reject2 = ws.reload_content()
-        qtbot.waitUntil(lambda: fut_reject2.done(), timeout=2000)
+        qtbot.waitUntil(fut_reject2.done, timeout=2000)
         assert fut_reject2.result() == 2
         assert ws.reload_count == 0
 

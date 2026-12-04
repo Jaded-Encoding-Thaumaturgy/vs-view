@@ -281,7 +281,18 @@ extend-select = [
     "FURB",
     "RUF",
 ]
-ignore = ["ANN401", "N802", "N815", "B009", "B010"]
+ignore = [
+    "any-type",
+    "invalid-function-name",
+    "mixed-case-variable-in-class-scope",
+    "get-attr-with-constant",
+    "set-attr-with-constant",
+]
+preview = true
 
 [tool.ruff.lint.per-file-ignores]
-"__init__.*" = ["F401", "F403"]
+"__init__.*" = [
+    "unused-import",
+    "undefined-local-with-import-star",
+    "non-empty-init-module",
+]

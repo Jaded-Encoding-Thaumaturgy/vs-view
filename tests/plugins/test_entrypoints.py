@@ -131,7 +131,7 @@ class _RaisingProvider:
 class _Wrapper:
     @_test_hookimpl(wrapper=True)
     def provide(self) -> Any:
-        return (yield)
+        return (yield)  # ruff: ignore[return-in-generator]
 
 
 @pytest.fixture

@@ -189,7 +189,7 @@ def _is_valid_zoom_factor(factor: float) -> bool:
 
 
 def _get_style() -> list[tuple[str, str]]:
-    return [(k.title(), k.lower()) for k in QStyleFactory.keys()]  # noqa: SIM118
+    return [(k.title(), k.lower()) for k in QStyleFactory.keys()]  # ruff: ignore[in-dict-keys]
 
 
 class AppearanceSettings(BaseModel):
@@ -612,9 +612,9 @@ class ViewSettings(BaseModel):
             items=[(policy.title(), policy) for policy in ("error", "warn", "ignore")],
             tooltip=(
                 "Handles missing or unspecified color properties (_Transfer, _Primaries and _Matrix).\n\n"
-                "– Error: Conversion fails if properties are missing.\n"  # noqa: RUF001
-                "– Warn: No conversion is performed for missing properties. A warning is logged instead.\n"  # noqa: RUF001
-                "– Ignore: Same as Warn but no warnings are emitted to the log."  # noqa: RUF001
+                "– Error: Conversion fails if properties are missing.\n"  # ruff: ignore[ambiguous-unicode-character-string]
+                "– Warn: No conversion is performed for missing properties. A warning is logged instead.\n"  # ruff: ignore[ambiguous-unicode-character-string]
+                "– Ignore: Same as Warn but no warnings are emitted to the log."  # ruff: ignore[ambiguous-unicode-character-string]
             ),
         ),
     ] = "error"
@@ -867,7 +867,7 @@ def _invalid_key_path(data: Any, loc: tuple[int | str, ...]) -> tuple[int | str,
             path = loc[: i + 1]
         elif not (isinstance(node, list) and isinstance(part, int) and 0 <= part < len(node)):
             break
-        if isinstance(node, list) and isinstance(part, int):  # noqa: SIM114
+        if isinstance(node, list) and isinstance(part, int):  # ruff: ignore[if-with-same-arms]
             node = node[part]
         elif isinstance(node, dict) and isinstance(part, str):
             node = node[part]

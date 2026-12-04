@@ -77,7 +77,7 @@ def test_deferred_full_collection_collects_the_middle_generation(
     "release",
     [
         pytest.param(GarbageCollector.resume_full_collections, id="resumed"),
-        pytest.param(lambda owner: Shiboken.delete(owner), id="owner-deleted"),
+        pytest.param(Shiboken.delete, id="owner-deleted"),
     ],
 )
 def test_released_deferral_allows_full_collection(

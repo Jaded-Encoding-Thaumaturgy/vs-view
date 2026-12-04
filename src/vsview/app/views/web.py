@@ -90,7 +90,7 @@ class SafeSlot(Generic[FallbackT]):
 
 
 class WebEngineScript(QtWebEngineCore.QWebEngineScript):
-    # ruff: ignore[N803]
+    # ruff: ignore[invalid-argument-name]
     def __init__(
         self,
         /,

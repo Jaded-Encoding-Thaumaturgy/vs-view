@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import threading
 from collections.abc import Callable, Generator
 from concurrent.futures import Future
@@ -314,10 +315,10 @@ def test_playback_manager_volume_and_mute(
 
     # Triggered via TimelineControlBar volumeChanged signal
     tbar.playback_container.volumeChanged.emit(0.85)
-    assert mock_aoutput.volume == 0.85
+    assert math.isclose(mock_aoutput.volume, 0.85)
 
     tbar.playback_container.volumeChanged.emit(0.4)
-    assert mock_aoutput.volume == 0.4
+    assert math.isclose(mock_aoutput.volume, 0.4)
 
     # Guard check when current_aoutput is None
     mock_outputs.current_aoutput = None
@@ -434,7 +435,7 @@ def test_playback_manager_playback_settings_changed(
     manager.state.is_playing = False
     tbar.playback_container.settingsChanged.emit(10, 2.0, True)
     assert tbar.playback_container.settings.seek_step == 10
-    assert tbar.playback_container.settings.speed == 2.0
+    assert math.isclose(tbar.playback_container.settings.speed, 2.0)
     assert is_uncapped() is True
     restart_mock.assert_not_called()
 
@@ -442,7 +443,7 @@ def test_playback_manager_playback_settings_changed(
     manager.state.is_playing = True
     tbar.playback_container.settingsChanged.emit(5, 1.0, False)
     assert tbar.playback_container.settings.seek_step == 5
-    assert tbar.playback_container.settings.speed == 1.0
+    assert math.isclose(tbar.playback_container.settings.speed, 1.0)
     assert is_uncapped() is False
     restart_mock.assert_called_once()
 
@@ -584,7 +585,7 @@ def test_playback_manager_buffered_audio_backpressure(
 
     try:
         manager.state.audio_timer.timeout.emit()
-        qtbot.waitUntil(lambda: manager.state.audio_timer.isActive(), timeout=2000)
+        qtbot.waitUntil(manager.state.audio_timer.isActive, timeout=2000)
 
         # Timer was rescheduled without advancing target audio frame time
         assert manager.state.audio_timer.isActive() is True

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Sequence
 from concurrent.futures import Future
 from contextlib import suppress
@@ -206,7 +207,7 @@ class BaseGenericFileWorkspace[PathLikeT: PathLike](LoaderWorkspace[PathLikeT]):
     @override
     def on_content_loaded(self) -> None:
         v = self.tab_manager.current_view
-        if (z := self.local_settings.view.last_zoom) and z != 1.0:
+        if (z := self.local_settings.view.last_zoom) and not math.isclose(z, 1.0):
             with QSignalBlocker(v.slider):
                 v.slider.setValue(v.zoom_to_slider(z))
             v.set_zoom(z)

@@ -3,7 +3,7 @@ from __future__ import annotations
 import pkgutil
 import weakref
 from collections import defaultdict
-from collections.abc import Callable, Set  # noqa: PYI025
+from collections.abc import Callable, Set  # ruff: ignore[unaliased-collections-abc-set-import]
 from concurrent.futures import Future
 from functools import wraps
 from importlib import import_module

@@ -729,7 +729,7 @@ class SettingsDialog(QDialog, IconReloadMixin):
     def _shortcuts_conflict(self, first: str, second: str) -> bool:
         def is_scoped_plugin_shortcut(aid: str) -> bool:
             return (
-                aid.split(".")[0] in self._plugin_names
+                aid.split(".", maxsplit=1)[0] in self._plugin_names
                 and ShortcutManager.get_hierarchy(aid)
                 <= ShortcutManager.SCOPE_HIERARCHY[Qt.ShortcutContext.WidgetWithChildrenShortcut]
             )

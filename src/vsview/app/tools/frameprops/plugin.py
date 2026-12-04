@@ -262,7 +262,7 @@ class FramePropsModel(QStandardItemModel):
             categories[CategoryRegistry.get_category(key)].append(key)
 
         # Sort categories by order (lowest first)
-        sorted_categories = sorted(categories, key=lambda c: CategoryRegistry.get_category_order(c))
+        sorted_categories = sorted(categories, key=CategoryRegistry.get_category_order)
 
         for category in sorted_categories:
             items = list[tuple[int, str]]()
@@ -658,7 +658,7 @@ class FramePropsPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconRelo
 
         self.formatted_toggle.toggled.connect(self.categorize_tree.set_show_formatted)
         self.formatted_toggle.setChecked(fallback(self.settings.local_.format, self.settings.global_.format))
-        self.formatted_toggle.toggled.connect(lambda checked: self.update_local_settings(format=not not checked))  # noqa: SIM208
+        self.formatted_toggle.toggled.connect(lambda checked: self.update_local_settings(format=not not checked))  # ruff: ignore[double-negation]
 
         self.splitter.addWidget(self.stack)
 

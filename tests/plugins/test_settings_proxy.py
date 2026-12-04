@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import math
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -271,7 +272,7 @@ def test_store_write_into_a_global_fallback_is_refused(store: _PluginSettingsSto
     with pytest.raises(TypeError, match="opacity"):
         local.visual.opacity = 0.5
 
-    assert local.visual.opacity == 1.0
+    assert math.isclose(local.visual.opacity, 1.0)
     assert SettingsManager.global_settings.plugins["optional_visual_plugin"] == VisualGlobal()
     assert _local_plugins(script_path)["optional_visual_plugin"] == OptionalVisualLocal()
 

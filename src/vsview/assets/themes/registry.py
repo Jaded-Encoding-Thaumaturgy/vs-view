@@ -1,4 +1,4 @@
-from collections.abc import Iterator, Set  # noqa: PYI025
+from collections.abc import Iterator, Set  # ruff: ignore[unaliased-collections-abc-set-import]
 from importlib import resources
 from importlib.resources.abc import Traversable
 from logging import getLogger

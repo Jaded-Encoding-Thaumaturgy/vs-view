@@ -637,10 +637,7 @@ class PluginAPI(QObject):
                 a reload is between two environments, or the workspace is closing.
         """
         with _get_controller(self).vs_context():
-            try:
-                yield
-            finally:
-                pass
+            yield
 
     def blocker(self, caller: WidgetPluginBase[Any, Any] | None = None) -> WorkspaceBlocker:
         """

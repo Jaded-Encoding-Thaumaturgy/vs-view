@@ -98,11 +98,11 @@ class InMemoryKeyring:
         return self._storage.get((service, username))
 
     def set_password(self, service: str, username: str, password: str) -> None:
-        self._storage[(service, username)] = password
+        self._storage[service, username] = password
 
     def delete_password(self, service: str, username: str) -> None:
         if (service, username) in self._storage:
-            del self._storage[(service, username)]
+            del self._storage[service, username]
         else:
             raise self.errors.PasswordDeleteError(f"No password found for {service}:{username}")
 

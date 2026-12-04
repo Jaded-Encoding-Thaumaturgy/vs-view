@@ -122,7 +122,7 @@ def test_upload_fails_when_an_image_is_rate_limited_on_every_attempt(
 
     fut = comp_plugin.slowpics_worker.upload(src=one_image_source(tmp_path), cookies={}, progress_cb=ignore_progress)
 
-    with pytest.raises(ExceptionGroup) as info:
+    with pytest.RaisesGroup(UploadError, match=r"^unhandled errors in a TaskGroup$") as info:
         fut.result(timeout=10)
     assert info.group_contains(UploadError, match=r"^Image 05\.png was rate limited on every attempt$")
     assert requests.count(("POST", "/upload/image/img-0")) == 5

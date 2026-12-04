@@ -15,7 +15,7 @@ from vsview.app.settings.manager import SettingsManager
 from vsview.app.settings.models import ShortcutConfig
 from vsview.app.settings.shortcuts import MACOS_KEYCODES, QWERTY_SCAN_CODES, KeyboardLayoutMapper, ShortcutManager
 
-# ruff: noqa: N806
+# ruff: file-ignore[non-lowercase-variable-in-function]
 
 pytestmark = [pytest.mark.unit]
 

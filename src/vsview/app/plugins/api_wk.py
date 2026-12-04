@@ -11,7 +11,7 @@ from ._interface import _PluginBaseMeta
 from .api import PluginSecrets, PluginSettings, TGlobalSettings, TLocalSettings
 
 
-class PluginBaseWorkspace(BaseWorkspace, Generic[TGlobalSettings, TLocalSettings], metaclass=_PluginBaseMeta):  # noqa: UP046
+class PluginBaseWorkspace(BaseWorkspace, Generic[TGlobalSettings, TLocalSettings], metaclass=_PluginBaseMeta):  # ruff: ignore[non-pep695-generic-class]
     __plugin_base__ = True
 
     identifier: ClassVar[str]

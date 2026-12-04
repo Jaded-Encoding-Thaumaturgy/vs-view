@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Generator
 from typing import TYPE_CHECKING, Literal
 from unittest.mock import MagicMock
@@ -488,11 +489,11 @@ def test_zoom_sync_across_non_autofit_tabs(
     # Zoom change on current tab syncs to tab 1 and tab 2
     mgr.current_view.zoomChanged.emit(2.5)
 
-    assert mgr.tabs.get_tab_label(0).zoom == 2.5
-    assert mgr.tabs.view(1).current_zoom == 2.5
-    assert mgr.tabs.get_tab_label(1).zoom == 2.5
-    assert mgr.tabs.view(2).current_zoom == 2.5
-    assert mgr.tabs.get_tab_label(2).zoom == 2.5
+    assert math.isclose(mgr.tabs.get_tab_label(0).zoom, 2.5)
+    assert math.isclose(mgr.tabs.view(1).current_zoom, 2.5)
+    assert math.isclose(mgr.tabs.get_tab_label(1).zoom, 2.5)
+    assert math.isclose(mgr.tabs.view(2).current_zoom, 2.5)
+    assert math.isclose(mgr.tabs.get_tab_label(2).zoom, 2.5)
 
 
 @pytest.mark.vpy("no-core")
@@ -509,9 +510,9 @@ def test_zoom_sync_skips_autofit_tab(tab_manager: TabManager, make_video_output:
 
     mgr.current_view.zoomChanged.emit(3.0)
 
-    assert mgr.tabs.get_tab_label(0).zoom == 3.0
-    assert mgr.tabs.view(1).current_zoom == 3.0
-    assert mgr.tabs.get_tab_label(1).zoom == 3.0
+    assert math.isclose(mgr.tabs.get_tab_label(0).zoom, 3.0)
+    assert math.isclose(mgr.tabs.view(1).current_zoom, 3.0)
+    assert math.isclose(mgr.tabs.get_tab_label(1).zoom, 3.0)
     # Tab 2 in autofit mode must not be modified by zoom sync
     assert mgr.tabs.view(2).current_zoom == initial_zoom_2
 
@@ -529,9 +530,9 @@ def test_zoom_sync_disabled_behavior(tab_manager: TabManager, make_video_output:
 
     mgr.current_view.zoomChanged.emit(4.0)
 
-    assert mgr.tabs.get_tab_label(0).zoom == 4.0
-    assert mgr.tabs.view(1).current_zoom != 4.0
-    assert mgr.tabs.get_tab_label(1).zoom != 4.0
+    assert math.isclose(mgr.tabs.get_tab_label(0).zoom, 4.0)
+    assert not math.isclose(mgr.tabs.view(1).current_zoom, 4.0)
+    assert not math.isclose(mgr.tabs.get_tab_label(1).zoom, 4.0)
 
 
 @pytest.mark.vpy("no-core")
@@ -549,8 +550,8 @@ def test_on_sync_zoom_toggled_syncs_current_view_zoom(
 
     # Toggling sync zoom on should propagate current view zoom to other tabs
     mgr.sync_zoom_btn.setChecked(True)
-    assert mgr.tabs.view(1).current_zoom == 3.5
-    assert mgr.tabs.get_tab_label(1).zoom == 3.5
+    assert math.isclose(mgr.tabs.view(1).current_zoom, 3.5)
+    assert math.isclose(mgr.tabs.get_tab_label(1).zoom, 3.5)
 
 
 @pytest.mark.vpy("no-core")
@@ -744,7 +745,7 @@ def test_update_current_view_sar_applied(
 
     pix = QPixmap(32, 32)
     mgr.update_current_view(pix, sar=1.5)
-    assert mgr.current_view.sar == 1.5
+    assert math.isclose(mgr.current_view.sar, 1.5)
 
 
 class ClosableFrame:

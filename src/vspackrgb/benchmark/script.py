@@ -331,15 +331,15 @@ def benchmark_rgbs() -> Table:
 
 def main() -> None:
     console.print()
-    table_rgb24 = benchmark_rgb24()  # noqa: F841
+    table_rgb24 = benchmark_rgb24()  # ruff: ignore[unused-variable]
     console.print()
-    table_rgb30 = benchmark_rgb30()  # noqa: F841
+    table_rgb30 = benchmark_rgb30()  # ruff: ignore[unused-variable]
     console.print()
-    table_rgb48 = benchmark_rgb48()  # noqa: F841
+    table_rgb48 = benchmark_rgb48()  # ruff: ignore[unused-variable]
     console.print()
-    table_rgbh = benchmark_rgbh()  # noqa: F841
+    table_rgbh = benchmark_rgbh()  # ruff: ignore[unused-variable]
     console.print()
-    table_rgbs = benchmark_rgbs()  # noqa: F841
+    table_rgbs = benchmark_rgbs()  # ruff: ignore[unused-variable]
     console.print()
 
 

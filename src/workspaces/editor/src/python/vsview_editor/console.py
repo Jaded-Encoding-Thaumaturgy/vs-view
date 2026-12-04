@@ -160,13 +160,13 @@ class GlobalConsoleHub(Singleton):
         self._stdout_redirector.install()
         self._stderr_redirector.install()
 
-        self._orig_handler_handle = _orig_handler_handle = Handler.handle
+        self._orig_handler_handle = orig_handler_handle = Handler.handle
 
         def _protected_handle(handler_self: Handler, record: LogRecord) -> bool:
-            nonlocal _orig_handler_handle
+            nonlocal orig_handler_handle
             IN_LOGGING.depth = getattr(IN_LOGGING, "depth", 0) + 1
             try:
-                return _orig_handler_handle(handler_self, record)
+                return orig_handler_handle(handler_self, record)
             finally:
                 IN_LOGGING.depth -= 1
 

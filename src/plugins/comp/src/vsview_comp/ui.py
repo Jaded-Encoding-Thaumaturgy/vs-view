@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from collections import deque
 from collections.abc import Generator, Sequence
 from concurrent.futures import wait
@@ -1442,9 +1443,9 @@ class ProbabilityCurveWidget(QWidget):
                 self._point_editor_popup.close()
             self._point_editor_popup = None
         self._points = [QPointF(p.x(), clamp(p.y(), 0.0, self.MAX_Y)) for p in sorted(value, key=lambda p: p.x())]
-        if not self._points or self._points[0].x() != 0.0:
+        if not self._points or not math.isclose(self._points[0].x(), 0.0, abs_tol=1e-9):
             self._points.insert(0, QPointF(0.0, 1.0))
-        if self._points[-1].x() != 1.0:
+        if not math.isclose(self._points[-1].x(), 1.0):
             self._points.append(QPointF(1.0, 1.0))
         self.update()
 
@@ -1795,10 +1796,10 @@ class ProbabilityCurveDialog(QDialog):
 
         info_label = QLabel(
             "<b>Probability Curve Editor</b><br/>"
-            "– Double-click on the graph to add a point.<br/>"  # noqa: RUF001
-            "– Drag points to change position and probability.<br/>"  # noqa: RUF001
-            "– Double-click on a point to adjust the frame and the weight.<br/>"  # noqa: RUF001
-            "– Right-click or press Delete/Backspace on a point to remove it. Outer boundaries are fixed horizontally.",  # noqa: RUF001
+            "– Double-click on the graph to add a point.<br/>"  # ruff: ignore[ambiguous-unicode-character-string]
+            "– Drag points to change position and probability.<br/>"  # ruff: ignore[ambiguous-unicode-character-string]
+            "– Double-click on a point to adjust the frame and the weight.<br/>"  # ruff: ignore[ambiguous-unicode-character-string]
+            "– Right-click or press Delete/Backspace on a point to remove it. Outer boundaries are fixed horizontally.",  # ruff: ignore[ambiguous-unicode-character-string]
             self,
         )
         info_label.setStyleSheet("color: palette(placeholder-text); font-size: 12px;")

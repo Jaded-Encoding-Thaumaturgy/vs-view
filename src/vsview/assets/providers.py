@@ -5,7 +5,7 @@ Provides a unified interface for loading icons from different providers with nor
 """
 
 from abc import ABC, abstractmethod
-from collections.abc import Set  # noqa: PYI025
+from collections.abc import Set  # ruff: ignore[unaliased-collections-abc-set-import]
 from enum import StrEnum
 from importlib import resources
 from importlib.resources.abc import Traversable

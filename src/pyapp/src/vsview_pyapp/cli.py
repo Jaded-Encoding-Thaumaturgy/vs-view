@@ -1,4 +1,4 @@
-# ruff: noqa: B008
+# ruff: file-ignore[function-call-in-default-argument]
 
 import io
 import os
@@ -51,23 +51,23 @@ DISTRO_URLS = {
     (
         "x86_64",
         "windows",
-    ): f"{BASE_URL}/{PYTHON_BUILD_STANDALONE_TAG}/cpython-{PYTHON_VERSION}%2B{PYTHON_BUILD_STANDALONE_TAG}-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",  # noqa: E501
+    ): f"{BASE_URL}/{PYTHON_BUILD_STANDALONE_TAG}/cpython-{PYTHON_VERSION}%2B{PYTHON_BUILD_STANDALONE_TAG}-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",  # ruff: ignore[line-too-long]
     (
         "x86_64",
         "linux",
-    ): f"{BASE_URL}/{PYTHON_BUILD_STANDALONE_TAG}/cpython-{PYTHON_VERSION}%2B{PYTHON_BUILD_STANDALONE_TAG}-x86_64_v3-unknown-linux-gnu-install_only_stripped.tar.gz",  # noqa: E501
+    ): f"{BASE_URL}/{PYTHON_BUILD_STANDALONE_TAG}/cpython-{PYTHON_VERSION}%2B{PYTHON_BUILD_STANDALONE_TAG}-x86_64_v3-unknown-linux-gnu-install_only_stripped.tar.gz",  # ruff: ignore[line-too-long]
     (
         "aarch64",
         "linux",
-    ): f"{BASE_URL}/{PYTHON_BUILD_STANDALONE_TAG}/cpython-{PYTHON_VERSION}%2B{PYTHON_BUILD_STANDALONE_TAG}-aarch64-unknown-linux-gnu-install_only_stripped.tar.gz",  # noqa: E501
+    ): f"{BASE_URL}/{PYTHON_BUILD_STANDALONE_TAG}/cpython-{PYTHON_VERSION}%2B{PYTHON_BUILD_STANDALONE_TAG}-aarch64-unknown-linux-gnu-install_only_stripped.tar.gz",  # ruff: ignore[line-too-long]
     (
         "x86_64",
         "darwin",
-    ): f"{BASE_URL}/{PYTHON_BUILD_STANDALONE_TAG}/cpython-{PYTHON_VERSION}%2B{PYTHON_BUILD_STANDALONE_TAG}-x86_64-apple-darwin-install_only_stripped.tar.gz",  # noqa: E501
+    ): f"{BASE_URL}/{PYTHON_BUILD_STANDALONE_TAG}/cpython-{PYTHON_VERSION}%2B{PYTHON_BUILD_STANDALONE_TAG}-x86_64-apple-darwin-install_only_stripped.tar.gz",  # ruff: ignore[line-too-long]
     (
         "aarch64",
         "darwin",
-    ): f"{BASE_URL}/{PYTHON_BUILD_STANDALONE_TAG}/cpython-{PYTHON_VERSION}%2B{PYTHON_BUILD_STANDALONE_TAG}-aarch64-apple-darwin-install_only_stripped.tar.gz",  # noqa: E501
+    ): f"{BASE_URL}/{PYTHON_BUILD_STANDALONE_TAG}/cpython-{PYTHON_VERSION}%2B{PYTHON_BUILD_STANDALONE_TAG}-aarch64-apple-darwin-install_only_stripped.tar.gz",  # ruff: ignore[line-too-long]
 }
 
 

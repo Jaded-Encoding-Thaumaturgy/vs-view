@@ -173,7 +173,7 @@ class _PluginBaseMeta(ObjectType):
     global_settings_model: type[BaseModel] | None
     local_settings_model: type[BaseModel] | None
 
-    def __new__[MetaSelf: _PluginBaseMeta](  # noqa: PYI019
+    def __new__[MetaSelf: _PluginBaseMeta](  # ruff: ignore[custom-type-var-for-self]
         mcls: type[MetaSelf],
         name: str,
         bases: tuple[type, ...],

@@ -523,7 +523,7 @@ def test_video_workspace_bestsource_loading(
     assert clip.height == 654
     assert clip.num_frames == 2713
     assert clip.format.name == "YUV420P8"
-    assert float(clip.fps) == 30.0
+    assert clip.fps == 30
 
 
 @pytest.mark.skipif(not find_spec("vssource"), reason="vssource isn't available")
@@ -544,7 +544,7 @@ def test_video_workspace_loader_real_video(
     assert clip.height == 654
     assert clip.num_frames == 2713
     assert clip.format.name == "YUV420P8"
-    assert float(clip.fps) == 30.0
+    assert clip.fps == 30
 
 
 @pytest.mark.skipif(not find_spec("vssource"), reason="vssource isn't available")
@@ -570,7 +570,7 @@ def test_video_workspace_load_and_reload_content(
     assert voutput.vs_output.clip.width == 1280
     assert voutput.vs_output.clip.height == 654
     assert voutput.vs_output.clip.num_frames == 2713
-    assert float(voutput.vs_output.clip.fps) == 30.0
+    assert voutput.vs_output.clip.fps == 30
     assert ws.playback.state.current_frame == 0
     assert ws.playback.state.is_playing is False
 
