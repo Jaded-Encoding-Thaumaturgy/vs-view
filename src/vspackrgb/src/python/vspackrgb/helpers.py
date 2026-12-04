@@ -105,7 +105,7 @@ def packrgb[V: (vs.VideoNode, vs.VideoFrame)](
             if alpha:
                 out_frame.props.pop("_Alpha", None)
 
-            return out_frame  # pyright: ignore[reportReturnType]  # pyrefly: ignore[bad-return]
+            return out_frame  # pyrefly: ignore[bad-return]
 
         case _:
             raise TypeError("Mismatched types for clip and alpha")

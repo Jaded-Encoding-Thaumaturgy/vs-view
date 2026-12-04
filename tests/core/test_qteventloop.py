@@ -29,13 +29,16 @@ def test_qteventloop_lifecycle(qapp: QApplication) -> None:
     loop = QtEventLoop(qapp)
     loop.attach()
 
-    assert loop.is_cancelled is False
+    def is_cancelled() -> bool:
+        return loop.is_cancelled
+
+    assert is_cancelled() is False
 
     loop.cancel()
-    assert loop.is_cancelled is True
+    assert is_cancelled() is True
 
-    loop.reset_cancel()  # type: ignore[unreachable]
-    assert loop.is_cancelled is False
+    loop.reset_cancel()
+    assert is_cancelled() is False
 
     loop.detach()
 
@@ -150,6 +153,9 @@ def test_to_thread_exception_handling(qt_loop: QtEventLoop) -> None:
 def test_from_thread_pre_cancelled_future(qt_loop: QtEventLoop, qtbot: QtBot) -> None:
     called = False
 
+    def is_called() -> bool:
+        return called
+
     def inner_task() -> None:
         nonlocal called
         called = True
@@ -163,11 +169,14 @@ def test_from_thread_pre_cancelled_future(qt_loop: QtEventLoop, qtbot: QtBot) ->
     t.join()
 
     qtbot.wait(100)
-    assert called is False
+    assert is_called() is False
 
 
 def test_to_thread_pre_cancelled_future(qt_loop: QtEventLoop, qtbot: QtBot) -> None:
     called = False
+
+    def is_called() -> bool:
+        return called
 
     def task() -> None:
         nonlocal called
@@ -176,7 +185,7 @@ def test_to_thread_pre_cancelled_future(qt_loop: QtEventLoop, qtbot: QtBot) -> N
     fut_real = qt_loop.to_thread(task)
     assert fut_real.cancel()
     qtbot.wait(100)
-    assert called is False
+    assert is_called() is False
 
 
 def test_next_cycle(qt_loop: QtEventLoop, qtbot: QtBot) -> None:
@@ -194,6 +203,9 @@ def test_next_cycle(qt_loop: QtEventLoop, qtbot: QtBot) -> None:
 def test_from_thread_from_a_worker_fails_at_once_after_cancel(qt_loop: QtEventLoop, qapp: QApplication) -> None:
     called = False
 
+    def is_called() -> bool:
+        return called
+
     def task() -> None:
         nonlocal called
         called = True
@@ -209,11 +221,14 @@ def test_from_thread_from_a_worker_fails_at_once_after_cancel(qt_loop: QtEventLo
 
     assert len(errors) == 1
     assert isinstance(errors[0], Cancelled)
-    assert called is False
+    assert is_called() is False
 
 
 def test_cancel_fails_the_main_thread_calls_that_are_still_queued(qt_loop: QtEventLoop, qapp: QApplication) -> None:
     called = False
+
+    def is_called() -> bool:
+        return called
 
     def task() -> None:
         nonlocal called
@@ -237,7 +252,7 @@ def test_cancel_fails_the_main_thread_calls_that_are_still_queued(qt_loop: QtEve
 
     assert len(errors) == 1
     assert isinstance(errors[0], Cancelled)
-    assert called is False
+    assert is_called() is False
 
 
 def test_wait_for_threads_main_thread(qt_loop: QtEventLoop) -> None:
@@ -260,6 +275,9 @@ def test_wait_for_threads_main_thread(qt_loop: QtEventLoop) -> None:
 def test_wait_for_threads_from_background_thread(qt_loop: QtEventLoop) -> None:
     called = False
 
+    def is_called() -> bool:
+        return called
+
     def bg_task_calling_wait() -> bool:
         nonlocal called
         qt_loop.wait_for_threads(timeout_ms=500)
@@ -268,7 +286,7 @@ def test_wait_for_threads_from_background_thread(qt_loop: QtEventLoop) -> None:
 
     fut = qt_loop.to_thread_named("SelfWaitWorker", bg_task_calling_wait)
     assert fut.result(timeout=2.0) is True
-    assert called is True
+    assert is_called() is True
 
 
 def test_wait_for_threads_returns_after_the_timeout_while_a_task_still_runs(qt_loop: QtEventLoop) -> None:
@@ -347,6 +365,12 @@ def test_wait_for_threads_same_name_concurrent(qt_loop: QtEventLoop) -> None:
     r1_called = False
     r2_called = False
 
+    def is_r1_called() -> bool:
+        return r1_called
+
+    def is_r2_called() -> bool:
+        return r2_called
+
     def reload_worker_1() -> bool:
         nonlocal r1_called
         qt_loop.wait_for_threads(timeout_ms=500, owner=wk_1)
@@ -364,8 +388,8 @@ def test_wait_for_threads_same_name_concurrent(qt_loop: QtEventLoop) -> None:
 
     assert fut1.result(timeout=2.0) is True
     assert fut2.result(timeout=2.0) is True
-    assert r1_called is True
-    assert r2_called is True
+    assert is_r1_called() is True
+    assert is_r2_called() is True
 
 
 @pytest.mark.usefixtures("isolate_windows_asyncio")

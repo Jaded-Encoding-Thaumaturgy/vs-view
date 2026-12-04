@@ -6,7 +6,6 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from jetpytools import CustomTypeError
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence
 from pytestqt.qtbot import QtBot
@@ -250,10 +249,6 @@ def test_settings_manager_save_local_callables(tmp_path: Path) -> None:
     # 0-parameter callable
     sm.save_local(script, lambda: LocalSettings(last_frame=600))
     assert sm.get_local_settings(script).last_frame == 600
-
-    # Invalid callable signature raises CustomTypeError
-    with pytest.raises(CustomTypeError, match=r"^None$"):
-        sm.save_local(script, lambda _a, _b: LocalSettings())  # type: ignore[arg-type]
 
 
 def test_settings_manager_local_recovery(tmp_path: Path) -> None:

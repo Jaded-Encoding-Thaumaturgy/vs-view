@@ -1,16 +1,25 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 import shiboken6
 from PySide6.QtCore import QObject, QTimer
 from PySide6.QtWidgets import QApplication
+from shiboken6 import Shiboken
 
 from vsview.app.workspace.callbacks import CallbackRegistry
 
 pytestmark = [pytest.mark.unit]
+
+
+if TYPE_CHECKING:
+
+    class QObjectMethod:
+        __self__: Shiboken.Object  # pyrefly: ignore[uninitialized-instance-variable]
+
+        def __call__(self, *args: Any, **kwargs: Any) -> Any: ...
 
 
 @pytest.mark.parametrize(
@@ -110,12 +119,12 @@ class _Owner(QObject):
     [pytest.param(lambda: _Owner().cleanup, id="python-method"), pytest.param(lambda: QTimer().stop, id="qt-method")],
 )
 def test_a_method_of_a_destroyed_qobject_is_removed(
-    qapp: QApplication, make_callback: Callable[[], Callable[[], Any]]
+    qapp: QApplication, make_callback: Callable[[], QObjectMethod]
 ) -> None:
     registry = CallbackRegistry()
     cb = make_callback()
     registry.add(cb)
-    owner = cb.__self__  # type: ignore[attr-defined]
+    owner = cb.__self__
     del cb
 
     shiboken6.delete(owner)

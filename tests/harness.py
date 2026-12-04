@@ -248,7 +248,8 @@ class HarnessPluginController(QObject):
 
         self._settings_store = _PluginSettingsStore(lambda: self._file_path)
         self.api = PluginAPI(self)
-        register_controller(self.api, self)  # pyright: ignore[reportArgumentType]
+        # pyrefly: ignore[bad-argument-type]
+        register_controller(self.api, self)
 
         # Wire signals between controller and API
         self.globalSettingsChanged.connect(self.api.globalSettingsChanged)
@@ -388,7 +389,8 @@ class HarnessPluginController(QObject):
 
     def create_plugin[T: WidgetPluginBase[Any, Any]](self, plugin_cls: type[T]) -> T:
         """Instantiate a plugin widget, wire it to the harness API, and register it with qtbot."""
-        plugin = plugin_cls(None, self.api)  # pyright: ignore[reportArgumentType]
+        # pyrefly: ignore[bad-argument-type]
+        plugin = plugin_cls(None, self.api)
         self._qtbot.addWidget(plugin, before_close_func=lambda _: self._wait_for_background_tasks())
 
         if hasattr(plugin_cls, "shortcuts"):

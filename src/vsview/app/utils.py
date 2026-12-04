@@ -380,7 +380,7 @@ class LRUCache[K, V](UserDict[K, V]):
 
     def __init__(self, cache_size: int = 10) -> None:
         super().__init__()
-        self.data = OrderedDict[K, V]()  # pyright: ignore[reportIncompatibleVariableOverride]
+        self.data = OrderedDict[K, V]()
         self.cache_size = cache_size
         self.lock = threading.RLock()
 

@@ -7,7 +7,8 @@ from typing import Any
 import pytest
 import vapoursynth as vs
 
-from vsview.app.cache.storage import CacheFrameError, CacheSession, DiskFrameStore, QuotaExceededError, RenderCacheError
+from vsview.app.cache.exceptions import CacheFrameError, QuotaExceededError, RenderCacheError
+from vsview.app.cache.storage import CacheSession, DiskFrameStore
 
 core = vs.core
 

@@ -28,59 +28,77 @@ def workspace(mock_qobject: MockQObject, lifecycle: WorkspaceLifecycle) -> MockQ
 
 @pytest.fixture
 def api(workspace: MockQObject) -> PluginAPI:
-    return PluginWorkspaceController(workspace).api  # pyright: ignore[reportArgumentType]
+    return PluginWorkspaceController(workspace).api  # pyrefly: ignore[bad-argument-type]
 
 
 def test_workspace_blocker_acquire_release(api: PluginAPI) -> None:
     caller = QObject()
-    blocker = api.blocker(caller)  # pyright: ignore[reportArgumentType]
+    blocker = api.blocker(caller)  # pyrefly: ignore[bad-argument-type]
 
-    assert api.busy is False
+    def is_api_busy() -> bool:
+        return api.busy
+
+    def is_locked() -> bool:
+        return blocker.locked
+
+    assert is_api_busy() is False
 
     # Acquire
     assert blocker.acquire() is True
-    assert blocker.locked is True
-    assert api.busy is True
+    assert is_locked() is True
+    assert is_api_busy() is True
 
     # Release
     blocker.release()
-    assert blocker.locked is False
-    assert api.busy is False
+    assert is_locked() is False
+    assert is_api_busy() is False
 
 
 def test_workspace_blocker_acquire_nonblocking(api: PluginAPI) -> None:
     blocker = api.blocker()
 
+    def is_api_busy() -> bool:
+        return api.busy
+
+    def is_locked() -> bool:
+        return blocker.locked
+
     assert blocker.acquire() is True
-    assert blocker.locked is True
-    assert api.busy is True
+    assert is_locked() is True
+    assert is_api_busy() is True
 
     # Non-blocking acquire on already acquired lock should fail
     assert blocker.acquire(block=False) is False
 
     blocker.release()
-    assert blocker.locked is False
-    assert api.busy is False
+    assert is_locked() is False
+    assert is_api_busy() is False
 
     # Acquire again should succeed
     assert blocker.acquire(block=False) is True
-    assert blocker.locked is True
-    assert api.busy is True
+    assert is_locked() is True
+    assert is_api_busy() is True
     blocker.release()
 
 
 def test_workspace_blocker_context_manager(api: PluginAPI) -> None:
     caller = QObject()
-    blocker = api.blocker(caller)  # pyright: ignore[reportArgumentType]
+    blocker = api.blocker(caller)  # pyrefly: ignore[bad-argument-type]
 
-    assert api.busy is False
+    def is_api_busy() -> bool:
+        return api.busy
+
+    def is_locked() -> bool:
+        return blocker.locked
+
+    assert is_api_busy() is False
 
     with blocker:
-        assert blocker.locked is True
-        assert api.busy is True
+        assert is_locked() is True
+        assert is_api_busy() is True
 
-    assert blocker.locked is False
-    assert api.busy is False
+    assert is_locked() is False
+    assert is_api_busy() is False
 
 
 def test_workspace_blocker_threads(api: PluginAPI) -> None:

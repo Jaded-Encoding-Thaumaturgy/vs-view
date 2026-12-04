@@ -1328,8 +1328,8 @@ class LocalSettings(BaseSettings):
     last_frame: int = 0
     last_time: timedelta = timedelta()
     last_output_tab_index: Annotated[int, AfterValidator(lambda i: max(0, i))] = 0
-    playback: LocalPlaybackSettings = Field(default_factory=LocalPlaybackSettings)  # pyright: ignore[reportArgumentType]
-    timeline: LocalTimelineSettings = Field(default_factory=LocalTimelineSettings)  # pyright: ignore[reportArgumentType]
+    playback: LocalPlaybackSettings = Field(default_factory=LocalPlaybackSettings)
+    timeline: LocalTimelineSettings = Field(default_factory=LocalTimelineSettings)
     synchronization: SynchronizationSettings = Field(default_factory=SynchronizationSettings)
     layout: LayoutSettings = Field(default_factory=LayoutSettings)
     view: LocalViewSettings = Field(default_factory=LocalViewSettings)

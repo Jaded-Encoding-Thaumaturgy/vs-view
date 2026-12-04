@@ -3,7 +3,7 @@ from PySide6.QtCore import QTime
 from PySide6.QtWidgets import QWidget
 from pytestqt.qtbot import QtBot
 
-from vsview.app.views.timeline import FrameEdit, TimeEdit
+from vsview.app.views.components import FrameEdit, TimeEdit
 from vsview.types import Frame
 
 pytestmark = [pytest.mark.unit, pytest.mark.qt]

@@ -27,7 +27,8 @@ class RecordingPlugin(WidgetPluginBase[Any, Any]):
     display_name = "Recording Plugin"
 
     def __init__(self, parent: QWidget | None, api: PluginAPI) -> None:
-        super().__init__(parent, api)  # pyright: ignore[reportArgumentType]
+        # pyrefly: ignore[bad-argument-type]
+        super().__init__(parent, api)
         self.events = list[str]()
 
     @override
@@ -97,7 +98,8 @@ class Plugins:
         self.background_tab = RecordingPlugin(None, api)
         self.collapsed = RecordingPlugin(None, api)
         self.hidden = RecordingPlugin(None, api)
-        self.silent = SilentPlugin(None, api)  # pyright: ignore[reportArgumentType]
+        # pyrefly: ignore[bad-argument-type]
+        self.silent = SilentPlugin(None, api)
 
         self.host = QWidget()
         qtbot.addWidget(self.host)
@@ -132,7 +134,8 @@ def workspace(mock_qobject: MockQObject) -> MockQObject:
 
 @pytest.fixture
 def controller(qt_event_loop: QtEventLoop, workspace: MockQObject) -> PluginWorkspaceController:
-    return PluginWorkspaceController(workspace)  # pyright: ignore[reportArgumentType]
+    # pyrefly: ignore[bad-argument-type]
+    return PluginWorkspaceController(workspace)
 
 
 @pytest.fixture

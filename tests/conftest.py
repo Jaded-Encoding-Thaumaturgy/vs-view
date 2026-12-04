@@ -406,7 +406,7 @@ def isolate_windows_asyncio(monkeypatch: pytest.MonkeyPatch) -> Generator[None]:
         self._proactor = proactor
         self._selector = proactor
         self._self_reading_future = None
-        self._accept_futures = {}
+        self._accept_futures = dict[Any, Future[Any]]()
         proactor.set_loop(self)
         self._ssock = MagicMock()
         self._csock = MagicMock()
@@ -435,6 +435,7 @@ def init_plugin_manager() -> PluginManager:
 
 
 class _LoadedEntryPoint(EntryPoint):
+    # pyrefly: ignore[uninitialized-instance-variable]
     _target: Any
 
     def __init__(self, name: str, value: str, group: str, target: Any) -> None:
@@ -549,7 +550,7 @@ def vsview_context(monkeypatch: pytest.MonkeyPatch) -> Callable[..., Context]:
             add_script_scene=lambda _: None,
         )._replace(**fields)
         mod = ModuleType("__vsview__")
-        mod.__vsview_context__ = ctx  # type: ignore[attr-defined]
+        setattr(mod, "__vsview_context__", ctx)
         monkeypatch.setitem(sys.modules, "__vsview__", mod)
         return ctx
 

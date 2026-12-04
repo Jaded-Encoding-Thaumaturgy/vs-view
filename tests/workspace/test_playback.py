@@ -130,16 +130,22 @@ def test_playback_state_wait_for_cleanup(
 
     stall_called = False
 
+    def is_stall_called() -> bool:
+        return stall_called
+
     def stall_cb() -> None:
         nonlocal stall_called
         stall_called = True
 
     state.wait_for_cleanup(timeout=0.5, stall_cb=stall_cb)
-    assert stall_called is False
+    assert is_stall_called() is False
 
     # 3. Slow/undone future triggers stall_cb on timeout
     undone_fut = Future[None]()
     stall_triggered = False
+
+    def is_stall_triggered() -> bool:
+        return stall_triggered
 
     def stall_handler() -> None:
         nonlocal stall_triggered
@@ -152,7 +158,7 @@ def test_playback_state_wait_for_cleanup(
     state.reset()
 
     state.wait_for_cleanup(timeout=0.01, stall_cb=stall_handler)
-    assert stall_triggered is True
+    assert is_stall_triggered() is True
 
 
 # PlaybackManager Fixtures & Helpers
@@ -176,7 +182,7 @@ def playback_manager_setup(
     mock_outputs = MagicMock()
     mock_outputs.current_voutput = None
     mock_outputs.current_aoutput = None
-    mock_outputs.aoutputs = []
+    mock_outputs.aoutputs = []  # pyrefly: ignore[implicit-any-empty-container]
 
     mock_tabs = MagicMock()
     mock_tabs.tabs.currentIndex.return_value = 0
@@ -187,7 +193,7 @@ def playback_manager_setup(
     manager = PlaybackManager(
         loop=qt_event_loop,
         get_env=lambda: vpy_env,
-        controller=plugin_controller,  # pyright: ignore[reportArgumentType]
+        controller=plugin_controller,  # pyrefly: ignore[bad-argument-type]
         outputs_manager=mock_outputs,
         tab_manager=mock_tabs,
         tbar=tbar,
@@ -359,6 +365,10 @@ def test_playback_manager_muted_playback_lifecycle(
     create_test_video_output: Callable[[int], VideoOutput],
 ) -> None:
     manager, _, _, mock_outputs, _, tbar = playback_manager_setup
+
+    def is_playing() -> bool:
+        return manager.state.is_playing
+
     voutput = create_test_video_output(100)
     aoutput = create_test_audio_output(100)
     mock_outputs.current_voutput = voutput
@@ -369,13 +379,13 @@ def test_playback_manager_muted_playback_lifecycle(
     # Start playback while muted
     tbar.playback_container.is_muted = True
     manager.toggle_playback()
-    assert manager.state.is_playing is True
+    assert is_playing() is True
     assert manager.state.audio_buffer is None
     assert aoutput.sink is None
 
     # Stop playback while muted
     manager.toggle_playback()
-    assert manager.state.is_playing is False
+    assert is_playing() is False
 
 
 def test_playback_manager_seek_without_voutput(playback_manager_setup: PlaybackManagerSetup) -> None:
@@ -414,6 +424,10 @@ def test_playback_manager_playback_settings_changed(
     playback_manager_setup: PlaybackManagerSetup, mocker: MockerFixture
 ) -> None:
     manager, _, _, _, _, tbar = playback_manager_setup
+
+    def is_uncapped() -> bool:
+        return tbar.playback_container.settings.uncapped
+
     restart_mock = mocker.patch.object(manager, "_restart_playback")
 
     # Not playing: updates settings, no restart
@@ -421,7 +435,7 @@ def test_playback_manager_playback_settings_changed(
     tbar.playback_container.settingsChanged.emit(10, 2.0, True)
     assert tbar.playback_container.settings.seek_step == 10
     assert tbar.playback_container.settings.speed == 2.0
-    assert tbar.playback_container.settings.uncapped is True
+    assert is_uncapped() is True
     restart_mock.assert_not_called()
 
     # Playing: updates settings and restarts playback
@@ -429,7 +443,7 @@ def test_playback_manager_playback_settings_changed(
     tbar.playback_container.settingsChanged.emit(5, 1.0, False)
     assert tbar.playback_container.settings.seek_step == 5
     assert tbar.playback_container.settings.speed == 1.0
-    assert tbar.playback_container.settings.uncapped is False
+    assert is_uncapped() is False
     restart_mock.assert_called_once()
 
 
@@ -628,13 +642,16 @@ def test_playback_manager_buffered_audio_buffer_exhaustion(
 def test_playback_manager_rapid_stop_cancels_startup(playback_manager_setup: PlaybackManagerSetup) -> None:
     manager, *_ = playback_manager_setup
 
+    def is_playing() -> bool:
+        return manager.state.is_playing
+
     manager.toggle_playback()
-    assert manager.state.is_playing is True
+    assert is_playing() is True
 
     manager.stop()
-    assert manager.state.is_playing is False
+    assert is_playing() is False
 
-    assert manager.state.is_playing is False
+    assert is_playing() is False
     assert manager.state.video_timer.isActive() is False
     assert manager.state.audio_timer.isActive() is False
 
@@ -709,7 +726,7 @@ def test_stopping_playback_resets_the_sink_of_every_audio_track(
     sinks = [FakeAudioSink(None) for _ in aoutputs]
     for aoutput, sink in zip(aoutputs, sinks, strict=True):
         sink.setup(0, 1.0)
-        aoutput.sink = sink  # pyright: ignore[reportAttributeAccessIssue]
+        aoutput.sink = sink  # pyrefly: ignore[bad-assignment]
     mock_outputs.aoutputs = aoutputs
     # After a track switch during playback, the current output is already the new track,
     # while the sink of the previous track is still started.
@@ -995,8 +1012,9 @@ def test_seeking_to_a_frame_that_fails_after_the_script_shows_a_failure_image(
     with qtbot.waitSignal(manager.frameRendered, timeout=5000) as blocker:
         manager.request_frame(3)
     qtbot.waitUntil(lambda: manager.is_idle, timeout=5000)
+    assert blocker.args
 
-    image: QImage = blocker.args[0]  # pyright: ignore[reportOptionalSubscript]
+    image: QImage = blocker.args[0]
     assert (image.width(), image.height()) == (64, 64)
     assert image.pixelColor(0, 0) != QColor(0, 0, 0)
     warnings = [w for w in QApplication.topLevelWidgets() if isinstance(w, QMessageBox) and w.isVisible()]

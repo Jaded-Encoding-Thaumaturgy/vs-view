@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 import vapoursynth as vs
 
-from vsview.app.cache.session import CacheSession
+from vsview.app.cache.storage import CacheSession
 
 
 @pytest.fixture

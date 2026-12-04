@@ -138,6 +138,9 @@ def test_on_workspace_destroy_inside_preview(vsview_context: Callable[..., Conte
 
     called = False
 
+    def is_called() -> bool:
+        return called
+
     def cleanup() -> None:
         nonlocal called
         called = True
@@ -146,7 +149,7 @@ def test_on_workspace_destroy_inside_preview(vsview_context: Callable[..., Conte
     assert returned_cb is cleanup
 
     workspace.deleteLater()
-    assert called is True
+    assert is_called() is True
 
 
 def test_vsengine_workspace_state_available_during_destroy(qtbot: QtBot, qt_event_loop: QtEventLoop) -> None:

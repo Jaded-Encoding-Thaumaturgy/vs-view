@@ -98,6 +98,9 @@ def test_loader_update_timeline_cursor(
     ws = ConcreteScriptWorkspace()
     qtbot.addWidget(ws)
 
+    def has_pending_frame() -> bool:
+        return ws.playback.has_pending_frame
+
     fut = ws.load_content(script_file)
     qtbot.waitUntil(lambda: fut.done() and ws.stack.currentWidget() is ws.loaded_page, timeout=3000)
     assert fut.result() == 0
@@ -107,13 +110,13 @@ def test_loader_update_timeline_cursor(
 
     # 1. Guard check: when a frame seek request is pending, cursor must NOT update
     mocker.patch.object(type(ws.playback), "has_pending_frame", new_callable=mocker.PropertyMock, return_value=True)
-    assert ws.playback.has_pending_frame is True
+    assert has_pending_frame() is True
     ws.update_timeline_cursor(42)
     assert ws.tbar.playback_container.frame_edit.value() == 0
 
     # 2. When has_pending_frame is False, timeline cursor and edit widgets must update
     mocker.patch.object(type(ws.playback), "has_pending_frame", new_callable=mocker.PropertyMock, return_value=False)
-    assert ws.playback.has_pending_frame is False
+    assert has_pending_frame() is False
     ws.update_timeline_cursor(42)
     assert ws.tbar.playback_container.frame_edit.value() == 42
     assert ws.tbar.playback_container.time_edit.time() == voutput.frame_to_time(Frame(42)).to_qtime()
@@ -302,6 +305,7 @@ def test_script_loading_module_not_found_error(
 @pytest.mark.vpy("no-core")
 def test_concrete_loader_workspace_loader_error(qt_event_loop: QtEventLoop, qtbot: QtBot) -> None:
     class FailingLoaderWorkspace(ConcreteLoaderWorkspace):
+        @override
         def loader(self) -> None:
             raise RuntimeError("Direct loader failure")
 
@@ -451,18 +455,21 @@ def test_reload_content_rejected_when_busy(
     ws = ConcreteScriptWorkspace()
     qtbot.addWidget(ws)
 
+    def is_busy() -> bool:
+        return ws.plugin_controller.busy
+
     fut = ws.load_content(script_file)
     qtbot.waitUntil(lambda: fut.done() and ws.stack.currentWidget() is ws.loaded_page, timeout=3000)
     assert fut.result() == 0
 
     with ws.plugin_controller.api.blocker():
-        assert ws.plugin_controller.busy is True
+        assert is_busy() is True
         fut_reject2 = ws.reload_content()
         qtbot.waitUntil(lambda: fut_reject2.done(), timeout=2000)
         assert fut_reject2.result() == 2
         assert ws.reload_count == 0
 
-    assert ws.plugin_controller.busy is False
+    assert is_busy() is False
 
 
 # Lifecycle Phase Tests
@@ -1053,12 +1060,15 @@ def test_reload_content_tbar_lifecycle(
     ws = ConcreteScriptWorkspace()
     qtbot.addWidget(ws)
 
+    def is_events_blocked() -> bool:
+        return ws.tbar.timeline.is_events_blocked
+
     fut = ws.load_content(script_file)
     qtbot.waitUntil(lambda: fut.done() and ws.stack.currentWidget() is ws.loaded_page, timeout=3000)
     assert fut.result() == 0
 
     assert ws.tbar.isEnabled() is True
-    assert ws.tbar.timeline.is_events_blocked is False
+    assert is_events_blocked() is False
 
     spy_disable = mocker.spy(ws.tbar, "disable")
     spy_enable = mocker.spy(ws.tbar, "enable")
@@ -1073,7 +1083,7 @@ def test_reload_content_tbar_lifecycle(
     assert spy_disable.call_count == 1
     assert spy_enable.call_count == 1
     assert ws.tbar.isEnabled() is True
-    assert ws.tbar.timeline.is_events_blocked is False
+    assert is_events_blocked() is False
 
 
 def test_reload_content_failure_destroys_freeze_screenshot_and_enables_tbar(
@@ -1088,6 +1098,9 @@ def test_reload_content_failure_destroys_freeze_screenshot_and_enables_tbar(
 
     ws = ConcreteScriptWorkspace()
     qtbot.addWidget(ws)
+
+    def is_events_blocked() -> bool:
+        return ws.tbar.timeline.is_events_blocked
 
     fut = ws.load_content(script_file)
     qtbot.waitUntil(lambda: fut.done() and ws.stack.currentWidget() is ws.loaded_page, timeout=3000)
@@ -1114,7 +1127,7 @@ def test_reload_content_failure_destroys_freeze_screenshot_and_enables_tbar(
 
     # Verify tbar is not left permanently disabled after failed reload
     assert ws.tbar.isEnabled() is True
-    assert ws.tbar.timeline.is_events_blocked is False
+    assert is_events_blocked() is False
     assert spy_enable.call_count == 1
 
     # Fix script and recover via reload button
@@ -1124,7 +1137,7 @@ def test_reload_content_failure_destroys_freeze_screenshot_and_enables_tbar(
 
     assert ws.stack.currentWidget() is ws.loaded_page
     assert ws.tbar.isEnabled() is True
-    assert ws.tbar.timeline.is_events_blocked is False
+    assert is_events_blocked() is False
 
 
 # Plugin Construction and Load Failure Tests

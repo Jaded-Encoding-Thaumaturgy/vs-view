@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -19,8 +20,8 @@ from vsview.app.tools.scening.parsers import PythonListFramesParser, QPFileParse
 from vsview.app.tools.scening.plugin import SceningPlugin
 from vsview.app.tools.scening.serializer import PythonListFramesSerializer, PythonListTimestampsSerializer
 from vsview.app.tools.scening.ui import ROLE_CHECK_STATE, Col, RangeCol
+from vsview.app.views.components import FrameEdit
 from vsview.app.views.notifications import Notification
-from vsview.app.views.timeline import FrameEdit
 
 if TYPE_CHECKING:
     from tests.harness import HarnessPluginController
@@ -540,8 +541,8 @@ def _selected_scene_names(plugin: SceningPlugin) -> list[str]:
     ]
 
 
-def _scene_contents(plugin: SceningPlugin) -> list[tuple[str, list[tuple[Any, Any, str]]]]:
-    return [(s.name, [(*r.to_tuple(), r.label) for r in s.ranges]) for s in plugin.scenes_model.scenes]  # pyright: ignore[reportReturnType]
+def _scene_contents(plugin: SceningPlugin) -> list[tuple[str, list[tuple[*tuple[int | timedelta, ...], str]]]]:
+    return [(s.name, [(*r.to_tuple(), r.label) for r in s.ranges]) for s in plugin.scenes_model.scenes]
 
 
 def _open_scenes_menu(plugin: SceningPlugin, pick: str | None = None) -> dict[str, bool]:

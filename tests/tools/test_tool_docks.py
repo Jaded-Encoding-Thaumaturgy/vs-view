@@ -179,28 +179,31 @@ def test_region_selector_mod_follows_the_clip_subsampling(
 def test_region_selector_toggle_action_and_shortcut(plugin_controller: HarnessPluginController) -> None:
     plugin = plugin_controller.create_plugin(RegionSelectorPlugin)
 
+    def is_rect_selection_enabled() -> bool:
+        return plugin_controller.api.current_view.rect_selection_enabled
+
     # Initial state
     assert plugin.enable_btn.isChecked() is False
-    assert plugin_controller.api.current_view.rect_selection_enabled is False
+    assert is_rect_selection_enabled() is False
 
     # Toggle via button click
     plugin.enable_btn.click()
     assert plugin.enable_btn.isChecked() is True
-    assert plugin_controller.api.current_view.rect_selection_enabled is True
+    assert is_rect_selection_enabled() is True
 
     plugin.enable_btn.click()
     assert plugin.enable_btn.isChecked() is False
-    assert plugin_controller.api.current_view.rect_selection_enabled is False
+    assert is_rect_selection_enabled() is False
 
     # Toggle via button toggle
     plugin.enable_btn.toggle()
     assert plugin.enable_btn.isChecked() is True
-    assert plugin_controller.api.current_view.rect_selection_enabled is True
+    assert is_rect_selection_enabled() is True
 
     # on_hide turns off selection
     plugin.on_hide()
     assert plugin.enable_btn.isChecked() is False
-    assert plugin_controller.api.current_view.rect_selection_enabled is False
+    assert is_rect_selection_enabled() is False
 
 
 def test_region_selector_spinbox_edits_update_view(plugin_controller: HarnessPluginController) -> None:
@@ -618,13 +621,16 @@ def test_frameprop_preview_graphics_view_set_frame_does_not_close_frame(
         )
         frame = clip.get_frame(0)
 
-    assert frame.closed is False
+    def is_frame_closed() -> bool:
+        return frame.closed
+
+    assert is_frame_closed() is False
 
     # Act: set frame in preview graphics view
     view.set_frame(frame)
 
     # Assert: contract invariant that set_frame does not close the passed VideoFrame
-    assert frame.closed is False
+    assert is_frame_closed() is False
 
 
 # FrameStripPlugin Tests
@@ -640,10 +646,13 @@ def test_frame_strip_settings_and_slots(qtbot: QtBot, plugin_controller: Harness
     plugin = plugin_controller.create_plugin(FrameStripPlugin)
     plugin.show()
 
+    def is_show_current_frame() -> bool:
+        return plugin.show_current_frame
+
     # Initial defaults
     assert plugin.neighbor_count == 2
     assert plugin.step == 1
-    assert plugin.show_current_frame is False
+    assert is_show_current_frame() is False
     assert set(plugin.slots.keys()) == {-2, -1, 1, 2}
     assert plugin.separator.isVisible() is True
 
@@ -652,7 +661,7 @@ def test_frame_strip_settings_and_slots(qtbot: QtBot, plugin_controller: Harness
     count_spin.setValue(3)
     current_check.setChecked(True)
     assert plugin.neighbor_count == 3
-    assert plugin.show_current_frame is True
+    assert is_show_current_frame() is True
     assert set(plugin.slots.keys()) == {-3, -2, -1, 0, 1, 2, 3}
     assert plugin.separator.isVisible() is False
 
@@ -798,15 +807,25 @@ def test_frame_strip_loading_and_error_states(qtbot: QtBot, plugin_controller: H
     qtbot.waitUntil(lambda: not any(s.is_loading for s in plugin.slots.values()))
 
     slot = plugin.slots[1]
-    assert slot.is_loading is False
-    assert slot.is_valid_frame is True
+
+    def is_loading() -> bool:
+        return slot.is_loading
+
+    def is_valid_frame() -> bool:
+        return slot.is_valid_frame
+
+    def get_pending_frame() -> int | None:
+        return slot.pending_frame
+
+    assert is_loading() is False
+    assert is_valid_frame() is True
     assert slot.cursor().shape() == Qt.CursorShape.PointingHandCursor
 
     # Entering loading state updates pending_frame, disables seeking, and resets cursor
     slot.set_loading(25)
-    assert slot.is_loading is True
+    assert is_loading() is True
     assert slot.pending_frame == 25
-    assert slot.is_valid_frame is False
+    assert is_valid_frame() is False
     assert slot.cursor().shape() == Qt.CursorShape.ArrowCursor
 
     # Clicking while loading must not seek
@@ -815,12 +834,12 @@ def test_frame_strip_loading_and_error_states(qtbot: QtBot, plugin_controller: H
 
     # Frame error clears loading state and blanks the slot pixmap
     slot.set_frame_error(25)
-    assert slot.is_loading is False
+    assert is_loading() is False
     assert slot.show_loading_overlay is False
-    assert slot.pending_frame is None
+    assert get_pending_frame() is None
     assert slot.target_frame == 25
     assert slot.pixmap_item.pixmap().isNull() is True
-    assert slot.is_valid_frame is False
+    assert is_valid_frame() is False
 
 
 def test_frame_strip_teardown_cleans_resources(qtbot: QtBot, plugin_controller: HarnessPluginController) -> None:

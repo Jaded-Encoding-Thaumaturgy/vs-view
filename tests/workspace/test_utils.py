@@ -94,10 +94,16 @@ def test_video_frames_cache_lru_eviction(sample_video_clip: vs.VideoNode) -> Non
     cache[0] = f0
     cache[1] = f1
 
+    def is_f0_closed() -> bool:
+        return f0.closed
+
+    def is_f1_closed() -> bool:
+        return f1.closed
+
     assert 0 in cache
     assert 1 in cache
-    assert f0.closed is False
-    assert f1.closed is False
+    assert is_f0_closed() is False
+    assert is_f1_closed() is False
 
     # Access frame 0 to make it MRU
     _ = cache[0]
@@ -106,17 +112,20 @@ def test_video_frames_cache_lru_eviction(sample_video_clip: vs.VideoNode) -> Non
     f2 = sample_video_clip.get_frame(2)
     cache[2] = f2
 
+    def is_f2_closed() -> bool:
+        return f2.closed
+
     # Verify frame 1 was evicted and frame.close() called on it
     assert 1 not in cache
-    assert f1.closed is True
+    assert is_f1_closed() is True
     with pytest.raises(RuntimeError, match=r"The Frame has already been released"):
         f1.get_read_ptr(0)
 
     # Verify frames 0 and 2 remain in cache and open
     assert 0 in cache
     assert 2 in cache
-    assert f0.closed is False
-    assert f2.closed is False
+    assert is_f0_closed() is False
+    assert is_f2_closed() is False
     assert cache[0] is f0
     assert cache[2] is f2
 
@@ -127,13 +136,16 @@ def test_video_frames_cache_deletion(sample_video_clip: vs.VideoNode) -> None:
     f0 = sample_video_clip.get_frame(0)
     cache[0] = f0
 
+    def is_f0_closed() -> bool:
+        return f0.closed
+
     assert 0 in cache
-    assert f0.closed is False
+    assert is_f0_closed() is False
 
     del cache[0]
 
     assert 0 not in cache
-    assert f0.closed is True
+    assert is_f0_closed() is True
     with pytest.raises(RuntimeError, match=r"The Frame has already been released"):
         f0.get_read_ptr(0)
     with pytest.raises(KeyError):
@@ -155,7 +167,8 @@ def test_video_frames_cache_miss_fetches_from_clip(sample_video_clip: vs.VideoNo
             return self._clip.get_frame(n)
 
     spy_clip = ClipSpy(sample_video_clip)
-    cache = VideoFramesCache(spy_clip, cache_size=5)  # type: ignore[arg-type]
+    # pyrefly: ignore[bad-argument-type]
+    cache = VideoFramesCache(spy_clip, cache_size=5)
 
     assert 3 not in cache
 
@@ -209,12 +222,15 @@ def test_video_frames_cache_replacing_a_frame_closes_the_old_one(sample_video_cl
     second = sample_video_clip.get_frame(0)
     cache[0] = first
 
+    def is_first_closed() -> bool:
+        return first.closed
+
     cache[0] = first
-    assert first.closed is False
+    assert is_first_closed() is False
 
     cache[0] = second
 
-    assert first.closed is True
+    assert is_first_closed() is True
     assert second.closed is False
     assert cache[0] is second
 

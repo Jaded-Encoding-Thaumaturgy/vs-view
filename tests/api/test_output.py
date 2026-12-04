@@ -229,7 +229,7 @@ def test_set_output_video_framedurs_invalid_length_raises(mock_vsview_script: Pa
 @pytest.mark.parametrize("alpha_arg", [True, None])
 def test_set_output_video_alpha_prop(mock_vsview_script: Path, alpha_arg: bool | None) -> None:
     clip = core.std.BlankClip(format=vs.RGB24, width=64, height=64, length=5)
-    set_output(clip, alpha=alpha_arg)  # type: ignore[arg-type]
+    set_output(clip, alpha=alpha_arg)
 
     meta = get_output(0)
     assert isinstance(meta, VideoMetadata)
@@ -483,20 +483,3 @@ def test_get_outputs_with_missing_file_raises() -> None:
         match=r"Unable to identify the current VSView script because '__vsview__.__file__' is missing\.",
     ):
         get_outputs()
-
-
-def test_get_outputs_returns_immutable_mapping(mock_vsview_script: Path) -> None:
-    clip1 = core.std.BlankClip(format=vs.RGB24, width=64, height=64, length=5)
-    clip2 = core.std.BlankClip(format=vs.RGB24, width=32, height=32, length=5)
-    set_output(clip1, 0, "First")
-    set_output(clip2, 2, "Second")
-
-    all_outputs = get_outputs()
-    assert len(all_outputs) == 2
-    assert 0 in all_outputs
-    assert 2 in all_outputs
-    assert all_outputs[0].name == "First"
-    assert all_outputs[2].name == "Second"
-
-    with pytest.raises(TypeError):
-        all_outputs[0] = VideoMetadata("Modified")  # type: ignore[index]

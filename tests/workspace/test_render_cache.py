@@ -16,6 +16,7 @@ from vsview.app.settings import SettingsManager
 from vsview.app.settings.models import CacheRange
 from vsview.app.views.timeline import Timeline
 from vsview.app.workspace.file import PythonScriptWorkspace
+from vsview.types import Frame, Time
 from vsview.vsenv.loop import QtEventLoop
 
 pytestmark = [pytest.mark.unit, pytest.mark.qt, pytest.mark.vpy("no-core")]
@@ -82,7 +83,7 @@ def _is_done(ws: PythonScriptWorkspace, index: int = 0) -> bool:
     return job is not None and job.progress.state is JobState.DONE
 
 
-def _notch_spans(ws: PythonScriptWorkspace, key: str) -> set[tuple[int, int | None]]:
+def _notch_spans(ws: PythonScriptWorkspace, key: str) -> set[tuple[Frame | Time, Frame | Time | None]]:
     return {(n.data, n.end_data) for n in ws.tbar.timeline.custom_notches.get(key, ())}
 
 

@@ -104,7 +104,7 @@ def test_apply_does_not_store_secrets_when_local_part_fails(
     qtbot: QtBot, register_entries: RegisterEntries, script: Path
 ) -> None:
     register_entries([GLOBAL_SECRET], [LOCAL_COUNT])
-    SettingsManager.global_settings.plugins[PLUGIN_ID] = {"token": None}
+    SettingsManager.global_settings.plugins[PLUGIN_ID] = {"token": None}  # pyrefly: ignore[implicit-any-empty-container]
     SettingsManager.get_local_settings(script).plugins[PLUGIN_ID] = {"count": 1}
     dialog = _open_dialog(qtbot, script)
     _find_by_tooltip(dialog, QLineEdit, "global-secret").setText("new_secret")
@@ -353,7 +353,7 @@ class TypedPlugin:
     identifier = PLUGIN_ID
     display_name = "Test Plugin"
     global_settings_model = TypedPluginSettings
-    local_settings_model = None
+    local_settings_model: None = None
 
     @specs.hookimpl
     def vsview_register_tooldock(self) -> type[TypedPlugin]:

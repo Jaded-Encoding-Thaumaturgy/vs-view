@@ -5,7 +5,7 @@ import threading
 import weakref
 from collections.abc import Callable
 from concurrent.futures.thread import ThreadPoolExecutor
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 from PySide6.QtCore import SIGNAL, QObject, Signal
@@ -230,7 +230,7 @@ def test_weakable_signals_tolerate_receiver_destroyed_after_signals_owner(qapp: 
 
 
 class _ConnectsDuringInit:
-    signals: _WeakSignals
+    signals: ClassVar[_WeakSignals]
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)

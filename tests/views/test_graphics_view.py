@@ -63,9 +63,9 @@ def test_rect_selection_drag_creates_pixel_rect(qtbot: QtBot) -> None:
     start = _view_pos_for_image_point(view, QPointF(10, 12)).toPoint()
     end = _view_pos_for_image_point(view, QPointF(42, 36)).toPoint()
 
-    qtbot.mousePress(view.viewport(), Qt.MouseButton.LeftButton, pos=start)  # type: ignore[no-untyped-call]
-    qtbot.mouseMove(view.viewport(), pos=end)  # type: ignore[no-untyped-call]
-    qtbot.mouseRelease(view.viewport(), Qt.MouseButton.LeftButton, pos=end)  # type: ignore[no-untyped-call]
+    qtbot.mousePress(view.viewport(), Qt.MouseButton.LeftButton, pos=start)
+    qtbot.mouseMove(view.viewport(), pos=end)
+    qtbot.mouseRelease(view.viewport(), Qt.MouseButton.LeftButton, pos=end)
 
     assert view.rect_selection == QRect(10, 12, 32, 24)
 
@@ -82,8 +82,8 @@ def test_pan_without_release_ends_on_the_next_move(qtbot: QtBot) -> None:
     view.set_pixmap(pixmap)
 
     start = QPoint(150, 120)
-    qtbot.mousePress(view.viewport(), Qt.MouseButton.LeftButton, pos=start)  # type: ignore[no-untyped-call]
-    qtbot.mouseMove(view.viewport(), pos=start + QPoint(-10, -10))  # type: ignore[no-untyped-call]
+    qtbot.mousePress(view.viewport(), Qt.MouseButton.LeftButton, pos=start)
+    qtbot.mouseMove(view.viewport(), pos=start + QPoint(-10, -10))
     scroll = (view.horizontalScrollBar().value(), view.verticalScrollBar().value())
 
     # The release went to another widget, so the next move arrives with no button held.
@@ -215,6 +215,10 @@ def test_zoom_limits_and_gestures(qtbot: QtBot) -> None:
 def test_manual_zoom_disables_autofit_mode(qtbot: QtBot) -> None:
     view = GraphicsView()
     qtbot.addWidget(view)
+
+    def is_autofit() -> bool:
+        return view.autofit
+
     view.resize(400, 300)
     view.show()
 
@@ -224,7 +228,7 @@ def test_manual_zoom_disables_autofit_mode(qtbot: QtBot) -> None:
     qtbot.waitUntil(view.isVisible, timeout=2000)
 
     view.set_autofit(True)
-    assert view.autofit is True
+    assert is_autofit() is True
     assert view.autofit_action.isChecked() is True
     assert view.slider_container.isEnabled() is False
     assert view.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
@@ -246,7 +250,7 @@ def test_manual_zoom_disables_autofit_mode(qtbot: QtBot) -> None:
 
     # Disabling autofit manually breaks out of autofit and re-enables slider controls
     view.set_autofit(False)
-    assert view.autofit is False
+    assert is_autofit() is False
     assert view.autofit_action.isChecked() is False
     assert view.slider_container.isEnabled() is True
     assert view.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAsNeeded
@@ -259,9 +263,12 @@ def test_set_sar_and_sar_applied_state(qtbot: QtBot) -> None:
     view = GraphicsView()
     qtbot.addWidget(view)
 
+    def is_sar_applied() -> bool:
+        return view.sar_applied
+
     # 1.0 SAR defaults
     assert view.sar == 1.0
-    assert view.sar_applied is False
+    assert is_sar_applied() is False
     assert view.display_sar == 1.0
     assert view.apply_sar_action.isEnabled() is False
     assert view.pixmap_item.transform().m11() == 1.0
@@ -270,20 +277,20 @@ def test_set_sar_and_sar_applied_state(qtbot: QtBot) -> None:
     view.set_sar(1.5)
     assert view.sar == 1.5
     assert view.apply_sar_action.isEnabled() is True
-    assert view.sar_applied is False
+    assert is_sar_applied() is False
     assert view.display_sar == 1.0
     assert view.pixmap_item.transform().m11() == 1.0
 
     # Applying SAR updates display_sar, item transform m11, and action check state
     view.sar_applied = True
-    assert view.sar_applied is True
+    assert is_sar_applied() is True
     assert view.apply_sar_action.isChecked() is True
     assert view.display_sar == 1.5
     assert view.pixmap_item.transform().m11() == 1.5
 
     # Toggling SAR off restores standard 1.0 item transform
     view.sar_applied = False
-    assert view.sar_applied is False
+    assert is_sar_applied() is False
     assert view.apply_sar_action.isChecked() is False
     assert view.display_sar == 1.0
     assert view.pixmap_item.transform().m11() == 1.0
@@ -292,7 +299,7 @@ def test_set_sar_and_sar_applied_state(qtbot: QtBot) -> None:
     view.sar_applied = True
     view.set_sar(1.0)
     assert view.apply_sar_action.isEnabled() is False
-    assert view.sar_applied is False
+    assert is_sar_applied() is False
     assert view.pixmap_item.transform().m11() == 1.0
 
 
@@ -310,7 +317,8 @@ def test_sar_display_transform_signal(qtbot: QtBot) -> None:
     with qtbot.waitSignal(view.displayTransformChanged) as blocker:
         view.sar_applied = True
 
-    emitted_transform = blocker.args[0]  # pyright: ignore[reportOptionalSubscript]
+    assert blocker.args
+    emitted_transform = blocker.args[0]
     assert isinstance(emitted_transform, QTransform)
     assert emitted_transform.m11() == 2.0
 
@@ -431,19 +439,23 @@ def test_autofit_mode_recalculates_on_viewport_resize(qtbot: QtBot) -> None:
 def test_autofit_signals_and_action_toggle(qtbot: QtBot) -> None:
     view = GraphicsView()
     qtbot.addWidget(view)
+
+    def is_autofit() -> bool:
+        return view.autofit
+
     view.resize(400, 300)
     view.show()
 
     with qtbot.waitSignal(view.autofitChanged) as blocker:
         view.autofit_action.trigger()
     assert blocker.args == [True]
-    assert view.autofit is True
+    assert is_autofit() is True
     assert view.autofit_action.isChecked() is True
 
     with qtbot.waitSignal(view.autofitChanged) as blocker:
         view.autofit_action.trigger()
     assert blocker.args == [False]
-    assert view.autofit is False
+    assert is_autofit() is False
     assert view.autofit_action.isChecked() is False
 
 
@@ -594,13 +606,15 @@ def test_rect_selection_normalization_and_clipping(qtbot: QtBot) -> None:
     # Partial top-left overlap gets clipped to (0, 0)
     with qtbot.waitSignal(view.rectSelectionChanged) as blocker:
         view.set_rect_selection(QRect(-20, -10, 50, 40))
-    assert blocker.args[0] == QRect(0, 0, 30, 30)  # pyright: ignore[reportOptionalSubscript]
+    assert blocker.args
+    assert blocker.args[0] == QRect(0, 0, 30, 30)
     assert view.rect_selection == QRect(0, 0, 30, 30)
 
     # Partial bottom-right overlap gets clamped to image width/height
     with qtbot.waitSignal(view.rectSelectionFinished) as blocker:
         view.set_rect_selection(QRect(80, 60, 50, 50), finished=True)
-    assert blocker.args[0] == QRect(80, 60, 20, 20)  # pyright: ignore[reportOptionalSubscript]
+    assert blocker.args
+    assert blocker.args[0] == QRect(80, 60, 20, 20)
     assert view.rect_selection == QRect(80, 60, 20, 20)
 
     # Completely disjoint rect outside the image normalizes to empty
@@ -615,7 +629,8 @@ def test_rect_selection_normalization_and_clipping(qtbot: QtBot) -> None:
     view.set_rect_selection(QRect(10, 10, 20, 20))
     with qtbot.waitSignal(view.rectSelectionFinished) as blocker:
         view.clear_rect_selection()
-    assert blocker.args[0] == QRect()  # pyright: ignore[reportOptionalSubscript]
+    assert blocker.args
+    assert blocker.args[0] == QRect()
     assert view.rect_selection.isEmpty()
 
 
@@ -636,9 +651,9 @@ def test_rect_selection_move_drag(qtbot: QtBot) -> None:
     start = _view_pos_for_image_point(view, QPointF(20, 20)).toPoint()
     end = _view_pos_for_image_point(view, QPointF(35, 35)).toPoint()
 
-    qtbot.mousePress(view.viewport(), Qt.MouseButton.LeftButton, pos=start)  # type: ignore[no-untyped-call]
-    qtbot.mouseMove(view.viewport(), pos=end)  # type: ignore[no-untyped-call]
-    qtbot.mouseRelease(view.viewport(), Qt.MouseButton.LeftButton, pos=end)  # type: ignore[no-untyped-call]
+    qtbot.mousePress(view.viewport(), Qt.MouseButton.LeftButton, pos=start)
+    qtbot.mouseMove(view.viewport(), pos=end)
+    qtbot.mouseRelease(view.viewport(), Qt.MouseButton.LeftButton, pos=end)
 
     assert view.rect_selection == QRect(25, 25, 30, 30)
 
@@ -660,16 +675,16 @@ def test_rect_selection_resize_and_escape_cancel(qtbot: QtBot) -> None:
     handle_pos = _view_pos_for_image_point(view, QPointF(40, 40)).toPoint()
     resized_pos = _view_pos_for_image_point(view, QPointF(55, 60)).toPoint()
 
-    qtbot.mousePress(view.viewport(), Qt.MouseButton.LeftButton, pos=handle_pos)  # type: ignore[no-untyped-call]
-    qtbot.mouseMove(view.viewport(), pos=resized_pos)  # type: ignore[no-untyped-call]
-    qtbot.mouseRelease(view.viewport(), Qt.MouseButton.LeftButton, pos=resized_pos)  # type: ignore[no-untyped-call]
+    qtbot.mousePress(view.viewport(), Qt.MouseButton.LeftButton, pos=handle_pos)
+    qtbot.mouseMove(view.viewport(), pos=resized_pos)
+    qtbot.mouseRelease(view.viewport(), Qt.MouseButton.LeftButton, pos=resized_pos)
 
     assert view.rect_selection == QRect(10, 10, 45, 50)
 
     # Starting a drag and pressing Escape restores the initial rect
     cancel_target = _view_pos_for_image_point(view, QPointF(80, 80)).toPoint()
-    qtbot.mousePress(view.viewport(), Qt.MouseButton.LeftButton, pos=resized_pos)  # type: ignore[no-untyped-call]
-    qtbot.mouseMove(view.viewport(), pos=cancel_target)  # type: ignore[no-untyped-call]
+    qtbot.mousePress(view.viewport(), Qt.MouseButton.LeftButton, pos=resized_pos)
+    qtbot.mouseMove(view.viewport(), pos=cancel_target)
     qtbot.keyPress(view, Qt.Key.Key_Escape)
 
     assert view.rect_selection == QRect(10, 10, 45, 50)

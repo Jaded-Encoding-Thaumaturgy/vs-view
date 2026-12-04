@@ -208,20 +208,23 @@ def test_pause_stops_new_requests_until_resume(
         gated = _GatedClip(source)
     job = _job(jobs, env, session, gated.clip, range(3), concurrency=1)
 
+    def job_state() -> JobState:
+        return job.progress.state
+
     job.start()
     gated.wait_requested(1)
     job.pause()
     gated.open_all()
     assert job.wait(TIMEOUT)
 
-    assert job.progress.state is JobState.PAUSED
+    assert job_state() is JobState.PAUSED
     assert job.store.frames() == [0]
     assert gated.requested == [0]
 
     job.resume()
     assert job.wait(TIMEOUT)
 
-    assert job.progress.state is JobState.DONE
+    assert job_state() is JobState.DONE
     assert job.store.frames() == [0, 1, 2]
 
 
@@ -230,18 +233,21 @@ def test_resume_does_not_end_an_automatic_pause(
 ) -> None:
     job = _job(jobs, env, session, source, range(3))
 
+    def job_state() -> JobState:
+        return job.progress.state
+
     job.set_waiting(True)
     job.start()
     job.pause()
     job.resume()
 
-    assert job.progress.state is JobState.WAITING
+    assert job_state() is JobState.WAITING
     assert job.store.frame_count == 0
 
     job.set_waiting(False)
     assert job.wait(TIMEOUT)
 
-    assert job.progress.state is JobState.DONE
+    assert job_state() is JobState.DONE
 
 
 def test_cancel_writes_none_of_the_frames_in_flight(

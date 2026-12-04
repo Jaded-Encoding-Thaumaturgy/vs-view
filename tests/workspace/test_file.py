@@ -12,15 +12,16 @@ import vapoursynth as vs
 from pydantic import BaseModel
 from PySide6.QtCore import QMimeData, QPointF, Qt, QUrl
 from PySide6.QtGui import QDragEnterEvent, QDragMoveEvent, QDropEvent
-from PySide6.QtWidgets import QFileDialog
+from PySide6.QtWidgets import QFileDialog, QWidget
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
 
 from tests.scripts import blank_clip_script, script_source
 from vsview.api import WidgetPluginBase
 from vsview.api._helpers import OutputMetadata
-from vsview.api.output import VideoMetadata
+from vsview.app.outputs import VideoMetadata
 from vsview.app.outputs.video import VideoOutput
+from vsview.app.plugins.api import PluginAPI
 from vsview.app.plugins.manager import PluginManager
 from vsview.app.settings import SettingsManager
 from vsview.app.settings.manager import SettingsManager as SettingsManagerType
@@ -43,6 +44,7 @@ def video_workspace(
     monkeypatch: pytest.MonkeyPatch,
 ) -> Generator[VideoFileWorkspace]:
     class TestVideoFileWorkspace(VideoFileWorkspace):
+        @override
         def get_output_metadata(self) -> dict[int, Any]:
             return output_metadata.get(str(self.content), {})
 
@@ -74,6 +76,7 @@ def python_workspace(
     init_plugin_manager: PluginManager,
 ) -> Generator[PythonScriptWorkspace]:
     class TestPythonScriptWorkspace(PythonScriptWorkspace):
+        @override
         def get_output_metadata(self) -> dict[int, Any]:
             return output_metadata.get(str(self.content), {})
 
@@ -93,6 +96,7 @@ def quick_script_workspace(
     init_plugin_manager: PluginManager,
 ) -> Generator[QuickScriptWorkspace]:
     class TestQuickScriptWorkspace(QuickScriptWorkspace):
+        @override
         def get_output_metadata(self) -> dict[int, Any]:
             return output_metadata.get(str(self.content), {})
 
@@ -109,21 +113,21 @@ def quick_script_workspace(
 class DummyContentHolder:
     def __init__(self, content: Any = None) -> None:
         if content is not None:
-            self.content = content
+            self.content = content  # pyrefly: ignore[possibly-uninitialized-attribute]
 
-    @requires_content  # pyright: ignore[reportArgumentType]
+    @requires_content
     def method_no_fallback(self) -> str:
         return "called_no_fallback"
 
-    @requires_content(return_fallback=lambda: "custom_fallback")  # pyright: ignore[reportArgumentType]
+    @requires_content(return_fallback=lambda: "custom_fallback")
     def method_with_lambda_fallback(self) -> str:
         return "called_with_lambda"
 
-    @requires_content(return_fallback=dict[int, Any])  # pyright: ignore[reportArgumentType]
+    @requires_content(return_fallback=dict[int, Any])
     def method_with_dict_fallback(self) -> dict[int, Any]:
         return {1: "actual"}
 
-    @requires_content  # pyright: ignore[reportArgumentType]
+    @requires_content
     def method_with_args(self, a: int, b: str, *, c: bool = False) -> str:
         return f"{a}_{b}_{c}"
 
@@ -244,6 +248,11 @@ class _DestroyNotePlugin(WidgetPluginBase[None, _DestroyNoteLocal]):
     seen_paths: list[Path | None]
 
     @override
+    def __init__(self, parent: QWidget, api: PluginAPI) -> None:
+        super().__init__(parent, api)
+        self.seen_paths = []
+
+    @override
     def on_workspace_destroy(self) -> None:
         self.seen_paths.append(self.api.file_path)
         self.settings.local_.note = "written at destroy"
@@ -272,12 +281,18 @@ def test_plugins_see_the_file_and_their_local_writes_are_saved_at_destroy(
 
 class _ReenteringDestroyPlugin(_DestroyNotePlugin):
     identifier = "test_reentering_destroy_plugin"
-    workspace: VideoFileWorkspace
+    workspace: VideoFileWorkspace | None
+
+    @override
+    def __init__(self, parent: QWidget, api: PluginAPI) -> None:
+        super().__init__(parent, api)
+        self.workspace = None
 
     @override
     def on_workspace_destroy(self) -> None:
         # Stands for a second close request delivered while the first teardown pumps events.
-        self.workspace.deleteLater()
+        if self.workspace:
+            self.workspace.deleteLater()
         super().on_workspace_destroy()
 
 

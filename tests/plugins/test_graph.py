@@ -60,13 +60,14 @@ def cleanup_webengine() -> Generator[None]:
 class StubGraphWebView(QWidget):
     """GraphWebView with the real bridge and theme sync, but no Chromium page behind it."""
 
-    sync_theme = GraphWebView.sync_theme
-
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
         self.bridge = GraphBridge(self)
 
     def load(self, url: QUrl) -> None: ...
+
+    def sync_theme(self) -> bool:
+        return GraphWebView.sync_theme(self)  # pyrefly: ignore[bad-argument-type]
 
 
 @pytest.fixture(autouse=True)
@@ -879,7 +880,7 @@ def test_graph_plugin_copy_image_to_clipboard(
     image.fill(Qt.GlobalColor.red)
     buffer = QBuffer()
     buffer.open(QIODevice.OpenModeFlag.WriteOnly)
-    image.save(buffer, "PNG")  # type: ignore[call-overload]
+    image.save(buffer, "PNG")  # pyrefly: ignore[no-matching-overload]
     png_bytes = bytes(buffer.data().data())
     b64_str = "data:image/png;base64," + base64.b64encode(png_bytes).decode()
 

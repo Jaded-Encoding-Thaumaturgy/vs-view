@@ -5,7 +5,7 @@ import urllib.error
 import urllib.request
 from collections.abc import Callable, Generator
 from pathlib import Path
-from typing import override
+from typing import ClassVar, override
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -110,7 +110,7 @@ def test_deleting_a_workspace_saves_the_global_settings(main_window: MainWindow)
 
 
 class _HookRecordingFileWorkspace(VideoFileWorkspace):
-    hooks: list[str]
+    hooks: ClassVar[list[str]]
 
     @override
     def on_connected(self) -> None:
@@ -195,9 +195,10 @@ def test_a_deleted_workspace_no_longer_shows_notifications(main_window: MainWind
 
 
 class _HookRecordingBaseWorkspace(BaseWorkspace):
+    hooks: ClassVar[list[str]]
+
     title = "Hook Recorder"
     icon = IconName.FILE_CODE
-    hooks: list[str]
 
     @override
     def on_connected(self) -> None:
@@ -296,7 +297,8 @@ def test_workspace_delete_cancelled_by_confirm_close(main_window: MainWindow) ->
     btn = main_window.add_workspace(PythonScriptWorkspace)
 
     # Mock confirm_close to return False
-    btn.workspace.confirm_close = MagicMock(return_value=False)  # type: ignore[method-assign]
+    # pyrefly: ignore[method-assign]
+    btn.workspace.confirm_close = MagicMock(return_value=False)
 
     main_window.delete_workspace(btn)
 
@@ -358,7 +360,8 @@ def test_draggable_nav_container_move_button(main_window: MainWindow) -> None:
 
 def test_close_event_clean_teardown(main_window: MainWindow) -> None:
     btn = main_window.add_workspace(PythonScriptWorkspace)
-    btn.workspace.confirm_close = MagicMock(return_value=True)  # type: ignore[method-assign]
+    # pyrefly: ignore[method-assign]
+    btn.workspace.confirm_close = MagicMock(return_value=True)
 
     event = QCloseEvent()
     main_window.closeEvent(event)

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Generator
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 from unittest.mock import MagicMock
 
 import pytest
@@ -59,7 +59,7 @@ def tab_manager(qtbot: QtBot, plugin_controller: HarnessPluginController) -> Gen
     ):
         setattr(plugin_controller, name, MagicMock())
 
-    mgr = TabManager(parent, plugin_controller)  # pyright: ignore[reportArgumentType]
+    mgr = TabManager(parent, plugin_controller)  # pyrefly: ignore[bad-argument-type]
     qtbot.addWidget(mgr)
     try:
         yield mgr
@@ -74,7 +74,7 @@ def make_video_output(
     """Factory fixture returning real VideoOutput domain objects."""
     env = vpy_env_factory()
 
-    def create(name: str = "Test Clip", index: int = 0, hdr: bool = False) -> VideoOutput:
+    def create(name: str = "Test Clip", index: Literal[0, 1, 2] = 0, hdr: bool = False) -> VideoOutput:
         with env.use():
             clip = env.core.std.BlankClip(
                 length=10,
@@ -92,7 +92,7 @@ def make_video_output(
             )
             packer = Packer()
             packer.hdr = hdr
-            voutput = VideoOutput(vs.VideoOutputTuple(clip, None, index), index, packer)  # pyright: ignore[reportArgumentType]
+            voutput = VideoOutput(vs.VideoOutputTuple(clip, None, index), index, packer)
             voutput.vs_name = name
             voutput.prepared_clip = packer.pack_clip(clip, None)
             return voutput
@@ -114,7 +114,7 @@ def test_playhead_tool_button_forward_cycle_left_click(qtbot: QtBot, playhead_bt
 
     for expected_state, expected_checked in transitions:
         with qtbot.waitSignal(btn.stateChanged) as blocker:
-            qtbot.mouseClick(btn, Qt.MouseButton.LeftButton)  # type: ignore[no-untyped-call]
+            qtbot.mouseClick(btn, Qt.MouseButton.LeftButton)
         assert blocker.args == [expected_state]
         assert btn.state == expected_state
         assert btn.isChecked() is expected_checked
@@ -139,7 +139,7 @@ def test_playhead_tool_button_backward_cycle_right_click(qtbot: QtBot, playhead_
 
     for expected_state, expected_checked in backward_transitions:
         with qtbot.waitSignal(btn.stateChanged) as blocker:
-            qtbot.mouseClick(btn, Qt.MouseButton.RightButton)  # type: ignore[no-untyped-call]
+            qtbot.mouseClick(btn, Qt.MouseButton.RightButton)
         assert blocker.args == [expected_state]
         assert btn.state == expected_state
         assert btn.isChecked() is expected_checked
@@ -290,7 +290,7 @@ def test_create_tabs_signal_forwarding(
     # API mouse/keyboard/context signals
     context_event = QContextMenuEvent(QContextMenuEvent.Reason.Mouse, QPoint(10, 10), QPoint(10, 10))
     view.contextMenuRequested.emit(context_event)
-    plugin_controller.on_view_context_menu.assert_called_once_with(context_event)  # pyright: ignore[reportAttributeAccessIssue]
+    plugin_controller.on_view_context_menu.assert_called_once_with(context_event)  # pyrefly: ignore[missing-attribute]
 
     mouse_move_event = QMouseEvent(
         QEvent.Type.MouseMove,
@@ -301,7 +301,7 @@ def test_create_tabs_signal_forwarding(
         Qt.KeyboardModifier.NoModifier,
     )
     view.mouseMoved.emit(mouse_move_event)
-    plugin_controller.on_view_mouse_moved.assert_called_once_with(mouse_move_event)  # pyright: ignore[reportAttributeAccessIssue]
+    plugin_controller.on_view_mouse_moved.assert_called_once_with(mouse_move_event)  # pyrefly: ignore[missing-attribute]
 
     mouse_press_event = QMouseEvent(
         QEvent.Type.MouseButtonPress,
@@ -312,7 +312,7 @@ def test_create_tabs_signal_forwarding(
         Qt.KeyboardModifier.NoModifier,
     )
     view.mousePressed.emit(mouse_press_event)
-    plugin_controller.on_view_mouse_pressed.assert_called_once_with(mouse_press_event)  # pyright: ignore[reportAttributeAccessIssue]
+    plugin_controller.on_view_mouse_pressed.assert_called_once_with(mouse_press_event)  # pyrefly: ignore[missing-attribute]
 
     mouse_release_event = QMouseEvent(
         QEvent.Type.MouseButtonRelease,
@@ -323,22 +323,22 @@ def test_create_tabs_signal_forwarding(
         Qt.KeyboardModifier.NoModifier,
     )
     view.mouseReleased.emit(mouse_release_event)
-    plugin_controller.on_view_mouse_released.assert_called_once_with(mouse_release_event)  # pyright: ignore[reportAttributeAccessIssue]
+    plugin_controller.on_view_mouse_released.assert_called_once_with(mouse_release_event)  # pyrefly: ignore[missing-attribute]
 
     key_press_event = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Space, Qt.KeyboardModifier.NoModifier)
     view.keyPressed.emit(key_press_event)
-    plugin_controller.on_view_key_press.assert_called_once_with(key_press_event)  # pyright: ignore[reportAttributeAccessIssue]
+    plugin_controller.on_view_key_press.assert_called_once_with(key_press_event)  # pyrefly: ignore[missing-attribute]
 
     key_release_event = QKeyEvent(QEvent.Type.KeyRelease, Qt.Key.Key_Space, Qt.KeyboardModifier.NoModifier)
     view.keyReleased.emit(key_release_event)
-    plugin_controller.on_view_key_release.assert_called_once_with(key_release_event)  # pyright: ignore[reportAttributeAccessIssue]
+    plugin_controller.on_view_key_release.assert_called_once_with(key_release_event)  # pyrefly: ignore[missing-attribute]
 
     sel_rect = QRect(0, 0, 20, 20)
     view.rectSelectionChanged.emit(sel_rect)
-    plugin_controller.on_view_rect_selection_changed.assert_called_once_with(sel_rect)  # pyright: ignore[reportAttributeAccessIssue]
+    plugin_controller.on_view_rect_selection_changed.assert_called_once_with(sel_rect)  # pyrefly: ignore[missing-attribute]
 
     view.rectSelectionFinished.emit(sel_rect)
-    plugin_controller.on_view_rect_selection_finished.assert_called_once_with(sel_rect)  # pyright: ignore[reportAttributeAccessIssue]
+    plugin_controller.on_view_rect_selection_finished.assert_called_once_with(sel_rect)  # pyrefly: ignore[missing-attribute]
 
     # Status loading signals
     with qtbot.waitSignal(mgr.statusLoadingStarted) as blocker:
@@ -645,9 +645,9 @@ def test_pan_continues_on_the_new_tab(
     def move(pos: QPoint) -> None:
         # QTest does not move the cursor under the offscreen platform.
         QCursor.setPos(window.mapToGlobal(pos))
-        qtbot.mouseMove(window, pos=pos)  # type: ignore[no-untyped-call]
+        qtbot.mouseMove(window, pos=pos)
 
-    qtbot.mousePress(window, Qt.MouseButton.LeftButton, pos=start)  # type: ignore[no-untyped-call]
+    qtbot.mousePress(window, Qt.MouseButton.LeftButton, pos=start)
     move(start + QPoint(-10, -10))
 
     mgr.switch_tab(1)
@@ -657,9 +657,9 @@ def test_pan_continues_on_the_new_tab(
     assert new_view.horizontalScrollBar().value() == h_before + 30
     assert new_view.verticalScrollBar().value() == v_before + 20
     assert old_view.is_panning is False
-    assert plugin_controller.on_view_mouse_pressed.call_count == 1  # type: ignore[attr-defined]
+    assert getattr(plugin_controller, "on_view_mouse_pressed").call_count == 1
 
-    qtbot.mouseRelease(window, Qt.MouseButton.LeftButton, pos=start + QPoint(-40, -30))  # type: ignore[no-untyped-call]
+    qtbot.mouseRelease(window, Qt.MouseButton.LeftButton, pos=start + QPoint(-40, -30))
 
     assert new_view.is_panning is False
     assert QWidget.mouseGrabber() is None

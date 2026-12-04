@@ -310,7 +310,7 @@ def test_secrets_manager_set_rollback_on_write_failure(
 
 
 def test_plugin_secrets_namespaces_calls_to_plugin_identifier() -> None:
-    secrets = PluginSecrets(SimpleNamespace(identifier="test_ns"))  # type: ignore[arg-type]
+    secrets = PluginSecrets(SimpleNamespace(identifier="test_ns"))  # pyrefly: ignore[bad-argument-type]
 
     secrets.set("auth", "token", "plugin_secret")
 

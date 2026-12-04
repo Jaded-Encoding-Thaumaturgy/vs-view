@@ -26,10 +26,9 @@ from shiboken6 import Shiboken
 
 from vsview.app.outputs.audio import PrettyChannelsLayout
 from vsview.app.settings import SettingsManager
-from vsview.app.views.components import StepSpinBox
+from vsview.app.views.components import FrameEdit, StepSpinBox
 from vsview.app.views.timeline import (
     CustomNotch,
-    FrameEdit,
     HoverLabel,
     Notch,
     PlaybackContainer,
@@ -191,6 +190,10 @@ def test_timeline_cursor_x_protected_during_mousepress(timeline_control_bar: Tim
 
 def test_timeline_mouse_press_and_click_emission(timeline_control_bar: TimelineControlBar) -> None:
     timeline = timeline_control_bar.timeline
+
+    def is_mousepressed() -> bool:
+        return timeline.mousepressed
+
     timeline_control_bar.set_data(100, [(i + 1) / 25.0 for i in range(100)])
     timeline.rect_f = QRectF(0, 0, 1000, 33)
 
@@ -215,7 +218,7 @@ def test_timeline_mouse_press_and_click_emission(timeline_control_bar: TimelineC
     )
     timeline.mousePressEvent(press_event)
 
-    assert timeline.mousepressed is True
+    assert is_mousepressed() is True
     assert len(emitted) == 1
     assert emitted[0][0] == Frame(50)
 
@@ -228,11 +231,18 @@ def test_timeline_mouse_press_and_click_emission(timeline_control_bar: TimelineC
         Qt.KeyboardModifier.NoModifier,
     )
     timeline.mouseReleaseEvent(release_event)
-    assert timeline.mousepressed is False
+    assert is_mousepressed() is False
 
 
 def test_timeline_mouse_drag_vertical_deviation_continues_seeking(timeline_control_bar: TimelineControlBar) -> None:
     timeline = timeline_control_bar.timeline
+
+    def is_mousepressed() -> bool:
+        return timeline.mousepressed
+
+    def get_hover_x() -> int | None:
+        return timeline.hover_x
+
     timeline_control_bar.set_data(100, [(i + 1) / 25.0 for i in range(100)])
     timeline.rect_f = QRectF(0, 0, 1000, 33)
 
@@ -249,7 +259,7 @@ def test_timeline_mouse_drag_vertical_deviation_continues_seeking(timeline_contr
         Qt.KeyboardModifier.NoModifier,
     )
     timeline.mousePressEvent(press_event)
-    assert timeline.mousepressed is True
+    assert is_mousepressed() is True
     assert len(emitted) == 1
     assert emitted[-1][0] == Frame(20)
 
@@ -289,12 +299,16 @@ def test_timeline_mouse_drag_vertical_deviation_continues_seeking(timeline_contr
         Qt.KeyboardModifier.NoModifier,
     )
     timeline.mouseReleaseEvent(release_outside)
-    assert timeline.mousepressed is False
-    assert timeline.hover_x is None
+    assert is_mousepressed() is False
+    assert get_hover_x() is None
 
 
 def test_timeline_mouse_right_click_ignored_by_scrubber(timeline_control_bar: TimelineControlBar) -> None:
     timeline = timeline_control_bar.timeline
+
+    def is_mousepressed() -> bool:
+        return timeline.mousepressed
+
     timeline.rect_f = QRectF(0, 0, 1000, 33)
 
     emitted: list[tuple[Frame, Time]] = []
@@ -309,7 +323,7 @@ def test_timeline_mouse_right_click_ignored_by_scrubber(timeline_control_bar: Ti
         Qt.KeyboardModifier.NoModifier,
     )
     timeline.mousePressEvent(right_click)
-    assert timeline.mousepressed is False
+    assert is_mousepressed() is False
     assert len(emitted) == 0
 
 
@@ -397,10 +411,10 @@ def test_timeline_notch_management(timeline_control_bar: TimelineControlBar) -> 
     assert not any(n.data == Frame(11) for n in timeline.custom_notches["bookmarks"])
 
     timeline.add_notch("bookmarks", Frame(50), label="Climax")
-    assert {int(n.data) for n in timeline.custom_notches["bookmarks"]} == {10, 50}
+    assert {n.data for n in timeline.custom_notches["bookmarks"]} == {10, 50}
 
     timeline.discard_notch("bookmarks", Frame(10))
-    assert {int(n.data) for n in timeline.custom_notches["bookmarks"]} == {50}
+    assert {n.data for n in timeline.custom_notches["bookmarks"]} == {50}
 
 
 def test_timeline_range_and_custom_notches(timeline_control_bar: TimelineControlBar) -> None:
@@ -451,12 +465,19 @@ def test_timeline_global_save_keeps_the_open_mode(
 
 def test_timeline_block_events_and_reset_interaction(timeline_control_bar: TimelineControlBar) -> None:
     timeline = timeline_control_bar.timeline
+
+    def is_mousepressed() -> bool:
+        return timeline.mousepressed
+
+    def get_hover_x() -> int | None:
+        return timeline.hover_x
+
     timeline.mousepressed = True
     timeline.hover_x = 100
 
     timeline.reset_interaction()
-    assert timeline.mousepressed is False
-    assert timeline.hover_x is None
+    assert is_mousepressed() is False
+    assert get_hover_x() is None
 
     timeline.reset_interaction()
     timeline.is_events_blocked = True
@@ -471,7 +492,7 @@ def test_timeline_block_events_and_reset_interaction(timeline_control_bar: Timel
             Qt.KeyboardModifier.NoModifier,
         )
         timeline.mousePressEvent(dummy_event)
-        assert timeline.mousepressed is False
+        assert is_mousepressed() is False
     finally:
         timeline.is_events_blocked = False
 
@@ -906,13 +927,16 @@ def test_playback_container_uncap_fps_toggle(qtbot: QtBot) -> None:
     container = PlaybackContainer()
     qtbot.addWidget(container)
 
+    def is_uncapped() -> bool:
+        return container.settings.uncapped
+
     container.uncap_checkbox.setChecked(True)
-    assert container.settings.uncapped is True
+    assert is_uncapped() is True
     assert container.speed_slider.isEnabled() is False
     assert container.speed_reset_btn.isEnabled() is False
 
     container.uncap_checkbox.setChecked(False)
-    assert container.settings.uncapped is False
+    assert is_uncapped() is False
     assert container.speed_slider.isEnabled() is True
     assert container.speed_reset_btn.isEnabled() is True
 
@@ -920,6 +944,9 @@ def test_playback_container_uncap_fps_toggle(qtbot: QtBot) -> None:
 def test_playback_container_volume_mute_controls(qtbot: QtBot) -> None:
     container = PlaybackContainer()
     qtbot.addWidget(container)
+
+    def is_muted() -> bool:
+        return container.is_muted
 
     vol_signals: list[float] = []
     mute_signals: list[bool] = []
@@ -931,13 +958,13 @@ def test_playback_container_volume_mute_controls(qtbot: QtBot) -> None:
     assert container.volume_slider.value() == 800
 
     container.is_muted = True
-    assert container.is_muted is True
+    assert is_muted() is True
     assert container.volume == 0.0  # Muted volume is 0.0
     assert container.raw_volume == 0.8  # Preserves raw volume
 
     # Changing slider unmutes
     container.volume_slider.setValue(600)
-    assert container.is_muted is False
+    assert is_muted() is False
     assert pytest.approx(container.volume) == 0.6
     assert mute_signals[-1] is False
 
@@ -964,7 +991,7 @@ def test_playback_container_set_audio_outputs(qtbot: QtBot, qt_event_loop: QtEve
         DummyAudioOutput(1, "Track 2", PrettyChannelsLayout.SURROUND_5_1),
     ]
 
-    container.set_audio_outputs(outputs, index=1)  # pyright: ignore[reportArgumentType]
+    container.set_audio_outputs(outputs, index=1)  # pyrefly: ignore[bad-argument-type]
     assert container.audio_controls.isEnabled() is True
     assert container.audio_output_combo.count() == 2
     assert container.audio_output_combo.currentIndex() == 1
@@ -1097,15 +1124,18 @@ def test_timeline_control_bar_disabled_context_manager(
 ) -> None:
     bar = timeline_control_bar
 
+    def is_events_blocked() -> bool:
+        return bar.timeline.is_events_blocked
+
     bar.disable()
     try:
         assert bar.isEnabled() is False
-        assert bar.timeline.is_events_blocked is True
+        assert is_events_blocked() is True
     finally:
         bar.enable()
 
     assert bar.isEnabled() is True
-    assert bar.timeline.is_events_blocked is False
+    assert is_events_blocked() is False
 
 
 def test_frame_edit_reports_the_new_and_the_previous_frame(timeline_control_bar: TimelineControlBar) -> None:
@@ -1156,11 +1186,15 @@ def test_timeline_clears_the_hover_position_when_the_pointer_or_focus_leaves(
     timeline_control_bar: TimelineControlBar, event: QEvent
 ) -> None:
     timeline = timeline_control_bar.timeline
+
+    def get_hover_x() -> int | None:
+        return timeline.hover_x
+
     timeline.hover_x = 100
 
     QApplication.sendEvent(timeline, event)
 
-    assert timeline.hover_x is None
+    assert get_hover_x() is None
 
 
 def test_spinbox_focus_animation_is_deleted_when_it_stops(qtbot: QtBot) -> None:

@@ -1,13 +1,12 @@
-from collections import UserDict, defaultdict
+from collections import UserDict
 from collections.abc import Callable
 from os import PathLike
-from typing import Any, override
+from typing import Any, overload, override
 
-from jetpytools import copy_signature
+from jetpytools import MISSING, copy_signature
 
 
 class DefaultUserDict[K, V](UserDict[K, V]):
-    @copy_signature(defaultdict[K, V].__init__)
     def __init__(self, default_factory: Callable[[], V] | None = None, /, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.default_factory = default_factory
@@ -26,10 +25,15 @@ class DefaultUserDict[K, V](UserDict[K, V]):
     def clear(self) -> None:
         self.data.clear()
 
+    @overload
+    def pop(self, key: K, /) -> V: ...
+    @overload
+    def pop(self, key: K, default: V, /) -> V: ...
+    @overload
+    def pop[T](self, key: K, default: T, /) -> V | T: ...
     @override
-    @copy_signature(UserDict[K, V].pop)
-    def pop(self, key: K, default: Any = ...) -> Any:  # pyrefly: ignore[missing-override-decorator]
-        return self.data.pop(key) if default is ... else self.data.pop(key, default)
+    def pop(self, key: K, default: Any = MISSING) -> Any:
+        return self.data.pop(key) if default is MISSING else self.data.pop(key, default)
 
     @override
     def popitem(self) -> tuple[K, V]:
@@ -60,9 +64,9 @@ class OutputMetadata(DefaultUserDict[str, dict[int, Any]]):
 
     @override
     @copy_signature(DefaultUserDict[str, dict[int, Any]].pop)
-    def pop(self, key: str | PathLike[str], default: Any = ...) -> Any:  # pyrefly: ignore[missing-override-decorator]
+    def pop(self, key: str | PathLike[str], default: Any = ...) -> Any:
         key_hash = self._hash_key(key)
         return self.data.pop(key_hash) if default is ... else self.data.pop(key_hash, default)
 
 
-output_metadata = OutputMetadata(dict)  # pyrefly: ignore[bad-argument-type]
+output_metadata = OutputMetadata(dict)

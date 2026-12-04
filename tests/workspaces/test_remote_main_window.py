@@ -36,7 +36,7 @@ def test_new_remote_workspace_without_a_keyring_backend(
     qtbot.addWidget(window)
     window.show()
     window.add_workspace(PythonScriptWorkspace)
-    backend = Keyring()  # type: ignore[no-untyped-call]
+    backend = Keyring()
     monkeypatch.setattr(SecretsManager, "_keyring", property(lambda self: backend))
     monkeypatch.setattr(
         SecretsManager, "_PasswordDeleteError", property(lambda self: keyring.errors.PasswordDeleteError)

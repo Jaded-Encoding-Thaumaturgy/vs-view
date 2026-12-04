@@ -94,7 +94,7 @@ def export_harness(
 
 @pytest.fixture
 def manager(export_harness: HarnessPluginController, mock_settings: SimpleNamespace) -> ExportQueueManager:
-    return ExportQueueManager(export_harness.api, mock_settings)  # pyright: ignore[reportArgumentType]
+    return ExportQueueManager(export_harness.api, mock_settings)  # pyrefly: ignore[bad-argument-type]
 
 
 def test_export_queue_manager_lifecycle(
@@ -107,14 +107,17 @@ def test_export_queue_manager_lifecycle(
     notifications = list[Notification]()
     export_harness.notificationRequested.connect(notifications.append)
 
-    assert export_harness.busy is False
+    def is_busy() -> bool:
+        return export_harness.busy
+
+    assert is_busy() is False
     assert [t for t in threading.enumerate() if t.name == "ExportWorkerThread" and t.is_alive()] == []
 
     # Act 1: Shutdown when unused is an immediate no-op
     manager.shutdown(timeout=1.0)
 
     # Assert 1: Remains idle and unstarted
-    assert export_harness.busy is False
+    assert is_busy() is False
     assert [t for t in threading.enumerate() if t.name == "ExportWorkerThread" and t.is_alive()] == []
 
     # Act 2: First enqueue triggers worker execution and public state change

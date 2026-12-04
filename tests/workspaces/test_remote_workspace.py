@@ -404,7 +404,7 @@ def test_configure_connection_on_a_loaded_script_reloads_it(
 
 @pytest.fixture
 def no_keyring_backend(monkeypatch: pytest.MonkeyPatch) -> None:
-    backend = Keyring()  # type: ignore[no-untyped-call]
+    backend = Keyring()
     monkeypatch.setattr(SecretsManager, "_keyring", property(lambda self: backend))
     monkeypatch.setattr(
         SecretsManager, "_PasswordDeleteError", property(lambda self: keyring.errors.PasswordDeleteError)
@@ -943,8 +943,8 @@ def test_script_load_has_no_time_limit_by_default(
 ) -> None:
     remote_client = mocker.patch("vsview_remote.workspace.RemoteClient")
     client = remote_client.return_value.start.return_value
-    client.load_code.return_value.result.return_value = []
-    client.get_outputs.return_value = {}
+    client.load_code.return_value.result.return_value = []  # pyrefly: ignore[implicit-any-empty-container]
+    client.get_outputs.return_value = {}  # pyrefly: ignore[implicit-any-empty-container]
     connect_through_load_button(workspace, script, mocker)
     workspace.content = script
 

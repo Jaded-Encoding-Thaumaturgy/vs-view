@@ -1280,8 +1280,8 @@ class Timeline(QWidget):
         self.custom_notches.setdefault(key, set()).add(
             CustomNotch(
                 id or complex_hash.hash(key, data, end_data),
-                data,  # pyright: ignore[reportArgumentType]
-                end_data,  # pyright: ignore[reportArgumentType]
+                data,
+                end_data,
                 color,
                 cursor_line,
                 end_line,

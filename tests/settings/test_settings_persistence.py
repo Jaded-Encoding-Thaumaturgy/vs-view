@@ -12,9 +12,9 @@ from pydantic import BaseModel, ValidationError
 from pytest_mock import MockerFixture
 
 from vsview.app.settings.enums import Resizer
-from vsview.app.settings.manager import SettingsManager, validate_lenient
+from vsview.app.settings.manager import SettingsManager
 from vsview.app.settings.metadata import LineEdit
-from vsview.app.settings.models import GlobalSettings, LocalSettings, ViewSettings
+from vsview.app.settings.models import GlobalSettings, LocalSettings, ViewSettings, validate_lenient
 
 pytestmark = [pytest.mark.unit, pytest.mark.qt]
 

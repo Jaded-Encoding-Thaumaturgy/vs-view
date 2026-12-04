@@ -242,7 +242,8 @@ def test_frame_buffer_get_next_frame_main_error_closes_plugin_futures(
         plugin_clip,
         on_future=lambda fut: fut.add_done_callback(lambda f: saved_plugin_frames.append(f.result())),
     )
-    fb.register_plugin_node("plug", wrapped_plugin_node)  # type: ignore[arg-type]
+    # pyrefly: ignore[bad-argument-type]
+    fb.register_plugin_node("plug", wrapped_plugin_node)
 
     fb.allocate(range(2))
 
@@ -311,12 +312,15 @@ def test_frame_buffer_wait_for_first_frame_normal(video_output: VideoOutput, env
 
     stall_called = False
 
+    def is_stall_called() -> bool:
+        return stall_called
+
     def stall_cb() -> None:
         nonlocal stall_called
         stall_called = True
 
     fb.wait_for_first_frame(timeout=5.0, stall_cb=stall_cb)
-    assert stall_called is False
+    assert is_stall_called() is False
 
 
 def test_frame_buffer_wait_for_first_frame_timeout_stall_cb(video_output: VideoOutput, env: ManagedEnvironment) -> None:
@@ -333,13 +337,16 @@ def test_frame_buffer_wait_for_first_frame_timeout_stall_cb(video_output: VideoO
 
     stall_called = False
 
+    def is_stall_called() -> bool:
+        return stall_called
+
     def stall_cb() -> None:
         nonlocal stall_called
         stall_called = True
         event.set()
 
     fb.wait_for_first_frame(timeout=0.01, stall_cb=stall_cb)
-    assert stall_called is True
+    assert is_stall_called() is True
 
 
 def test_frame_buffer_wait_for_first_frame_empty_or_invalidated(
@@ -348,20 +355,23 @@ def test_frame_buffer_wait_for_first_frame_empty_or_invalidated(
     fb = FrameBuffer(video_output, env)
     stall_called = False
 
+    def is_stall_called() -> bool:
+        return stall_called
+
     def stall_cb() -> None:
         nonlocal stall_called
         stall_called = True
 
     # Empty buffer: returns immediately
     fb.wait_for_first_frame(timeout=1.0, stall_cb=stall_cb)
-    assert stall_called is False
+    assert is_stall_called() is False
 
     # Invalidated buffer: returns immediately
     fb.allocate(range(5))
     fut = fb.invalidate()
     fut.result()
     fb.wait_for_first_frame(timeout=1.0, stall_cb=stall_cb)
-    assert stall_called is False
+    assert is_stall_called() is False
 
 
 def test_frame_buffer_invalidate_and_clear(video_output: VideoOutput, env: ManagedEnvironment) -> None:
@@ -533,23 +543,29 @@ def test_audio_buffer_wait_for_first_frame(
 
     stall_called = False
 
+    def is_stall_called() -> bool:
+        return stall_called
+
     def stall_cb() -> None:
         nonlocal stall_called
         stall_called = True
 
     ab.wait_for_first_frame(timeout=5.0, stall_cb=stall_cb)
-    assert stall_called is False
+    assert is_stall_called() is False
 
     # Empty buffer: returns immediately
     ab_empty = AudioBuffer(audio_output, env)
     stall_called_empty = False
+
+    def is_stall_called_empty() -> bool:
+        return stall_called_empty
 
     def stall_cb_empty() -> None:
         nonlocal stall_called_empty
         stall_called_empty = True
 
     ab_empty.wait_for_first_frame(timeout=1.0, stall_cb=stall_cb_empty)
-    assert stall_called_empty is False
+    assert is_stall_called_empty() is False
 
     # Timeout case
     raw_audio = audio_output.playback_audio
@@ -561,6 +577,9 @@ def test_audio_buffer_wait_for_first_frame(
 
     stall_called_timeout = False
 
+    def is_stall_called_timeout() -> bool:
+        return stall_called_timeout
+
     def stall_cb_timeout() -> None:
         nonlocal stall_called_timeout
         stall_called_timeout = True
@@ -569,7 +588,7 @@ def test_audio_buffer_wait_for_first_frame(
     ab_stall = AudioBuffer(audio_output, env)
     ab_stall.allocate(range(1))
     ab_stall.wait_for_first_frame(timeout=0.001, stall_cb=stall_cb_timeout)
-    assert stall_called_timeout is True
+    assert is_stall_called_timeout() is True
 
 
 def test_audio_buffer_invalidate_and_clear(audio_output: AudioOutput, env: ManagedEnvironment) -> None:
