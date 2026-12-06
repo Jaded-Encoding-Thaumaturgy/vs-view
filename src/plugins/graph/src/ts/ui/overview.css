@@ -10,13 +10,14 @@
 }
 
 .overview-container.open {
-  display: block;
+  display: flex;
+  flex-direction: column;
 }
 
 .overview-panel {
   display: flex;
   flex-direction: column;
-  max-height: inherit;
+  min-height: 0;
   background: color-mix(in srgb, var(--surface-color) 96%, transparent);
   border: 1px solid var(--border-color);
   border-radius: 8px;
