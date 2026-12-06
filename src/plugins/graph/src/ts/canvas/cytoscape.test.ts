@@ -51,6 +51,49 @@ describe('CytoscapeCanvas', () => {
     );
   });
 
+  it.each([
+    { name: 'small graph keeps the 2x scale', spread: 100, expectedScale: (_side: number) => 2 },
+    {
+      name: 'huge graph is scaled down to 8192 px',
+      spread: 100_000,
+      expectedScale: (side: number) => 8192 / side,
+    },
+  ])('exportPng caps the canvas size: $name', ({ spread, expectedScale }) => {
+    canvas.init(container);
+    canvas.setGraphData({
+      nodes: [{ data: makeNode({ id: 'n1' }) }, { data: makeNode({ id: 'n2' }) }],
+      edges: [],
+      analysis: makeGraphAnalysis({ nodeCount: 2 }),
+    });
+    const cy = (canvas as unknown as { cy: cytoscape.Core }).cy;
+    cy.getElementById('n1').position({ x: 0, y: 0 });
+    cy.getElementById('n2').position({ x: 0, y: spread });
+    const side = Math.ceil(cy.elements().boundingBox().h);
+    const pngSpy = vi
+      .spyOn(cy, 'png')
+      .mockImplementation((() => 'data:image/png;base64,AAAA') as cytoscape.Core['png']);
+
+    const result = canvas.exportPng();
+
+    expect(result.ok).toBe(true);
+    expect(pngSpy.mock.calls[0]?.[0]?.scale).toBeCloseTo(expectedScale(side));
+  });
+
+  it('returns Err from exportPng when the canvas could not be allocated', () => {
+    canvas.init(container);
+    canvas.setGraphData({
+      nodes: [{ data: makeNode({ id: 'n1' }) }],
+      edges: [],
+      analysis: makeGraphAnalysis({ nodeCount: 1 }),
+    });
+    const cy = (canvas as unknown as { cy: cytoscape.Core }).cy;
+    vi.spyOn(cy, 'png').mockImplementation((() => 'data:,') as cytoscape.Core['png']);
+
+    const result = canvas.exportPng();
+
+    expect(result.match({ ok: () => '', err: (e) => e.message })).toContain('empty PNG data URL');
+  });
+
   it('falls back to character-based width measurement when Canvas 2D context is unavailable', () => {
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
     canvas.init(container);

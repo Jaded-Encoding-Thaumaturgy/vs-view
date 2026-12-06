@@ -501,7 +501,10 @@ class GraphPlugin(WidgetPluginBase[GraphSettings, None]):
     def _copy_image(self, data_base64: str) -> None:
         encoded = data_base64.split(",", 1)[-1].strip()
         image = QImage()
-        image.loadFromData(base64.b64decode(encoded, validate=True), "PNG")
+        if not image.loadFromData(base64.b64decode(encoded, validate=True), "PNG"):
+            self.api.statusMessage.emit("Failed to copy graph image: the image is empty or invalid")
+            logger.error("Failed to copy graph image: the image is empty or invalid")
+            return
         vsengine.from_thread(lambda: QApplication.clipboard().setImage(image))
         self.api.statusMessage.emit("Copied graph image to clipboard")
         logger.info("Copied graph image to clipboard")
@@ -509,6 +512,10 @@ class GraphPlugin(WidgetPluginBase[GraphSettings, None]):
     @run_in_background(name="SaveImage")
     def _save_image(self, path: str, data_base64: str) -> None:
         encoded = data_base64.split(",", 1)[-1].strip()
-        Path(path).write_bytes(base64.b64decode(encoded, validate=True))
+        if not (data := base64.b64decode(encoded, validate=True)):
+            self.api.statusMessage.emit("Failed to save graph image: the image is empty")
+            logger.error("Failed to save graph image: the image is empty")
+            return
+        Path(path).write_bytes(data)
         self.api.statusMessage.emit(f"Saved graph image to {path}")
         logger.info("Saved graph image to %s", path)

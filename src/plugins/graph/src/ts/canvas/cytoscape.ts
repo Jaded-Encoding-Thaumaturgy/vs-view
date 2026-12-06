@@ -25,6 +25,8 @@ cytoscape.use(dagre);
 const LABEL_FONT = 'normal bold 14px system-ui, -apple-system, sans-serif';
 const LABEL_FONT_SIZE = 14;
 const FALLBACK_CHAR_WIDTH = 8;
+const PNG_EXPORT_SCALE = 2;
+const PNG_EXPORT_MAX_SIDE = 8192;
 
 // Runtime Core methods that Cytoscape's typings don't cover.
 interface CoreInternals {
@@ -312,16 +314,26 @@ export class CytoscapeCanvas implements IDisposable {
       return Result.err(new Error('Cannot export PNG: Cytoscape canvas is not initialized'));
     }
 
+    const bb = cy.elements().boundingBox();
+    const scale = Math.min(
+      PNG_EXPORT_SCALE,
+      PNG_EXPORT_MAX_SIDE / Math.ceil(bb.w),
+      PNG_EXPORT_MAX_SIDE / Math.ceil(bb.h),
+    );
+
     return Result.fromThrowable(() =>
       cy.png({
         full: true,
-        scale: 2,
-        maxWidth: 8192,
-        maxHeight: 8192,
+        scale,
+        maxWidth: PNG_EXPORT_MAX_SIDE,
+        maxHeight: PNG_EXPORT_MAX_SIDE,
         bg: this.themeTokens?.bg ?? '#000000',
       }),
     ).andThen((png) =>
-      png ? Result.ok(png) : Result.err(new Error('Cytoscape returned an empty PNG data URL')),
+      // An empty or oversized canvas gives "data:," instead of throwing.
+      png.startsWith('data:image/png')
+        ? Result.ok(png)
+        : Result.err(new Error('Cytoscape returned an empty PNG data URL')),
     );
   }
 
