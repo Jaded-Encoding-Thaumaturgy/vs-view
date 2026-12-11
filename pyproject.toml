@@ -102,7 +102,7 @@ dev = [
     "types-psutil>=7.2.2",
     "types-pygments>=2.20.0",
     "vsview-pyapp",
-    "ty>=1.1.0, <1.2.0",
+    "ty>=1.4.0, <1.5.0",
     { include-group = "test" },
     { include-group = "plugins" },
 ]
@@ -115,7 +115,7 @@ test = [
     "pytest-xvfb>=3.1.1",
     "vspackrgb[numba,numpy]",
 ]
-doc = ["mkdocstrings[python]>=1.0.3", "zensical==0.1.2", "ruff"]
+doc = ["mkdocstrings[python]>=1.0.3", "zensical==0.1.6", "ruff"]
 plugins = [
     "vsview-comp",
     "vsview-fftspectrum",
