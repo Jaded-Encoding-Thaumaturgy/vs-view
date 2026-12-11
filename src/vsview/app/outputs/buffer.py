@@ -126,13 +126,13 @@ class FrameBuffer:
 
         try:
             main_frame = bundle.main_future.result()
-        except Exception as e:  # ruff: ignore[blind-except]
+        except Exception as e:  # ruff: ignore[catch-exception-or-base-exception]
             exceptions = [e]
             # Main frame failed - clean up plugin futures to avoid leaks
             for identifier, fut in bundle.plugin_futures.items():
                 try:
                     fut.result().close()
-                except Exception as ep:  # ruff: ignore[blind-except]
+                except Exception as ep:  # ruff: ignore[catch-exception-or-base-exception]
                     exceptions.append(ep)
             raise (
                 ExceptionGroup(f"Failed to render main frame '{e}'", exceptions)

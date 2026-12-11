@@ -318,16 +318,12 @@ extend-select = [
 ]
 ignore = [
     "any-type",
-    "invalid-function-name",
+    "non-lowercase-function-name",
     "mixed-case-variable-in-class-scope",
-    "get-attr-with-constant",
-    "set-attr-with-constant",
+    "getattr-with-constant",
+    "setattr-with-constant",
 ]
 preview = true
 
 [tool.ruff.lint.per-file-ignores]
-"__init__.*" = [
-    "unused-import",
-    "undefined-local-with-import-star",
-    "non-empty-init-module",
-]
+"__init__.*" = ["unused-import", "star-import", "non-empty-init-module"]

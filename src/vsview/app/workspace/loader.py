@@ -403,7 +403,7 @@ class LoaderWorkspace[T](BaseWorkspace):
 
         try:
             PluginManager.wait_for_loaded()
-        except Exception as e:  # ruff: ignore[blind-except]
+        except Exception as e:  # ruff: ignore[catch-exception-or-base-exception]
             logger.warning("Plugin loading failed (%s); loading the content with the plugins that loaded", e)
 
     def on_views_created(self, views: Sequence[GraphicsView]) -> None:

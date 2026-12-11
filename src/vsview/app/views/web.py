@@ -90,7 +90,7 @@ class SafeSlot(Generic[FallbackT]):
 
 
 class WebEngineScript(QtWebEngineCore.QWebEngineScript):
-    # ruff: ignore[invalid-argument-name]
+    # ruff: ignore[non-lowercase-parameter-name]
     def __init__(
         self,
         /,

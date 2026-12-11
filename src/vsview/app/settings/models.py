@@ -867,7 +867,7 @@ def _invalid_key_path(data: Any, loc: tuple[int | str, ...]) -> tuple[int | str,
             path = loc[: i + 1]
         elif not (isinstance(node, list) and isinstance(part, int) and 0 <= part < len(node)):
             break
-        if isinstance(node, list) and isinstance(part, int):  # ruff: ignore[if-with-same-arms]
+        if isinstance(node, list) and isinstance(part, int):  # ruff: ignore[if-with-identical-branches]
             node = node[part]
         elif isinstance(node, dict) and isinstance(part, str):
             node = node[part]

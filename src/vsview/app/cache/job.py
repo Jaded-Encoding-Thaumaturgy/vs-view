@@ -171,7 +171,7 @@ class RenderJob:
             try:
                 with self.vs_context():
                     request = FrameRequest(n, self.cache.source.get_frame_async(n))
-            except Exception as e:  # ruff: ignore[blind-except]
+            except Exception as e:  # ruff: ignore[catch-exception-or-base-exception]
                 self._fail(n, e)
                 break
 

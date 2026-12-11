@@ -332,7 +332,7 @@ def check_leaks(stage: Literal["before", "after"], *, before: ProcessMemorySnaps
                     highlight=lambda x, this_objs=objs: x in this_objs,
                 )
                 logger.warning("Potential %s leak! Backref graph saved to %s", type_name, filename)
-            except Exception as e:  # ruff: ignore[blind-except]
+            except Exception as e:  # ruff: ignore[catch-exception-or-base-exception]
                 logger.debug("Could not generate leak graph for %s: %s", type_name, e)
 
     # Check for QObject leaks
@@ -371,7 +371,7 @@ def check_leaks(stage: Literal["before", "after"], *, before: ProcessMemorySnaps
                         highlight=lambda x, target=obj: x is target,
                     )
                     logger.warning("Potential QObject leak! Backref graph saved to %s", filename)
-                except Exception as e:  # ruff: ignore[blind-except]
+                except Exception as e:  # ruff: ignore[catch-exception-or-base-exception]
                     logger.debug("Could not generate QObject leak graph for %s: %s", obj.__class__.__name__, e)
 
 

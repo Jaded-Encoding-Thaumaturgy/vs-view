@@ -1,4 +1,4 @@
-# ruff: file-ignore[function-call-in-default-argument]
+# ruff: file-ignore[function-call-in-parameter-default]
 
 import io
 import os
