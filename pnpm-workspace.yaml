@@ -23,12 +23,13 @@ catalog:
   '@dagrejs/dagre': 3.1.4
   '@types/node': 26.6.11
   '@vitest/coverage-v8': 5.1.2
+  'cytoscape': 3.35.1
   'happy-dom': 21.0.4
   'lit-html': 3.3.3
   monaco-editor: npm:@codingame/monaco-vscode-editor-api@41.0.0
   'typescript': 7.1.0-beta
-  'vite': npm:@voidzero-dev/vite-plus-core@8.4.0
-  'vite-plus': 1.9.0
+  'vite': npm:@voidzero-dev/vite-plus-core@8.4.2000
+  'vite-plus': 1.10.0
   'vitest': 5.1.2
   vscode: npm:@codingame/monaco-vscode-extension-api@41.0.0
   vscode-jsonrpc: 10.0.2
@@ -36,19 +37,3 @@ catalog:
 overrides:
   'vite@*': 'catalog:'
   'vitest@*': 'catalog:'
-peerDependencyRules:
-  allowAny:
-    - vitest
-  allowedVersions:
-    vitest: '*'
-minimumReleaseAgeExclude:
-  - '@voidzero-dev/vite-plus-core@8.4.0'
-  - '@voidzero-dev/vite-plus-darwin-arm64@1.9.0'
-  - '@voidzero-dev/vite-plus-darwin-x64@1.9.0'
-  - '@voidzero-dev/vite-plus-linux-arm64-gnu@1.9.0'
-  - '@voidzero-dev/vite-plus-linux-arm64-musl@1.9.0'
-  - '@voidzero-dev/vite-plus-linux-x64-gnu@1.9.0'
-  - '@voidzero-dev/vite-plus-linux-x64-musl@1.9.0'
-  - '@voidzero-dev/vite-plus-win32-arm64-msvc@1.9.0'
-  - '@voidzero-dev/vite-plus-win32-x64-msvc@1.9.0'
-  - vite-plus@1.9.0

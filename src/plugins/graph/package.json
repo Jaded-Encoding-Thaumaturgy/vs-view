@@ -14,7 +14,7 @@
   },
   "dependencies": {
     "@dagrejs/dagre": "catalog:",
-    "cytoscape": "3.35.0",
+    "cytoscape": "catalog:",
     "cytoscape-dagre": "4.1.0",
     "lit-html": "catalog:",
     "vsview-shared": "workspace:*"
