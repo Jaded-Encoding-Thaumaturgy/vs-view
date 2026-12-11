@@ -191,4 +191,3 @@ jobs:
         with:
           files: release-assets/*
           draft: true
-          generate_release_notes: true
