@@ -696,6 +696,17 @@ class ViewSettings(BaseModel):
         ),
     ] = "#FFD64F"
 
+    selection_outline_width: Annotated[
+        int,
+        Spin(
+            label="Selection Outline Width",
+            min=1,
+            max=20,
+            suffix=" px",
+            tooltip="Pen width of the selection rectangle outline in pixels",
+        ),
+    ] = 2
+
 
 class WindowGeometry(BaseModel):
     """Window position and size."""

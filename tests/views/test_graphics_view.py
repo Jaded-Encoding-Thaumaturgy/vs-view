@@ -571,6 +571,10 @@ def test_rect_selection_overlay_properties_and_visibility(qtbot: QtBot) -> None:
     overlay.selection_color = QColor(255, 0, 0)
     assert overlay.selection_color == QColor(255, 0, 0)
 
+    # Selection outline width
+    overlay.selection_width = 5
+    assert overlay.selection_width == 5
+
     # Editable property
     overlay.editable = True
     assert overlay.editable is True

@@ -193,6 +193,7 @@ class RectSelectionOverlay(QGraphicsObject):
         settings = SettingsManager.global_settings.view
         self._shade_color = QColor.fromRgbF(0.0, 0.0, 0.0, settings.shade_opacity)
         self._selection_color = QColor(settings.selection_outline_color)
+        self._selection_width = settings.selection_outline_width
 
     @property
     def image_rect(self) -> QRectF:
@@ -253,6 +254,16 @@ class RectSelectionOverlay(QGraphicsObject):
             self._selection_color = new_color
             self.update()
 
+    @property
+    def selection_width(self) -> int:
+        return self._selection_width
+
+    @selection_width.setter
+    def selection_width(self, width: int) -> None:
+        if self._selection_width != width:
+            self._selection_width = width
+            self.update()
+
     @override
     def boundingRect(self) -> QRectF:
         return self._image_rect
@@ -304,7 +315,7 @@ class RectSelectionOverlay(QGraphicsObject):
 
         pen = QPen(self._selection_color)
         pen.setCosmetic(True)
-        pen.setWidth(2)
+        pen.setWidth(self._selection_width)
         painter.setPen(pen)
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawRect(rect)
@@ -1124,6 +1135,7 @@ class BaseGraphicsView(QGraphicsView):
         if Shiboken.isValid(self._rect_selection_overlay):
             self._rect_selection_overlay.shade_opacity = settings.shade_opacity
             self._rect_selection_overlay.selection_color = settings.selection_outline_color
+            self._rect_selection_overlay.selection_width = settings.selection_outline_width
 
     @Slot(float)
     def _apply_zoom_value(self, value: float) -> None:
