@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from contextlib import suppress
 from logging import getLogger
-from typing import ClassVar, override
+from typing import Any, ClassVar, override
 
 from jetpytools import clamp
 from PySide6.QtCore import QRect, QSignalBlocker, QSize, Qt, Slot
@@ -29,8 +29,9 @@ logger = getLogger(__name__)
 class RegionSelectorPlugin(WidgetPluginBase[GlobalSettings], IconReloadMixin):
     identifier: ClassVar[str] = "jet_vsview_regionselector"
     display_name: ClassVar[str] = "Region Selector"
-
     shortcuts = (ActionDefinition(f"{identifier}.toggle", "Toggle region selector", "C"),)
+
+    RECT_SELECTION_ID: ClassVar[str] = "crop"
 
     def __init__(self, parent: QWidget, api: PluginAPI) -> None:
         super().__init__(parent, api)
@@ -197,32 +198,34 @@ class RegionSelectorPlugin(WidgetPluginBase[GlobalSettings], IconReloadMixin):
             logger.warning("The Cropping tool isn't available for HDR outputs.")
         else:
             self.setEnabled(True)
-        self.api.current_view.rect_selection_enabled = self.enable_btn.isChecked()
-        self._apply_view_selection(self.api.current_view.rect_selection)
+        view = self.api.current_view
+        view.set_rect_selection_editable(self, self.RECT_SELECTION_ID, self.enable_btn.isChecked())
+        if not self.crop_rect.isEmpty():
+            view.add_rect_selection(self, self.crop_rect, **self._rect_selection_config())
+        self._apply_view_selection(self.crop_rect)
 
     @override
-    def on_view_rect_selection_changed(self, rect: QRect) -> None:
+    def on_view_rect_selection_changed(self, group: str, rect: QRect) -> None:
         self._apply_view_selection(rect)
 
     @override
-    def on_view_rect_selection_finished(self, rect: QRect) -> None:
+    def on_view_rect_selection_finished(self, group: str, rect: QRect) -> None:
         self._apply_view_selection(rect)
 
     def _on_environment_clear(self) -> None:
         with suppress(NoCurrentViewError):
-            self.api.current_view.rect_selection_enabled = False
+            self.api.current_view.set_rect_selection_editable(self, self.RECT_SELECTION_ID, False)
 
     # Hook
     @Slot()
     def clear_selection(self) -> None:
-        self.api.current_view.clear_rect_selection()
+        self.api.current_view.clear_rect_selections(self)
 
     @Slot(bool)
     def on_region_toggled(self, checked: bool) -> None:
-        self.api.current_view.rect_selection_enabled = checked
-
+        self.api.current_view.set_rect_selection_editable(self, self.RECT_SELECTION_ID, checked)
         if checked:
-            self._apply_view_selection(self.api.current_view.rect_selection)
+            self._apply_view_selection(self.crop_rect)
 
     @Slot(str)
     def _on_command_copied(self, text: str) -> None:
@@ -238,10 +241,17 @@ class RegionSelectorPlugin(WidgetPluginBase[GlobalSettings], IconReloadMixin):
         self.height_spin.setSingleStep(self.settings.global_.mod)
 
         self._setup_cmd_labels()
-        self._apply_view_selection(self.api.current_view.rect_selection)
+        self._apply_view_selection(self.crop_rect, force=True)
+
+    def _rect_selection_config(self) -> dict[str, Any]:
+        return {
+            "color": self.settings.global_.selection_outline_color,
+            "width": self.settings.global_.selection_outline_width,
+            "rect_id": self.RECT_SELECTION_ID,
+        }
 
     @run_in_loop(return_future=False)
-    def _apply_view_selection(self, rect: QRect) -> None:
+    def _apply_view_selection(self, rect: QRect, force: bool = False) -> None:
         clip = self.api.current_voutput.vs_output.clip
         image_size = CustomSize.from_clip(clip)
 
@@ -256,8 +266,8 @@ class RegionSelectorPlugin(WidgetPluginBase[GlobalSettings], IconReloadMixin):
             except ValueError:
                 snapped_rect = QRect()
 
-        if rect != snapped_rect:
-            self.api.current_view.set_rect_selection(snapped_rect)
+        if (rect != snapped_rect) or force:
+            self.api.current_view.add_rect_selection(self, snapped_rect, **self._rect_selection_config())
             return
 
         self.crop_rect = snapped_rect
@@ -344,4 +354,4 @@ class RegionSelectorPlugin(WidgetPluginBase[GlobalSettings], IconReloadMixin):
             )
         except ValueError:
             rect = QRect()
-        self.api.current_view.set_rect_selection(rect, finished=True)
+        self.api.current_view.add_rect_selection(self, rect, **self._rect_selection_config(), finished=True)

@@ -12,7 +12,7 @@ from typing import Any, ClassVar, Literal, override
 from unittest.mock import MagicMock
 from weakref import WeakSet
 
-from jetpytools import to_arr
+from jetpytools import complex_hash
 from PySide6.QtCore import QObject, QPoint, QPointF, QRect, Qt, Signal
 from PySide6.QtGui import QAction, QCursor, QImage, QPixmap, QShortcut
 from PySide6.QtWidgets import QWidget
@@ -96,9 +96,10 @@ class HarnessViewportProxy:
 
 class HarnessGraphicsViewProxy:
     def __init__(self, harness: HarnessPluginController | None = None) -> None:
-        self.rect_selection_enabled = False
+        self.testing = HarnessTesting(self, ["_rect_selections", "_editable_selection"])
         self.viewport = HarnessViewportProxy()
-        self._rect_selection = QRect()
+        self._rect_selections: dict[str, dict[Hashable, QRect]] = {}
+        self._editable_selection: tuple[str, Hashable] | None = None
         self._harness = harness
         self._cursor_pos = QPointF(0.0, 0.0)
         self._image = QImage(64, 64, QImage.Format.Format_RGB888)
@@ -117,23 +118,82 @@ class HarnessGraphicsViewProxy:
     def cursor_pos(self) -> QPointF:
         return self._cursor_pos
 
-    @property
-    def rect_selection(self) -> QRect:
-        """Return the current rectangular selection in source image pixel coordinates."""
-        return self._rect_selection
-
-    def set_rect_selection(self, rect: QRect, *, finished: bool = False) -> None:
-        if self.rect_selection == rect and not finished:
-            return
-        self._rect_selection = rect
+    def _key(self, plugin: _PluginLike, group: str = "") -> str:
         if self._harness is not None:
-            for plugin in self._harness.managed_plugins:
-                plugin.on_view_rect_selection_changed(rect)
-                if finished:
-                    plugin.on_view_rect_selection_finished(rect)
+            return self._harness.plugin_keys.key(plugin, group)
+        prefix = plugin.identifier
+        return f"{prefix}.{group}" if group else prefix
 
-    def clear_rect_selection(self) -> None:
-        self.set_rect_selection(QRect(), finished=True)
+    def add_rect_selection(
+        self,
+        plugin: _PluginLike,
+        rect: QRect,
+        *,
+        group: str = "",
+        color: object = None,
+        width: int | None = None,
+        rect_id: Hashable | None = None,
+        editable: bool = False,
+        finished: bool = False,
+    ) -> Hashable:
+        key = self._key(plugin, group)
+        sel_id = (
+            rect_id if rect_id is not None else complex_hash.hash(key, rect.x(), rect.y(), rect.width(), rect.height())
+        )
+        if editable:
+            self._editable_selection = (key, sel_id)
+        if rect.isEmpty():
+            self._remove_selection(key, sel_id, finished=finished)
+        else:
+            self._rect_selections.setdefault(key, {})[sel_id] = QRect(rect)
+            self._notify(key, QRect(rect), finished=finished)
+        return sel_id
+
+    def set_rect_selection_editable(
+        self, plugin: _PluginLike, rect_id: Hashable, editable: bool, *, group: str = ""
+    ) -> None:
+        key = self._key(plugin, group)
+        if editable:
+            self._editable_selection = (key, rect_id)
+        elif self._editable_selection == (key, rect_id):
+            self._editable_selection = None
+
+    def discard_rect_selection(
+        self, plugin: _PluginLike, rect: QRect, rect_id: Hashable | None = None, *, group: str = ""
+    ) -> None:
+        key = self._key(plugin, group)
+        sel_id = (
+            rect_id if rect_id is not None else complex_hash.hash(key, rect.x(), rect.y(), rect.width(), rect.height())
+        )
+        self._remove_selection(key, sel_id)
+
+    def clear_rect_selections(self, plugin: _PluginLike, *, group: str | None = None) -> None:
+        if group is not None:
+            keys = [self._key(plugin, group)]
+        else:
+            prefix = self._key(plugin)
+            keys = [k for k in self._rect_selections if k == prefix or k.startswith(f"{prefix}.")]
+        for key in keys:
+            if self._rect_selections.pop(key, None):
+                self._notify(key, QRect(), finished=False)
+
+    def _remove_selection(self, key: str, sel_id: Hashable, *, finished: bool = False) -> None:
+        if (group := self._rect_selections.get(key)) is not None and group.pop(sel_id, None) is not None:
+            if not group:
+                self._rect_selections.pop(key, None)
+            self._notify(key, QRect(), finished=finished)
+
+    def _notify(self, key: str, rect: QRect, *, finished: bool) -> None:
+        # Owner-only dispatch, mirroring the real controller: the key is namespaced with the
+        # owning plugin instance's prefix, so only that plugin's hooks are called.
+        if self._harness is None:
+            return
+        plugin, group = self._harness.plugin_keys.resolve(key)
+        if not isinstance(plugin, WidgetPluginBase):
+            return
+        plugin.on_view_rect_selection_changed(group, rect)
+        if finished:
+            plugin.on_view_rect_selection_finished(group, rect)
 
     def map_to_scene(self, point: QPoint | QPointF) -> QPointF:
         return QPointF(point)
@@ -475,14 +535,6 @@ class HarnessPluginController(QObject):
             plugin.on_current_frame_changed(frame)
         for plugin in self.managed_plugins:
             plugin.on_frame_displayed(frame)
-
-    def set_rect_selection(self, rect: QRect, *, finished: bool = False) -> None:
-        """Update graphics view rect selection and forward to managed plugins."""
-        self.current_view_proxy.set_rect_selection(rect, finished=finished)
-
-    def clear_rect_selection(self) -> None:
-        """Clear graphics view rect selection and forward to managed plugins."""
-        self.current_view_proxy.clear_rect_selection()
 
     def on_workspace_loaded(self) -> None:
         """Forward on_workspace_loaded lifecycle event to managed plugins."""

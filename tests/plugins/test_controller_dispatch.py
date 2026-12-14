@@ -5,7 +5,7 @@ from typing import Any, override
 
 import pytest
 import vapoursynth as vs
-from PySide6.QtCore import QEvent, QPointF, Qt
+from PySide6.QtCore import QEvent, QPointF, QRect, Qt
 from PySide6.QtGui import QKeyEvent, QMouseEvent
 from PySide6.QtWidgets import QSplitter, QTabWidget, QVBoxLayout, QWidget
 from pytestqt.qtbot import QtBot
@@ -58,6 +58,14 @@ class RecordingPlugin(WidgetPluginBase[Any, Any]):
     @override
     def on_view_key_press(self, event: QKeyEvent) -> None:
         self.events.append("key pressed")
+
+    @override
+    def on_view_rect_selection_changed(self, group: str, rect: QRect) -> None:
+        self.events.append(f"rect changed {group!r} {rect}")
+
+    @override
+    def on_view_rect_selection_finished(self, group: str, rect: QRect) -> None:
+        self.events.append(f"rect finished {group!r} {rect}")
 
 
 class RaisingPlugin(RecordingPlugin):
@@ -193,6 +201,45 @@ def test_events_reach_only_plugins_the_user_can_see(
     dispatch(controller)
 
     assert events(plugins) == {"visible": [event], "background_tab": [], "collapsed": [], "hidden": []}
+
+
+def test_plugin_key_registry_namespaces_each_plugin_instance(
+    controller: PluginWorkspaceController, plugins: Plugins
+) -> None:
+    # All RecordingPlugin instances share one identifier (like a tool panel + tool dock pair):
+    # each instance gets a distinct prefix
+    prefixes = {controller.plugin_keys.prefix(p) for p in plugins.recording}
+    assert len(prefixes) == len(plugins.recording) == 5
+
+    owner = plugins.visible
+    assert controller.plugin_keys.resolve(controller.plugin_keys.key(owner, "crop")) == (owner, "crop")
+    assert controller.plugin_keys.resolve(controller.plugin_keys.key(owner)) == (owner, "")
+
+    plugin, group = controller.plugin_keys.resolve("unrelated_plugin")
+    assert plugin is None
+    assert group == ""
+
+
+def test_rect_selection_hooks_reach_only_the_owning_plugin(
+    controller: PluginWorkspaceController, plugins: Plugins
+) -> None:
+    visible, hidden = plugins.visible, plugins.hidden
+
+    key = controller.plugin_keys.key(visible, "crop")
+    controller.on_view_rect_selection_changed(key, QRect(1, 2, 3, 4))
+    controller.on_view_rect_selection_finished(key, QRect(1, 2, 3, 4))
+
+    rect = QRect(1, 2, 3, 4)
+    expected = [f"rect changed 'crop' {rect}", f"rect finished 'crop' {rect}"]
+    assert visible.events == expected
+
+    # A rect owned by another plugin does not reach the visible one (owner-only dispatch)
+    controller.on_view_rect_selection_changed(controller.plugin_keys.key(hidden, "x"), QRect(9, 9, 1, 1))
+    assert visible.events == expected
+
+    # Keys without a registered owner are dropped entirely
+    controller.on_view_rect_selection_changed("no_such_plugin", QRect())
+    assert hidden.events == []
 
 
 def test_showing_the_workspace_again_refreshes_the_plugins_that_missed_updates(

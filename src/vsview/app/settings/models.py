@@ -46,7 +46,6 @@ from .action import ActionID
 from .enums import Resizer
 from .metadata import (
     Checkbox,
-    ColorPicker,
     DoubleSpin,
     Dropdown,
     FilePicker,
@@ -676,36 +675,6 @@ class ViewSettings(BaseModel):
             tooltip="The size of the checkerboard when displaying a clip with an alpha plane",
         ),
     ] = 16
-
-    shade_opacity: Annotated[
-        float,
-        DoubleSpin(
-            label="Shade Opacity",
-            min=0.0,
-            max=1.0,
-            decimals=2,
-            tooltip="Opacity of the darkened area outside the selection rect (0.0 to 1.0).",
-        ),
-    ] = 0.38
-
-    selection_outline_color: Annotated[
-        str,
-        ColorPicker(
-            label="Selection Outline Color",
-            tooltip="Color of the selection rectangle outline",
-        ),
-    ] = "#FFD64F"
-
-    selection_outline_width: Annotated[
-        int,
-        Spin(
-            label="Selection Outline Width",
-            min=1,
-            max=20,
-            suffix=" px",
-            tooltip="Pen width of the selection rectangle outline in pixels",
-        ),
-    ] = 2
 
 
 class WindowGeometry(BaseModel):

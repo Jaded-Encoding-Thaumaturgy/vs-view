@@ -48,12 +48,24 @@ def plugin_controller(
 
 
 # RegionSelectorPlugin Tests
+def _set_crop_rect(plugin: RegionSelectorPlugin, rect: QRect, *, finished: bool = False) -> None:
+    plugin.api.current_view.add_rect_selection(
+        plugin, rect, rect_id=RegionSelectorPlugin.RECT_SELECTION_ID, finished=finished
+    )
+
+
+def _crop_rect_is_enabled(plugin_controller: HarnessPluginController, plugin: RegionSelectorPlugin) -> bool:
+    # The harness exposes the fake view's raw armed target for assertions
+    armed = plugin_controller.current_view_proxy.testing._editable_selection
+    return armed == (plugin_controller.plugin_keys.key(plugin), RegionSelectorPlugin.RECT_SELECTION_ID)
+
+
 def test_region_selector_instantiation(plugin_controller: HarnessPluginController) -> None:
     plugin = plugin_controller.create_plugin(RegionSelectorPlugin)
     assert plugin.api is plugin_controller.api
     assert plugin.crop_rect.isEmpty()
     assert plugin.enable_btn.isChecked() is False
-    assert plugin_controller.api.current_view.rect_selection_enabled is False
+    assert plugin_controller.current_view_proxy.testing._editable_selection is None
 
     assert plugin.left_box.value() == 0
     assert plugin.right_box.value() == 0
@@ -68,7 +80,7 @@ def test_region_selector_selection_update_and_mod_clamping(plugin_controller: Ha
 
     # 1. Even coordinates on 64x64 video (already mod 2 aligned)
     aligned_rect = QRect(10, 10, 30, 30)
-    plugin_controller.set_rect_selection(aligned_rect)
+    _set_crop_rect(plugin, aligned_rect)
 
     assert plugin.crop_rect == aligned_rect
     assert plugin.left_box.value() == 10
@@ -88,7 +100,7 @@ def test_region_selector_selection_update_and_mod_clamping(plugin_controller: Ha
     # x=9 -> x0=8, y=7 -> y0=6, x+w=40 -> x1=40, y+h=32 -> y1=32
     # w=32, h=26
     unaligned_rect = QRect(9, 7, 31, 25)
-    plugin_controller.set_rect_selection(unaligned_rect)
+    _set_crop_rect(plugin, unaligned_rect)
 
     expected_clamped = QRect(8, 6, 32, 26)
     assert plugin.crop_rect == expected_clamped
@@ -108,7 +120,7 @@ def test_region_selector_aspect_ratio_and_command_labels(plugin_controller: Harn
 
     # Set selection and verify crop script label formatting
     test_rect = QRect(10, 10, 30, 30)
-    plugin_controller.set_rect_selection(test_rect)
+    _set_crop_rect(plugin, test_rect)
 
     assert plugin.command_label.text() == "std.Crop(10, 24, 10, 24)"
     assert len(plugin.cmd_labels) == 3
@@ -118,12 +130,12 @@ def test_region_selector_aspect_ratio_and_command_labels(plugin_controller: Harn
 
     # Simulate 16:9 aspect ratio preset calculation (32x18 on 64x64)
     rect_16_9 = QRect(16, 22, 32, 18)
-    plugin_controller.set_rect_selection(rect_16_9)
+    _set_crop_rect(plugin, rect_16_9)
     assert plugin.command_label.text() == "std.Crop(16, 16, 22, 24)"
 
     # Simulate 4:3 aspect ratio preset calculation (32x24 on 64x64)
     rect_4_3 = QRect(16, 20, 32, 24)
-    plugin_controller.set_rect_selection(rect_4_3)
+    _set_crop_rect(plugin, rect_4_3)
     assert plugin.command_label.text() == "std.Crop(16, 16, 20, 20)"
 
     # Clear selection shows the placeholder again
@@ -137,7 +149,7 @@ def test_region_selector_copy_buttons_follow_the_selection(plugin_controller: Ha
     copy_buttons = [row.copy_btn for row in plugin.cmd_rows]
     assert [btn.isEnabled() for btn in copy_buttons] == [False] * 3
 
-    plugin_controller.set_rect_selection(QRect(10, 10, 30, 30))
+    _set_crop_rect(plugin, QRect(10, 10, 30, 30))
     assert [btn.isEnabled() for btn in copy_buttons] == [True] * 3
 
     plugin.clear_btn.click()
@@ -170,7 +182,7 @@ def test_region_selector_mod_follows_the_clip_subsampling(
     plugin = plugin_controller.create_plugin(RegionSelectorPlugin)
     plugin.update_global_settings(mod=mod)
 
-    plugin_controller.set_rect_selection(selection)
+    _set_crop_rect(plugin, selection)
 
     assert plugin.crop_rect == expected
     assert (plugin.left_spin.singleStep(), plugin.top_spin.singleStep()) == expected_steps
@@ -180,7 +192,7 @@ def test_region_selector_toggle_action_and_shortcut(plugin_controller: HarnessPl
     plugin = plugin_controller.create_plugin(RegionSelectorPlugin)
 
     def is_rect_selection_enabled() -> bool:
-        return plugin_controller.api.current_view.rect_selection_enabled
+        return _crop_rect_is_enabled(plugin_controller, plugin)
 
     # Initial state
     assert plugin.enable_btn.isChecked() is False
@@ -210,11 +222,12 @@ def test_region_selector_spinbox_edits_update_view(plugin_controller: HarnessPlu
     plugin = plugin_controller.create_plugin(RegionSelectorPlugin)
 
     # Set initial selection
-    plugin_controller.set_rect_selection(QRect(10, 10, 30, 30))
+    _set_crop_rect(plugin, QRect(10, 10, 30, 30))
 
     # Edit left_spin: value changed triggers view rect selection update
     plugin.left_spin.setValue(12)
-    assert plugin_controller.api.current_view.rect_selection.x() == 12
+    stored = plugin_controller.current_view_proxy.testing._rect_selections[plugin_controller.plugin_keys.key(plugin)]
+    assert stored[RegionSelectorPlugin.RECT_SELECTION_ID].x() == 12
     assert plugin.left_box.value() == 12
 
 

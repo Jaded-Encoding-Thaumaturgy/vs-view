@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
-from PySide6.QtCore import SIGNAL, Qt
+from PySide6.QtCore import SIGNAL, QRect, Qt
 from PySide6.QtWidgets import QWidget
 from pytestqt.qtbot import QtBot
 
 from tests.scripts import dual_output_script, script_source
+from vsview.app.plugins.api import WidgetPluginBase
 from vsview.app.plugins.manager import PluginManager
 from vsview.app.workspace.loader import VSEngineWorkspace
 from vsview.assets import IconName
@@ -95,3 +97,62 @@ def test_tab_change_after_the_viewport_is_destroyed_does_not_raise(qtbot: QtBot,
         _switch_tab(qtbot, workspace, 1)
 
     assert exceptions == []
+
+
+class RectPlugin(WidgetPluginBase[Any, Any]):
+    identifier = "rect_test_plugin"
+    display_name = "Rect Test Plugin"
+
+
+def test_rect_selections_are_namespaced_per_plugin_instance(qtbot: QtBot, workspace: ScriptWorkspace) -> None:
+    api = workspace.plugin_controller.api
+    view_proxy = api.current_view
+    # Two instances with the same identifier, like a plugin registered as both tool panel and tool dock
+    plugin_a = RectPlugin(None, api)  # pyrefly: ignore[bad-argument-type]
+    plugin_b = RectPlugin(None, api)  # pyrefly: ignore[bad-argument-type]
+    qtbot.addWidget(plugin_a)
+    qtbot.addWidget(plugin_b)
+
+    view = workspace.tab_manager.tabs.view(0)
+
+    id_a = view_proxy.add_rect_selection(plugin_a, QRect(2, 2, 20, 20), group="g", color="#FF0000", rect_id="r1")
+    view_proxy.add_rect_selection(plugin_b, QRect(30, 30, 10, 10), rect_id="r1")
+
+    # Stored under per-instance prefixes, so panel/dock-style instances never collide
+    registry = workspace.plugin_controller.plugin_keys
+    assert registry.prefix(plugin_a) == "rect_test_plugin#1"
+    assert registry.prefix(plugin_b) == "rect_test_plugin#2"
+    assert view.rect_selections == {
+        "rect_test_plugin#1.g": [QRect(2, 2, 20, 20)],
+        "rect_test_plugin#2": [QRect(30, 30, 10, 10)],
+    }
+
+    # Discard/clear only touch the caller's namespace (asserted on the view's internal store)
+    view_proxy.discard_rect_selection(plugin_a, QRect(2, 2, 20, 20), rect_id=id_a, group="g")
+    assert view.rect_selections == {"rect_test_plugin#2": [QRect(30, 30, 10, 10)]}
+
+    view_proxy.clear_rect_selections(plugin_b)
+    assert view.rect_selections == {}
+
+
+def test_editable_rect_selection_is_scoped_to_the_plugin(qtbot: QtBot, workspace: ScriptWorkspace) -> None:
+    api = workspace.plugin_controller.api
+    view_proxy = api.current_view
+    plugin_a = RectPlugin(None, api)  # pyrefly: ignore[bad-argument-type]
+    plugin_b = RectPlugin(None, api)  # pyrefly: ignore[bad-argument-type]
+    qtbot.addWidget(plugin_a)
+    qtbot.addWidget(plugin_b)
+
+    view = workspace.tab_manager.tabs.view(0)
+    registry = workspace.plugin_controller.plugin_keys
+
+    # A plugin's own selection can be the one enabled for mouse editing
+    sel_id = view_proxy.add_rect_selection(plugin_a, QRect(2, 2, 20, 20), rect_id="r1", editable=True)
+    assert view.editable_rect_selection == (registry.prefix(plugin_a), sel_id)
+
+    # Enabling another plugin's selection disables the previous one app-wide
+    other_id = view_proxy.add_rect_selection(plugin_b, QRect(4, 4, 10, 10), rect_id="r2", editable=True)
+    assert view.editable_rect_selection == (registry.prefix(plugin_b), other_id)
+
+    view_proxy.set_rect_selection_editable(plugin_b, other_id, False)
+    assert view.editable_rect_selection is None

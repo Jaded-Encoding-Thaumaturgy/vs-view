@@ -5,7 +5,7 @@ Plugin API for VSView.
 from __future__ import annotations
 
 import sys
-from collections.abc import Callable, Generator, Hashable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Generator, Hashable, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import timedelta
 from logging import getLogger
@@ -14,7 +14,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, ClassVar, Generic, Literal, Protocol, TypeVar, cast, runtime_checkable
 
 import vapoursynth as vs
-from jetpytools import copy_signature, to_arr
+from jetpytools import copy_signature
 from pydantic import BaseModel
 from PySide6.QtCore import QObject, QPoint, QPointF, QRect, Qt, Signal
 from PySide6.QtGui import (
@@ -90,28 +90,114 @@ class GraphicsViewProxy(_GraphicsViewProxy):
         """
         return self.map_to_scene(self.viewport.cursor_pos)
 
-    @property
-    def rect_selection_enabled(self) -> bool:
-        """Return whether rectangular selection editing is enabled."""
-        return self.__view.rect_selection_enabled
+    def add_rect_selection(
+        self,
+        plugin: _PluginLike,
+        rect: QRect,
+        group: str = "",
+        color: Qt.GlobalColor | QColor | QRgba64 | str | int = "#FFD64F",
+        width: int | None = None,
+        rect_id: Hashable | None = None,
+        editable: bool = False,
+        finished: bool = False,
+    ) -> Hashable:
+        """
+        Add (or replace) a rect selection overlay of the given plugin on the current view,
+        in source image pixel coordinates.
 
-    @rect_selection_enabled.setter
-    def rect_selection_enabled(self, enabled: bool) -> None:
-        """Enable or disable editing of the view's rectangular selection."""
-        self.__view.rect_selection_enabled = enabled
+        Must be called on the main GUI thread.
 
-    @property
-    def rect_selection(self) -> QRect:
-        """Return the current rectangular selection in source image pixel coordinates."""
-        return self.__view.rect_selection
+        Args:
+            plugin: The plugin instance owning the selection.
+            rect: The bounding QRect, clamped to the image bounds.
+                An empty QRect removes the selection with the resulting ID instead.
+            group: An optional sub-group name within the plugin's namespace.
+            color: The outline color of the selection, or None to follow the overlay default outline color.
+            width: The outline width in pixels, or None to follow the overlay default outline width.
+            rect_id: An optional hashable ID to uniquely identify this selection within the sub-group.
+                Defaults to a hash of the namespaced key and the clamped rect, so discarding with either
+                the original or the clamped rect matches.
+            editable: If True, make this selection the one enabled for mouse editing (create/move/resize).
+                Only one selection can be enabled at a time; enabling this one disables the previous.
+            finished: If True, also triggers the `on_view_rect_selection_finished` hook.
 
-    def set_rect_selection(self, rect: QRect, *, finished: bool = False) -> None:
-        """Set the current rectangular selection in source image pixel coordinates."""
-        self.__view.set_rect_selection(rect, finished=finished)
+        Returns:
+            The ID of the selection, to pass to `discard_rect_selection` and `set_rect_selection_editable`.
 
-    def clear_rect_selection(self) -> None:
-        """Clear the current rectangular selection."""
-        self.__view.clear_rect_selection()
+        """
+        key = _get_controller(plugin.api).plugin_keys.key(plugin, group)
+        return self.__view.add_rect_selection(
+            key,
+            rect,
+            color=color,
+            width=width,
+            rect_id=rect_id,
+            editable=editable,
+            finished=finished,
+        )
+
+    def set_rect_selection_editable(
+        self,
+        plugin: _PluginLike,
+        rect_id: Hashable,
+        editable: bool,
+        group: str = "",
+    ) -> None:
+        """
+        Enable or disable mouse editing (create/move/resize drags, handles) of one of the plugin's rect selections.
+
+        Only one rect selection can be enabled at a time app-wide.
+        Enabling one disables the previously enabled one.
+
+        Must be called on the main GUI thread.
+
+        Args:
+            plugin: The plugin instance owning the selection.
+            rect_id: The ID returned by `add_rect_selection`.
+            editable: Whether to enable mouse editing of this selection.
+            group: The sub-group the selection belongs to.
+        """
+        key = _get_controller(plugin.api).plugin_keys.key(plugin, group)
+        self.__view.set_rect_selection_editable(key, rect_id, editable)
+
+    def discard_rect_selection(
+        self,
+        plugin: _PluginLike,
+        rect: QRect,
+        rect_id: Hashable | None = None,
+        group: str = "",
+    ) -> None:
+        """
+        Remove a specific rect selection owned by the given plugin.
+
+        Must be called on the main GUI thread.
+
+        Args:
+            plugin: The plugin instance owning the selection.
+            rect: The rect passed to `add_rect_selection`.
+            rect_id: The ID returned by `add_rect_selection`, if one was supplied there.
+            group: The sub-group the selection belongs to.
+        """
+        key = _get_controller(plugin.api).plugin_keys.key(plugin, group)
+        self.__view.discard_rect_selection(key, rect, rect_id)
+
+    def clear_rect_selections(self, plugin: _PluginLike, *, group: str | None = None) -> None:
+        """
+        Clear rect selections owned by the given plugin.
+
+        Must be called on the main GUI thread.
+
+        Args:
+            plugin: The plugin instance owning the selections.
+            group: Clear only this sub-group, or all of the plugin's sub-groups when None.
+        """
+        registry = _get_controller(plugin.api).plugin_keys
+        if group is not None:
+            self.__view.clear_rect_selections(registry.key(plugin, group))
+        else:
+            prefix = registry.prefix(plugin)
+            keys = [k for k in self.__view.rect_selections if k == prefix or k.startswith(f"{prefix}.")]
+            self.__view.clear_rect_selections(keys)
 
     class ViewportProxy(_ViewportProxy):
         """Proxy for a viewport."""
@@ -994,28 +1080,29 @@ class WidgetPluginBase(_PluginBase[TGlobalSettings, TLocalSettings], QWidget, me
         Execution Thread: **Main**.
         """
 
-    def on_view_rect_selection_changed(self, rect: QRect) -> None:
+    def on_view_rect_selection_changed(self, group: str, rect: QRect) -> None:
         """
-        Called when the user drags or alters the rectangular selection overlay.
+        Called when one of this plugin's rect selection overlays is added, altered or removed.
 
         Execution Thread: **Main**.
 
         Args:
+            group: The plugin-relative sub-group passed as `group` to `add_rect_selection`.
             rect: Selection rectangle in **source image pixel coordinates**.
-                An empty QRect indicates that the selection was cleared.
-
+                An empty QRect indicates that the selection was removed or cleared.
         """
 
-    def on_view_rect_selection_finished(self, rect: QRect) -> None:
+    def on_view_rect_selection_finished(self, group: str, rect: QRect) -> None:
         """
-        Called when rectangular selection interaction completes (mouse released or finished).
+        Called when interaction with one of this plugin's rect selections completes
+        (mouse released, Escape, or `finished=True`).
 
         Execution Thread: **Main**.
 
         Args:
+            group: The plugin-relative sub-group passed as `group` to `add_rect_selection`.
             rect: Final selection rectangle in **source image pixel coordinates**.
                 An empty QRect indicates that the selection was cleared.
-
         """
 
     def on_view_key_press(self, event: QKeyEvent) -> None:

@@ -5,7 +5,16 @@ from typing import TYPE_CHECKING
 
 import pytest
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt
-from PySide6.QtGui import QColor, QMouseEvent, QNativeGestureEvent, QPixmap, QPointingDevice, QTransform
+from PySide6.QtGui import (
+    QColor,
+    QImage,
+    QMouseEvent,
+    QNativeGestureEvent,
+    QPainter,
+    QPixmap,
+    QPointingDevice,
+    QTransform,
+)
 from PySide6.QtWidgets import QApplication
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
@@ -47,6 +56,15 @@ def test_map_to_image_is_stable_with_sar(qtbot: QtBot) -> None:
     assert mapped.toPoint() == image_point.toPoint()
 
 
+SEL_GROUP = "test_selection"
+SEL_ID = "sel"
+
+
+def _first_rect(view: GraphicsView, group: str = SEL_GROUP) -> QRect:
+    rects = view.rect_selections.get(group, [])
+    return rects[0] if rects else QRect()
+
+
 def test_rect_selection_drag_creates_pixel_rect(qtbot: QtBot) -> None:
     view = GraphicsView()
     qtbot.addWidget(view)
@@ -56,7 +74,7 @@ def test_rect_selection_drag_creates_pixel_rect(qtbot: QtBot) -> None:
     pixmap = QPixmap(120, 90)
     pixmap.fill(Qt.GlobalColor.white)
     view.set_pixmap(pixmap)
-    view.rect_selection_enabled = True
+    view.set_rect_selection_editable(SEL_GROUP, SEL_ID, True)
 
     qtbot.waitUntil(view.isVisible, timeout=2000)
 
@@ -67,7 +85,7 @@ def test_rect_selection_drag_creates_pixel_rect(qtbot: QtBot) -> None:
     qtbot.mouseMove(view.viewport(), pos=end)
     qtbot.mouseRelease(view.viewport(), Qt.MouseButton.LeftButton, pos=end)
 
-    assert view.rect_selection == QRect(10, 12, 32, 24)
+    assert _first_rect(view) == QRect(10, 12, 32, 24)
 
 
 def test_pan_without_release_ends_on_the_next_move(qtbot: QtBot) -> None:
@@ -575,19 +593,16 @@ def test_rect_selection_overlay_properties_and_visibility(qtbot: QtBot) -> None:
     overlay.selection_width = 5
     assert overlay.selection_width == 5
 
-    # Editable property
-    overlay.editable = True
-    assert overlay.editable is True
-    overlay.editable = False
-    assert overlay.editable is False
-
-    # Visibility requires both non-empty image_rect and selection_rect
+    # Visibility requires both non-empty image_rect and at least one non-empty selection
     assert overlay.isVisible() is False
     overlay.image_rect = QRectF(0, 0, 200, 100)
     assert overlay.isVisible() is False
-    overlay.selection_rect = QRectF(10, 10, 50, 50)
+    overlay.selections = [RectSelectionOverlay.Selection(QRectF(10, 10, 50, 50), None, None, editable=True)]
     assert overlay.isVisible() is True
-    overlay.selection_rect = QRectF()
+    assert overlay.selections[0].editable is True
+    overlay.selections = [RectSelectionOverlay.Selection(QRectF(), None, None)]
+    assert overlay.isVisible() is False
+    overlay.selections = []
     assert overlay.isVisible() is False
 
     # Bounding rect matches image_rect
@@ -604,38 +619,35 @@ def test_rect_selection_normalization_and_clipping(qtbot: QtBot) -> None:
     pixmap = QPixmap(100, 80)
     pixmap.fill(Qt.GlobalColor.white)
     view.set_pixmap(pixmap)
-    view.rect_selection_enabled = True
+    view.set_rect_selection_editable(SEL_GROUP, SEL_ID, True)
     qtbot.waitUntil(view.isVisible, timeout=2000)
 
     # Partial top-left overlap gets clipped to (0, 0)
     with qtbot.waitSignal(view.rectSelectionChanged) as blocker:
-        view.set_rect_selection(QRect(-20, -10, 50, 40))
-    assert blocker.args
-    assert blocker.args[0] == QRect(0, 0, 30, 30)
-    assert view.rect_selection == QRect(0, 0, 30, 30)
+        view.add_rect_selection(SEL_GROUP, QRect(-20, -10, 50, 40), rect_id=SEL_ID)
+    assert blocker.args == [SEL_GROUP, QRect(0, 0, 30, 30)]
+    assert _first_rect(view) == QRect(0, 0, 30, 30)
 
     # Partial bottom-right overlap gets clamped to image width/height
     with qtbot.waitSignal(view.rectSelectionFinished) as blocker:
-        view.set_rect_selection(QRect(80, 60, 50, 50), finished=True)
-    assert blocker.args
-    assert blocker.args[0] == QRect(80, 60, 20, 20)
-    assert view.rect_selection == QRect(80, 60, 20, 20)
+        view.add_rect_selection(SEL_GROUP, QRect(80, 60, 50, 50), rect_id=SEL_ID, finished=True)
+    assert blocker.args == [SEL_GROUP, QRect(80, 60, 20, 20)]
+    assert _first_rect(view) == QRect(80, 60, 20, 20)
 
     # Completely disjoint rect outside the image normalizes to empty
-    view.set_rect_selection(QRect(200, 200, 50, 50))
-    assert view.rect_selection.isEmpty()
+    view.add_rect_selection(SEL_GROUP, QRect(200, 200, 50, 50), rect_id=SEL_ID)
+    assert _first_rect(view).isEmpty()
 
     # Inverted / negative-dimension rect normalizes to empty
-    view.set_rect_selection(QRect(10, 10, -5, 20))
-    assert view.rect_selection.isEmpty()
+    view.add_rect_selection(SEL_GROUP, QRect(10, 10, -5, 20), rect_id=SEL_ID)
+    assert _first_rect(view).isEmpty()
 
     # Clearing rect selection
-    view.set_rect_selection(QRect(10, 10, 20, 20))
+    view.add_rect_selection(SEL_GROUP, QRect(10, 10, 20, 20), rect_id=SEL_ID)
     with qtbot.waitSignal(view.rectSelectionFinished) as blocker:
-        view.clear_rect_selection()
-    assert blocker.args
-    assert blocker.args[0] == QRect()
-    assert view.rect_selection.isEmpty()
+        view.add_rect_selection(SEL_GROUP, QRect(), rect_id=SEL_ID, finished=True)
+    assert blocker.args == [SEL_GROUP, QRect()]
+    assert _first_rect(view).isEmpty()
 
 
 def test_rect_selection_move_drag(qtbot: QtBot) -> None:
@@ -647,8 +659,8 @@ def test_rect_selection_move_drag(qtbot: QtBot) -> None:
     pixmap = QPixmap(100, 100)
     pixmap.fill(Qt.GlobalColor.white)
     view.set_pixmap(pixmap)
-    view.rect_selection_enabled = True
-    view.set_rect_selection(QRect(10, 10, 30, 30))
+    view.set_rect_selection_editable(SEL_GROUP, SEL_ID, True)
+    view.add_rect_selection(SEL_GROUP, QRect(10, 10, 30, 30), rect_id=SEL_ID)
     qtbot.waitUntil(view.isVisible, timeout=2000)
 
     # Click inside selection interior (at 20, 20) and drag to 35, 35
@@ -659,7 +671,7 @@ def test_rect_selection_move_drag(qtbot: QtBot) -> None:
     qtbot.mouseMove(view.viewport(), pos=end)
     qtbot.mouseRelease(view.viewport(), Qt.MouseButton.LeftButton, pos=end)
 
-    assert view.rect_selection == QRect(25, 25, 30, 30)
+    assert _first_rect(view) == QRect(25, 25, 30, 30)
 
 
 def test_rect_selection_resize_and_escape_cancel(qtbot: QtBot) -> None:
@@ -671,8 +683,8 @@ def test_rect_selection_resize_and_escape_cancel(qtbot: QtBot) -> None:
     pixmap = QPixmap(100, 100)
     pixmap.fill(Qt.GlobalColor.white)
     view.set_pixmap(pixmap)
-    view.rect_selection_enabled = True
-    view.set_rect_selection(QRect(10, 10, 30, 30))
+    view.set_rect_selection_editable(SEL_GROUP, SEL_ID, True)
+    view.add_rect_selection(SEL_GROUP, QRect(10, 10, 30, 30), rect_id=SEL_ID)
     qtbot.waitUntil(view.isVisible, timeout=2000)
 
     # SOUTH_EAST resize handle is at (40, 40)
@@ -683,7 +695,7 @@ def test_rect_selection_resize_and_escape_cancel(qtbot: QtBot) -> None:
     qtbot.mouseMove(view.viewport(), pos=resized_pos)
     qtbot.mouseRelease(view.viewport(), Qt.MouseButton.LeftButton, pos=resized_pos)
 
-    assert view.rect_selection == QRect(10, 10, 45, 50)
+    assert _first_rect(view) == QRect(10, 10, 45, 50)
 
     # Starting a drag and pressing Escape restores the initial rect
     cancel_target = _view_pos_for_image_point(view, QPointF(80, 80)).toPoint()
@@ -691,7 +703,235 @@ def test_rect_selection_resize_and_escape_cancel(qtbot: QtBot) -> None:
     qtbot.mouseMove(view.viewport(), pos=cancel_target)
     qtbot.keyPress(view, Qt.Key.Key_Escape)
 
-    assert view.rect_selection == QRect(10, 10, 45, 50)
+    assert _first_rect(view) == QRect(10, 10, 45, 50)
+
+
+def _make_rect_view(qtbot: QtBot, width: int = 100, height: int = 80) -> GraphicsView:
+    view = GraphicsView()
+    qtbot.addWidget(view)
+    view.resize(300, 200)
+    view.show()
+
+    pixmap = QPixmap(width, height)
+    pixmap.fill(Qt.GlobalColor.white)
+    view.set_pixmap(pixmap)
+    qtbot.waitUntil(view.isVisible, timeout=2000)
+    return view
+
+
+def test_add_rect_selection_clamps_to_image_and_is_readable(qtbot: QtBot) -> None:
+    view = _make_rect_view(qtbot)
+
+    sel_id = view.add_rect_selection("group_a", QRect(-10, -5, 40, 30))
+    assert view.rect_selections == {"group_a": [QRect(0, 0, 30, 25)]}
+
+    # Re-adding with the same ID replaces the rect
+    view.add_rect_selection("group_a", QRect(10, 10, 20, 20), rect_id=sel_id)
+    assert view.rect_selections == {"group_a": [QRect(10, 10, 20, 20)]}
+
+    # A second group is clamped independently to the 100x80 image
+    view.add_rect_selection("group_b", QRect(50, 50, 60, 60))
+    assert view.rect_selections == {"group_a": [QRect(10, 10, 20, 20)], "group_b": [QRect(50, 50, 50, 30)]}
+
+
+def test_add_rect_selection_with_empty_rect_removes_the_id(qtbot: QtBot) -> None:
+    view = _make_rect_view(qtbot)
+
+    sel_id = view.add_rect_selection("group_a", QRect(5, 5, 10, 10))
+    assert view.rect_selections == {"group_a": [QRect(5, 5, 10, 10)]}
+
+    returned = view.add_rect_selection("group_a", QRect(), rect_id=sel_id)
+    assert returned == sel_id
+    assert view.rect_selections == {}
+
+
+def test_discard_and_clear_rect_selections(qtbot: QtBot) -> None:
+    view = _make_rect_view(qtbot)
+
+    rect1, rect2, rect3 = QRect(5, 5, 10, 10), QRect(20, 20, 10, 10), QRect(40, 40, 10, 10)
+    id1 = view.add_rect_selection("a", rect1, rect_id="one")
+    id2 = view.add_rect_selection("a", rect2, rect_id="two")
+    view.add_rect_selection("b", rect3)
+
+    view.discard_rect_selection("a", rect1, rect_id=id1)
+    assert view.rect_selections == {"a": [rect2], "b": [rect3]}
+
+    view.discard_rect_selection("a", rect2, rect_id=id2)
+    assert view.rect_selections == {"b": [rect3]}
+
+    view.clear_rect_selections("b")
+    assert view.rect_selections == {}
+
+    view.add_rect_selection("c", rect1)
+    view.add_rect_selection("d", rect2)
+    view.clear_rect_selections(["c", "d"])
+    assert view.rect_selections == {}
+
+
+def test_named_rect_selections_emit_identifier_signals_and_survive_reset_scene(qtbot: QtBot) -> None:
+    view = _make_rect_view(qtbot)
+
+    emitted = list[tuple[str, QRect]]()
+    view.rectSelectionChanged.connect(lambda identifier, rect: emitted.append((identifier, rect)))
+
+    with qtbot.waitSignal(view.rectSelectionChanged) as blocker:
+        sel_id = view.add_rect_selection("group_a", QRect(5, 5, 10, 10))
+    assert blocker.args == ["group_a", QRect(5, 5, 10, 10)]
+
+    with qtbot.waitSignal(view.rectSelectionChanged) as blocker:
+        view.discard_rect_selection("group_a", QRect(5, 5, 10, 10), rect_id=sel_id)
+    assert blocker.args == ["group_a", QRect()]
+
+    view.add_rect_selection("group_a", QRect(5, 5, 10, 10), rect_id=sel_id)
+    assert emitted == [("group_a", QRect(5, 5, 10, 10)), ("group_a", QRect()), ("group_a", QRect(5, 5, 10, 10))]
+
+    view.reset_scene()
+    assert view.rect_selections == {"group_a": [QRect(5, 5, 10, 10)]}
+
+
+def test_any_named_rect_can_be_dragged_when_enabled(qtbot: QtBot) -> None:
+    view = _make_rect_view(qtbot)
+
+    sel_id = view.add_rect_selection("plugin", QRect(10, 10, 20, 20), rect_id="r1", editable=True)
+    assert view.editable_rect_selection == ("plugin", sel_id)
+
+    # Drag inside the plugin rect moves it, and the signals carry the plugin's identifier
+    start = _view_pos_for_image_point(view, QPointF(15, 15)).toPoint()
+    end = _view_pos_for_image_point(view, QPointF(25, 25)).toPoint()
+
+    with qtbot.waitSignal(view.rectSelectionFinished) as blocker:
+        qtbot.mousePress(view.viewport(), Qt.MouseButton.LeftButton, pos=start)
+        qtbot.mouseMove(view.viewport(), pos=end)
+        qtbot.mouseRelease(view.viewport(), Qt.MouseButton.LeftButton, pos=end)
+
+    assert blocker.args == ["plugin", QRect(20, 20, 20, 20)]
+    assert view.rect_selections == {"plugin": [QRect(20, 20, 20, 20)]}
+
+
+def test_enabled_rect_can_be_created_by_drag_in_any_group(qtbot: QtBot) -> None:
+    view = _make_rect_view(qtbot)
+
+    view.set_rect_selection_editable("plugin", "new", True)
+    assert view.editable_rect_selection == ("plugin", "new")
+
+    start = _view_pos_for_image_point(view, QPointF(30, 30)).toPoint()
+    end = _view_pos_for_image_point(view, QPointF(50, 50)).toPoint()
+
+    with qtbot.waitSignal(view.rectSelectionFinished) as blocker:
+        qtbot.mousePress(view.viewport(), Qt.MouseButton.LeftButton, pos=start)
+        qtbot.mouseMove(view.viewport(), pos=end)
+        qtbot.mouseRelease(view.viewport(), Qt.MouseButton.LeftButton, pos=end)
+
+    assert blocker.args == ["plugin", QRect(30, 30, 20, 20)]
+    assert view.rect_selections == {"plugin": [QRect(30, 30, 20, 20)]}
+
+
+def test_only_one_rect_is_enabled_for_editing_at_a_time(qtbot: QtBot) -> None:
+    view = _make_rect_view(qtbot)
+
+    view.add_rect_selection("a", QRect(10, 10, 20, 20), rect_id="ra", editable=True)
+    assert view.editable_rect_selection == ("a", "ra")
+
+    # The SE handle of a's rect is at image (30, 30): resize cursor while a is enabled
+    handle_pos = _view_pos_for_image_point(view, QPointF(30, 30)).toPoint()
+    qtbot.mouseMove(view.viewport(), pos=handle_pos)
+    assert view.viewport().cursor().shape() == Qt.CursorShape.SizeFDiagCursor
+
+    # Enabling another rect disarms a: the handle is no longer hit
+    view.set_rect_selection_editable("b", "rb", True)
+    assert view.editable_rect_selection == ("b", "rb")
+    qtbot.mouseMove(view.viewport(), pos=handle_pos)
+    assert view.viewport().cursor().shape() == Qt.CursorShape.CrossCursor
+
+    # Disarming everything restores the open-hand cursor
+    view.set_rect_selection_editable("b", "rb", False)
+    assert view.editable_rect_selection is None
+    qtbot.mouseMove(view.viewport(), pos=handle_pos)
+    assert view.viewport().cursor().shape() == Qt.CursorShape.OpenHandCursor
+
+
+def test_rect_selection_overlay_shades_outside_the_union_of_all_rects(qtbot: QtBot) -> None:
+    view = _make_rect_view(qtbot, 100, 80)
+    view.add_rect_selection("a", QRect(10, 10, 20, 20), color=Qt.GlobalColor.red, width=1)
+    view.add_rect_selection("b", QRect(50, 50, 30, 20))
+    view.add_rect_selection("active", QRect(0, 0, 5, 5))
+
+    image = QImage(100, 80, QImage.Format.Format_RGB32)
+    image.fill(Qt.GlobalColor.white)
+    with QPainter(image) as painter:
+        view.graphics_scene.render(painter)
+
+    # The interior of every selection (named and interactive) is left untouched
+    assert image.pixelColor(20, 20) == QColor(255, 255, 255)
+    assert image.pixelColor(65, 60) == QColor(255, 255, 255)
+    assert image.pixelColor(2, 2) == QColor(255, 255, 255)
+
+    # Everything outside the union of all rects is darkened with the overlay-level shade opacity (0.38)
+    outside = image.pixelColor(40, 40)
+    assert outside == QColor(outside.red(), outside.red(), outside.red())
+    assert abs(outside.red() - round(255 * (1 - 0.38))) <= 1
+
+    # A named selection keeps its own outline color
+    outline = image.pixelColor(10, 20)
+    assert outline.red() > 200
+    assert outline.green() < 60
+
+
+def test_default_rect_id_is_derived_from_the_clamped_rect(qtbot: QtBot) -> None:
+    view = _make_rect_view(qtbot)
+
+    # Added out of bounds, so the stored rect is clamped to (0, 0, 30, 25)
+    view.add_rect_selection("g", QRect(-10, -5, 40, 30))
+    assert view.rect_selections == {"g": [QRect(0, 0, 30, 25)]}
+
+    # Discarding with the clamped rect (no explicit ID) matches the default ID
+    view.discard_rect_selection("g", QRect(0, 0, 30, 25))
+    assert view.rect_selections == {}
+
+    # Discarding with the original out-of-bounds rect matches too
+    view.add_rect_selection("g", QRect(-10, -5, 40, 30))
+    view.discard_rect_selection("g", QRect(-10, -5, 40, 30))
+    assert view.rect_selections == {}
+
+
+def test_rect_selections_keep_insertion_order(qtbot: QtBot) -> None:
+    view = _make_rect_view(qtbot)
+
+    view.add_rect_selection("b", QRect(1, 1, 5, 5))
+    view.add_rect_selection("a", QRect(2, 2, 5, 5), rect_id="two")
+    view.add_rect_selection("a", QRect(3, 3, 5, 5), rect_id="one")
+
+    assert list(view.rect_selections) == ["b", "a"]
+    assert view.rect_selections["a"] == [QRect(2, 2, 5, 5), QRect(3, 3, 5, 5)]
+    assert [sel.rect.toRect() for sel in view._rect_selection_overlay.selections] == [
+        QRect(1, 1, 5, 5),
+        QRect(2, 2, 5, 5),
+        QRect(3, 3, 5, 5),
+    ]
+
+
+def test_recreated_rect_keeps_its_last_style(qtbot: QtBot) -> None:
+    view = _make_rect_view(qtbot)
+
+    view.add_rect_selection("plugin", QRect(10, 10, 20, 20), color="#00FF00", width=7, rect_id="r1", editable=True)
+    assert view.editable_rect_selection == ("plugin", "r1")
+
+    # Remove the rect (empty add); the target stays armed
+    view.add_rect_selection("plugin", QRect(), rect_id="r1")
+    assert view.rect_selections == {}
+    assert view.editable_rect_selection == ("plugin", "r1")
+
+    # Drag-create a new rect: it keeps the last style instead of falling back to defaults
+    start = _view_pos_for_image_point(view, QPointF(30, 30)).toPoint()
+    end = _view_pos_for_image_point(view, QPointF(50, 50)).toPoint()
+    qtbot.mousePress(view.viewport(), Qt.MouseButton.LeftButton, pos=start)
+    qtbot.mouseMove(view.viewport(), pos=end)
+    qtbot.mouseRelease(view.viewport(), Qt.MouseButton.LeftButton, pos=end)
+
+    assert view.rect_selections == {"plugin": [QRect(30, 30, 20, 20)]}
+    sel = view._rect_selections["plugin"]["r1"]
+    assert sel.color == QColor("#00FF00")
+    assert sel.width == 7
 
 
 def test_reset_scene_keeps_the_sar_and_clear_scene_removes_every_item(qtbot: QtBot) -> None:

@@ -5,7 +5,7 @@ from typing import Annotated, override
 from pydantic import AfterValidator, BaseModel
 from PySide6.QtWidgets import QWidget
 
-from vsview.api import ListEdit, ListEditWidget, Spin
+from vsview.api import ColorPicker, ListEdit, ListEditWidget, Spin
 
 from .utils import CropValues
 
@@ -73,3 +73,22 @@ class GlobalSettings(BaseModel):
             ),
         ),
     ] = DEFAULT_CODE_FORMAT
+
+    selection_outline_color: Annotated[
+        str,
+        ColorPicker(
+            label="Selection Outline Color",
+            tooltip="Color of the selection rectangle outline",
+        ),
+    ] = "#FFD64F"
+
+    selection_outline_width: Annotated[
+        int,
+        Spin(
+            label="Selection Outline Width",
+            min=1,
+            max=20,
+            suffix=" px",
+            tooltip="Pen width of the selection rectangle outline in pixels",
+        ),
+    ] = 2

@@ -459,19 +459,29 @@ class PluginWorkspaceController(QObject):
                 with self._isolated("on_view_mouse_released", plugin.identifier):
                     plugin.on_view_mouse_released(event)
 
-    @Slot(QRect)
-    def on_view_rect_selection_changed(self, rect: QRect) -> None:
-        for plugin in self.rect_selection_changed_subscribers:
-            if self._is_truly_visible(plugin):
-                with self._isolated("on_view_rect_selection_changed", plugin.identifier):
-                    plugin.on_view_rect_selection_changed(rect)
+    @Slot(str, QRect)
+    def on_view_rect_selection_changed(self, identifier: str, rect: QRect) -> None:
+        from .api import WidgetPluginBase
 
-    @Slot(QRect)
-    def on_view_rect_selection_finished(self, rect: QRect) -> None:
-        for plugin in self.rect_selection_finished_subscribers:
-            if self._is_truly_visible(plugin):
-                with self._isolated("on_view_rect_selection_finished", plugin.identifier):
-                    plugin.on_view_rect_selection_finished(rect)
+        plugin, group = self.plugin_keys.resolve(identifier)
+        if not isinstance(plugin, WidgetPluginBase):
+            return
+
+        if plugin in self.rect_selection_changed_subscribers and self._is_truly_visible(plugin):
+            with self._isolated("on_view_rect_selection_changed", plugin.identifier):
+                plugin.on_view_rect_selection_changed(group, rect)
+
+    @Slot(str, QRect)
+    def on_view_rect_selection_finished(self, identifier: str, rect: QRect) -> None:
+        from .api import WidgetPluginBase
+
+        plugin, group = self.plugin_keys.resolve(identifier)
+        if not isinstance(plugin, WidgetPluginBase):
+            return
+
+        if plugin in self.rect_selection_finished_subscribers and self._is_truly_visible(plugin):
+            with self._isolated("on_view_rect_selection_finished", plugin.identifier):
+                plugin.on_view_rect_selection_finished(group, rect)
 
     @Slot(QKeyEvent)
     def on_view_key_press(self, event: QKeyEvent) -> None:

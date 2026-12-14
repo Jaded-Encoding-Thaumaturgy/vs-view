@@ -144,7 +144,7 @@ def test_e2e_complete_user_journey(
         )
     crop_plugin.enable_btn.setChecked(True)
 
-    crop_plugin.on_view_rect_selection_changed(QRect(8, 8, 32, 32))
+    crop_plugin.on_view_rect_selection_changed("", QRect(8, 8, 32, 32))
     qtbot.waitUntil(lambda: crop_plugin.crop_rect == QRect(8, 8, 32, 32), timeout=3000)
 
     assert crop_plugin.crop_rect == QRect(8, 8, 32, 32)
