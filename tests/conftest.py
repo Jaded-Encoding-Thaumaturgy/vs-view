@@ -421,8 +421,9 @@ def isolate_windows_asyncio(monkeypatch: pytest.MonkeyPatch) -> Generator[None]:
 
 # Plugin Manager & Hookspecs
 @pytest.fixture
-def init_plugin_manager() -> PluginManager:
-    """Initialize PluginManager entrypoints and base hookspecs for tests."""
+def init_plugin_manager() -> Generator[PluginManager]:
+    """Initialize a fresh PluginManager singleton and base hookspecs for tests."""
+    original: PluginManager | None = type(PluginManager)._instances.pop(PluginManager, None)
     pm = PluginManager()
     pm._entry_points_loaded = True
     if not hasattr(pm.manager.hook, "vsview_get_video_processor"):
@@ -431,7 +432,12 @@ def init_plugin_manager() -> PluginManager:
         f = Future[None]()
         f.set_result(None)
         pm._load_future = f
-    return pm
+    try:
+        yield pm
+    finally:
+        type(PluginManager)._instances.pop(PluginManager, None)
+        if original is not None:
+            type(PluginManager)._instances[PluginManager] = original
 
 
 class _LoadedEntryPoint(EntryPoint):
