@@ -94,8 +94,9 @@ class MyPlugin(WidgetPluginBase):
             print("Viewing by frame!")
 ```
 
-Timeline notches added with `self.api.timeline.add_notch(...)` survive a workspace reload.
-Call `self.api.timeline.clear_notches(...)` when they no longer apply.
+Timeline notches added with `self.api.timeline.add_notch(self, ...)` survive a workspace reload.
+They are automatically namespaced to your plugin instance, so other plugins can neither see nor
+remove them. Call `self.api.timeline.clear_notches(self)` when they no longer apply.
 
 ### Notifications
 

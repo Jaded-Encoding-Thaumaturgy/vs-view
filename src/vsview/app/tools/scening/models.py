@@ -248,7 +248,7 @@ class SceneRow(UUIDModel):
 
     @property
     def notch_id(self) -> str:
-        return ".".join([PLUGIN_IDENTIFIER, str(self.id)])
+        return str(self.id)
 
     @field_serializer("color")
     def serialize_color(self, color: QColor) -> str:

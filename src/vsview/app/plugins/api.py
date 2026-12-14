@@ -207,69 +207,83 @@ class TimelineProxy(_TimelineProxy):
 
     def add_notch(
         self,
-        identifier: str,
+        plugin: _PluginLike,
         data: timedelta | int | Sequence[timedelta | int | tuple[timedelta | int, timedelta | int]],
         color: Qt.GlobalColor | QColor | QRgba64 | str | int = Qt.GlobalColor.black,
         label: str = "",
         notch_id: Hashable | None = None,
         *,
+        group: str = "",
         seekable: bool = True,
         update: bool = True,
     ) -> None:
         """
-        Add one or more notches or range spans to the timeline.
+        Add one or more notches or range spans of the given plugin to the timeline.
 
         Args:
-            identifier: A string identifier for the group of notches.
+            plugin: The plugin instance owning the notches.
             data: The position(s) or range(s) of the notch(es).
                 Accepts a single frame/time, a sequence of positions, or `(start, end)` tuples for range spans.
                 The `end` of a range is its last frame or the time of its last frame.
             color: The color of the notch markers. Defaults to black.
             label: An optional label to display with the notch.
-            notch_id: An optional hashable ID to uniquely identify this specific notch within the group.
+            notch_id: An optional hashable ID to uniquely identify this specific notch within the sub-group.
+            group: An optional sub-group name within the plugin's namespace.
             seekable: If True (default), the notch positions are targets of the seek to previous/next notch shortcuts.
             update: If True (default), triggers a visual update of the timeline.
         """
+        key = _get_controller(plugin.api).plugin_keys.key(plugin, group)
         for start, end in self._norm_data(data):
-            self.__timeline.add_notch(identifier, start, end, color=color, label=label, id=notch_id, seekable=seekable)
+            self.__timeline.add_notch(key, start, end, color=color, label=label, id=notch_id, seekable=seekable)
 
         if update:
             self.__timeline.update()
 
     def discard_notch(
         self,
-        identifier: str,
+        plugin: _PluginLike,
         data: timedelta | int | Sequence[timedelta | int | tuple[timedelta | int, timedelta | int]],
         notch_id: Hashable | None = None,
         *,
+        group: str = "",
         update: bool = True,
     ) -> None:
         """
-        Remove specific notch(es) from the timeline that match the given criteria.
+        Remove specific notch(es) owned by the given plugin that match the given criteria.
 
         Args:
-            identifier: The group identifier of the notches to remove.
+            plugin: The plugin instance owning the notches.
             data: The position(s) or range(s) of the notch(es) to remove.
                 Note that `data` must match the notch's position even when `notch_id` is supplied.
             notch_id: Optional hashable ID used when adding the notch.
+            group: The sub-group the notches belong to.
             update: If True (default), triggers a visual update of the timeline.
         """
+        key = _get_controller(plugin.api).plugin_keys.key(plugin, group)
         for start, end in self._norm_data(data):
-            self.__timeline.discard_notch(identifier, start, end, notch_id)
+            self.__timeline.discard_notch(key, start, end, notch_id)
 
         if update:
             self.__timeline.update()
 
-    def clear_notches(self, identifier: str | Iterable[str], *, update: bool = True) -> None:
+    def clear_notches(self, plugin: _PluginLike, *, group: str | None = None, update: bool = True) -> None:
         """
-        Clear all notches associated with the given group identifier(s).
+        Clear notches owned by the given plugin.
 
         Args:
-            identifier: A single identifier or an iterable of identifiers to clear.
+            plugin: The plugin instance owning the notches.
+            group: Clear only this sub-group, or all of the plugin's sub-groups when None.
             update: If True (default), triggers a visual update of the timeline.
         """
-        for i in to_arr(identifier):
-            self.__timeline.custom_notches.pop(i, None)
+        registry = _get_controller(plugin.api).plugin_keys
+        if group is not None:
+            keys = [registry.key(plugin, group)]
+        else:
+            prefix = registry.prefix(plugin)
+            keys = [k for k in self.__timeline.custom_notches if k == prefix or k.startswith(f"{prefix}.")]
+
+        for k in keys:
+            self.__timeline.custom_notches.pop(k, None)
 
         if update:
             self.__timeline.update()

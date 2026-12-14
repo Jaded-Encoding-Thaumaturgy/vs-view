@@ -47,6 +47,14 @@ def plugin_controller(
     return plugin_controller
 
 
+def _scene_notches(
+    plugin_controller: HarnessPluginController, plugin: SceningPlugin, notch_id: str
+) -> list[tuple[Any, ...]]:
+    """Return the plugin's stored notches for a scene sub-group (keys are plugin-namespaced)."""
+    key = plugin_controller.plugin_keys.key(plugin, notch_id)
+    return plugin_controller.timeline_proxy.testing._notches.get(key, [])
+
+
 def test_scening_instantiation_and_new_scene(plugin_controller: HarnessPluginController) -> None:
     plugin = plugin_controller.create_plugin(SceningPlugin)
     plugin_controller.on_workspace_loaded()
@@ -92,7 +100,7 @@ def test_scening_mark_in_out_and_range_creation(plugin_controller: HarnessPlugin
     assert plugin.range_end_action.isChecked() is False
 
     # Verify timeline notch was added
-    notches = plugin_controller.timeline_proxy.testing._notches.get(scene.notch_id, [])
+    notches = _scene_notches(plugin_controller, plugin, scene.notch_id)
     assert len(notches) == 1
     assert notches[0][0] == [(10, 30)]
     assert notches[0][1] == scene.color
@@ -314,31 +322,31 @@ def test_scening_timeline_synchronization_and_filtering(plugin_controller: Harne
     plugin.on_add_range_triggered()
 
     scene = plugin.scenes_model.scenes[0]
-    assert len(plugin_controller.timeline_proxy.testing._notches.get(scene.notch_id, [])) == 1
+    assert len(_scene_notches(plugin_controller, plugin, scene.notch_id)) == 1
 
     # Toggle scene display off -> notches cleared
     plugin.scenes_model.setData(
         plugin.scenes_model.index(0, Col.DISPLAY), Qt.CheckState.Unchecked.value, ROLE_CHECK_STATE
     )
-    assert len(plugin_controller.timeline_proxy.testing._notches.get(scene.notch_id, [])) == 0
+    assert len(_scene_notches(plugin_controller, plugin, scene.notch_id)) == 0
 
     # Toggle scene display on -> notches restored
     plugin.scenes_model.setData(
         plugin.scenes_model.index(0, Col.DISPLAY), Qt.CheckState.Checked.value, ROLE_CHECK_STATE
     )
-    assert len(plugin_controller.timeline_proxy.testing._notches.get(scene.notch_id, [])) == 1
+    assert len(_scene_notches(plugin_controller, plugin, scene.notch_id)) == 1
 
     # Output filtering: exclude output index 0
     plugin.scenes_model.setData(plugin.scenes_model.index(0, Col.OUTPUTS), {1}, Qt.ItemDataRole.UserRole)
-    assert len(plugin_controller.timeline_proxy.testing._notches.get(scene.notch_id, [])) == 0
+    assert len(_scene_notches(plugin_controller, plugin, scene.notch_id)) == 0
 
     # Output filtering: re-include output index 0
     plugin.scenes_model.setData(plugin.scenes_model.index(0, Col.OUTPUTS), {0, 1}, Qt.ItemDataRole.UserRole)
-    assert len(plugin_controller.timeline_proxy.testing._notches.get(scene.notch_id, [])) == 1
+    assert len(_scene_notches(plugin_controller, plugin, scene.notch_id)) == 1
 
     # Delete scene -> completely cleans up notches
     plugin.scenes_model.remove_scene(0)
-    assert len(plugin_controller.timeline_proxy.testing._notches.get(scene.notch_id, [])) == 0
+    assert len(_scene_notches(plugin_controller, plugin, scene.notch_id)) == 0
 
 
 def test_scening_multi_row_deletion_and_model_sync(plugin_controller: HarnessPluginController) -> None:
@@ -380,7 +388,7 @@ def test_scening_multi_row_deletion_and_model_sync(plugin_controller: HarnessPlu
 
     # Timeline notch updated
     scene = plugin.scenes_model.scenes[0]
-    notches = plugin_controller.timeline_proxy.testing._notches.get(scene.notch_id, [])
+    notches = _scene_notches(plugin_controller, plugin, scene.notch_id)
     assert len(notches) == 1
     assert notches[0][0] == [(25, 40)]
 
@@ -658,7 +666,7 @@ def test_scening_reload_drops_removed_script_scenes_and_their_notches(
     plugin = _script_scening_plugin(plugin_controller, _OP)
     plugin.scenes_view.selectRow(0)
     notch_id = plugin.scenes_model.scenes[0].notch_id
-    assert len(plugin_controller.timeline_proxy.testing._notches.get(notch_id, [])) == 1
+    assert len(_scene_notches(plugin_controller, plugin, notch_id)) == 1
     plugin_controller.script_scenes = ()
 
     plugin_controller.on_workspace_loaded()

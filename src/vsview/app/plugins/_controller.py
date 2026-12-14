@@ -26,7 +26,7 @@ from vsview.app.utils import QObjectSet, has_overriding_method
 from vsview.types import Frame, Time
 from vsview.vsenv.loop import run_in_loop
 
-from ._interface import _PluginLike, _PluginSettingsStore, _SettingsProxy, _ViewportCursorReset
+from ._interface import _PluginKeyRegistry, _PluginLike, _PluginSettingsStore, _SettingsProxy, _ViewportCursorReset
 from .contracts import AudioOutputProxy, VideoOutputProxy
 from .exceptions import BlockerRefusedError, NoCurrentVideoOutputError, NoCurrentViewError
 
@@ -78,6 +78,8 @@ class PluginWorkspaceController(QObject):
 
         self.api = PluginAPI(self)
         register_controller(self.api, self)
+
+        self.plugin_keys = _PluginKeyRegistry()
 
         self.context_menu_subscribers: QObjectSet[WidgetPluginBase[Any, Any]] = QObjectSet()
         self.mouse_move_subscribers: QObjectSet[WidgetPluginBase[Any, Any]] = QObjectSet()

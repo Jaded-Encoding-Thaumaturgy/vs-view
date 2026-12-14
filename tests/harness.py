@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable, Generator, Iterable, MutableMapping, Sequence
+from collections.abc import Callable, Generator, Hashable, MutableMapping, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import timedelta
@@ -25,7 +25,7 @@ from vsview.app.outputs.audio import AudioOutput
 from vsview.app.outputs.video import VideoOutput
 from vsview.app.plugins._controller import WorkspaceBlocker as WorkspaceBlockerImplementation
 from vsview.app.plugins._controller import register_controller
-from vsview.app.plugins._interface import _PluginLike, _PluginSettingsStore
+from vsview.app.plugins._interface import _PluginKeyRegistry, _PluginLike, _PluginSettingsStore
 from vsview.app.plugins.api import PluginAPI, WidgetPluginBase, WorkspaceBlocker
 from vsview.app.plugins.contracts import AudioOutputProxy, VideoOutputProxy
 from vsview.app.plugins.exceptions import NoCurrentVideoOutputError
@@ -147,8 +147,9 @@ class HarnessGraphicsViewProxy:
 
 
 class HarnessTimelineProxy:
-    def __init__(self) -> None:
+    def __init__(self, harness: HarnessPluginController | None = None) -> None:
         self.testing = HarnessTesting(self, ["_notches"])
+        self._harness = harness
         self._frame_count = 100
         self._mode: Literal["frame", "time"] = "frame"
         self._notches = dict[str, list[tuple[Any, ...]]]()
@@ -159,26 +160,39 @@ class HarnessTimelineProxy:
 
     def add_notch(
         self,
-        identifier: str,
+        plugin: _PluginLike,
         data: Any,
         color: Any = Qt.GlobalColor.black,
         label: str = "",
         notch_id: Any = None,
         *,
+        group: str = "",
         seekable: bool = True,
         update: bool = True,
     ) -> None:
-        self._notches.setdefault(identifier, []).append((data, color, label, notch_id))
+        self._notches.setdefault(self._key(plugin, group), []).append((data, color, label, notch_id))
 
-    def discard_notch(self, identifier: str, data: Any, notch_id: Any = None, *, update: bool = True) -> None:
-        if identifier in self._notches:
-            self._notches[identifier] = [
-                n for n in self._notches[identifier] if (notch_id is not None and n[3] != notch_id)
-            ]
+    def discard_notch(
+        self, plugin: _PluginLike, data: Any, notch_id: Any = None, *, group: str = "", update: bool = True
+    ) -> None:
+        key = self._key(plugin, group)
+        if key in self._notches:
+            self._notches[key] = [n for n in self._notches[key] if (notch_id is not None and n[3] != notch_id)]
 
-    def clear_notches(self, identifier: str | Iterable[str], *, update: bool = True) -> None:
-        for i in to_arr(identifier):
-            self._notches.pop(i, None)
+    def clear_notches(self, plugin: _PluginLike, *, group: str | None = None, update: bool = True) -> None:
+        if group is not None:
+            keys = [self._key(plugin, group)]
+        else:
+            prefix = self._key(plugin)
+            keys = [k for k in self._notches if k == prefix or k.startswith(f"{prefix}.")]
+        for key in keys:
+            self._notches.pop(key, None)
+
+    def _key(self, plugin: _PluginLike, group: str = "") -> str:
+        if self._harness is not None:
+            return self._harness.plugin_keys.key(plugin, group)
+        prefix = plugin.identifier
+        return f"{prefix}.{group}" if group else prefix
 
     def update(self) -> None: ...
 
@@ -242,8 +256,9 @@ class HarnessPluginController(QObject):
         self.destroy_callbacks = CallbackRegistry()
         self.managed_plugins = list[WidgetPluginBase[Any, Any]]()
 
+        self.plugin_keys = _PluginKeyRegistry()
         self.current_view_proxy = HarnessGraphicsViewProxy(self)
-        self.timeline_proxy = HarnessTimelineProxy()
+        self.timeline_proxy = HarnessTimelineProxy(self)
         self.playback_proxy = HarnessPlaybackProxy(self)
 
         self._settings_store = _PluginSettingsStore(lambda: self._file_path)

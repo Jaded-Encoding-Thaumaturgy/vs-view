@@ -646,18 +646,16 @@ class SceningPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
                 self._refresh_scene_on_timeline(scene, update=False)
 
             # Remove old references
-            self.api.timeline.clear_notches(
-                (scene.notch_id for scene in set(self.scenes_model.scenes).difference(all_scenes)),
-                update=True,
-            )
+            for scene in set(self.scenes_model.scenes).difference(all_scenes):
+                self.api.timeline.clear_notches(self, group=scene.notch_id, update=False)
+            self.api.timeline.update()
 
             self._update_range_actions()
         else:
             self.range_container.setDisabled(True)
             self.export_scene_action.setDisabled(True)
             self.range_start_action.setChecked(False)
-
-            self.api.timeline.clear_notches(scene.notch_id for scene in self.scenes_model.scenes)
+            self.api.timeline.clear_notches(self)
 
     @Slot()
     def on_cycle_toolbar_style(self) -> None:
@@ -773,7 +771,7 @@ class SceningPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
             return
 
         for r, scene in self.ranges_model.remove_ranges(selected_indexes):
-            self.api.timeline.discard_notch(scene.notch_id, [r.to_tuple()], r.id, update=False)
+            self.api.timeline.discard_notch(self, [r.to_tuple()], r.id, group=scene.notch_id, update=False)
 
         self.api.timeline.update()
 
@@ -801,7 +799,7 @@ class SceningPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         self.range_end_action.setChecked(False)
 
         if scene.display and (not scene.checked_outputs or self.api.current_voutput.vs_index in scene.checked_outputs):
-            self.api.timeline.add_notch(scene.notch_id, [r.to_tuple()], scene.color, r.label, r.id)
+            self.api.timeline.add_notch(self, [r.to_tuple()], scene.color, r.label, r.id, group=scene.notch_id)
 
     def _selected_scenes(self) -> list[SceneRow]:
         return [idx.data(self.scenes_model.SceneRowRole) for idx in self.scenes_view.selectionModel().selectedRows()]
@@ -916,7 +914,7 @@ class SceningPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
 
     @Slot(object)
     def _on_scene_removed(self, scene: SceneRow) -> None:
-        self.api.timeline.clear_notches(scene.notch_id, update=True)
+        self.api.timeline.clear_notches(self, group=scene.notch_id, update=True)
 
     @Slot()
     def _persist_scenes(self) -> None:
@@ -928,20 +926,36 @@ class SceningPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
 
     @Slot(object)
     def _refresh_scene_on_timeline(self, scene: SceneRow, *, update: bool = True) -> None:
-        self.api.timeline.clear_notches(scene.notch_id, update=False)
+        self.api.timeline.clear_notches(self, group=scene.notch_id, update=False)
 
         if scene.display and (not scene.checked_outputs or self.api.current_voutput.vs_index in scene.checked_outputs):
             for r in scene.ranges:
-                self.api.timeline.add_notch(scene.notch_id, [r.to_tuple()], scene.color, r.label, r.id, update=False)
+                self.api.timeline.add_notch(
+                    self,
+                    [r.to_tuple()],
+                    scene.color,
+                    r.label,
+                    r.id,
+                    group=scene.notch_id,
+                    update=False,
+                )
 
         if update:
             self.api.timeline.update()
 
     @Slot(object, object)
     def _refresh_range_on_timeline(self, r: RangeFrame | RangeTime, scene: SceneRow, *, update: bool = True) -> None:
-        self.api.timeline.discard_notch(scene.notch_id, [r.to_tuple()], r.id, update=False)
+        self.api.timeline.discard_notch(self, [r.to_tuple()], r.id, group=scene.notch_id, update=False)
         if scene.display and (not scene.checked_outputs or self.api.current_voutput.vs_index in scene.checked_outputs):
-            self.api.timeline.add_notch(scene.notch_id, [r.to_tuple()], scene.color, r.label, r.id, update=False)
+            self.api.timeline.add_notch(
+                self,
+                [r.to_tuple()],
+                scene.color,
+                r.label,
+                r.id,
+                group=scene.notch_id,
+                update=False,
+            )
 
         if update:
             self.api.timeline.update()

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import weakref
+from collections import Counter
 from collections.abc import Callable
 from copy import deepcopy
 from itertools import zip_longest
@@ -7,7 +9,6 @@ from logging import getLogger
 from pathlib import Path
 from types import get_original_bases
 from typing import TYPE_CHECKING, Any, ClassVar, Protocol, get_args, get_origin, override
-from weakref import ref
 
 from pydantic import BaseModel
 from PySide6.QtCore import QObject, Qt, Slot
@@ -33,6 +34,37 @@ logger = getLogger(__name__)
 class _PluginLike(Protocol):
     identifier: ClassVar[str]
     api: PluginAPI
+
+
+class _PluginKeyRegistry:
+    def __init__(self) -> None:
+        self._prefixes: weakref.WeakKeyDictionary[_PluginLike, str] = weakref.WeakKeyDictionary()
+        self._owners: dict[str, weakref.ReferenceType[_PluginLike]] = {}
+        self._counters = Counter[str]()
+
+    def prefix(self, plugin: _PluginLike) -> str:
+        if (prefix := self._prefixes.get(plugin)) is not None:
+            return prefix
+
+        n = self._counters.get(plugin.identifier, 0) + 1
+        self._counters[plugin.identifier] = n
+        self._prefixes[plugin] = prefix = f"{plugin.identifier}#{n}"
+        self._owners[prefix] = weakref.ref(plugin)
+        return prefix
+
+    def key(self, plugin: _PluginLike, group: str = "") -> str:
+        """Return the storage key for the plugin instance's sub-group."""
+        prefix = self.prefix(plugin)
+        return f"{prefix}.{group}" if group else prefix
+
+    def resolve(self, key: str) -> tuple[_PluginLike | None, str]:
+        """Map a storage key back to its owning plugin instance and the plugin-relative sub-group."""
+        for prefix, owner in self._owners.items():
+            if key == prefix:
+                return owner(), ""
+            if key.startswith(f"{prefix}."):
+                return owner(), key[len(prefix) + 1 :]
+        return None, ""
 
 
 class _SettingsProxy[T: BaseModel]:
@@ -253,10 +285,10 @@ class _PlaybackProxy(QObject):
 class _ViewportCursorReset(QObject):
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
-        self._viewport: ref[QWidget] | None = None
+        self._viewport: weakref.ref[QWidget] | None = None
 
     def track(self, viewport: QWidget) -> None:
-        self._viewport = ref(viewport)
+        self._viewport = weakref.ref(viewport)
 
     @Slot()
     def reset(self) -> None:
