@@ -228,8 +228,8 @@ class RectSelectionOverlay(QGraphicsObject):
         self._image_rect = QRectF()
         self._selections: list[RectSelectionOverlay.Selection] = []
 
-        self._shade_color = self.DEFAULT_SHADE_COLOR
-        self._selection_color = self.DEFAULT_SELECTION_COLOR
+        self._shade_color = QColor(self.DEFAULT_SHADE_COLOR)
+        self._selection_color = QColor(self.DEFAULT_SELECTION_COLOR)
         self._selection_width = self.DEFAULT_SELECTION_WIDTH
 
     @property
