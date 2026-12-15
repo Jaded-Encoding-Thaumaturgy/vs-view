@@ -61,6 +61,9 @@ class LoginCredentialsInput(QWidget):
 class ColorPickerInput(QWidget):
     """Widget for selecting a color with a preview swatch and a hex entry."""
 
+    colorChanged = Signal(QColor)
+    """Emitted when the color actually changes, whether from the dialog, the hex entry, or the setter."""
+
     class Swatch(QLabel):
         """Swatch widget for displaying a color."""
 
@@ -76,7 +79,7 @@ class ColorPickerInput(QWidget):
             if event.button() == Qt.MouseButton.LeftButton:
                 self.clicked.emit()
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(self, parent: QWidget | None = None, *, show_hex: bool = True) -> None:
         super().__init__(parent)
 
         self.setLayout(layout := QHBoxLayout(self))
@@ -94,6 +97,8 @@ class ColorPickerInput(QWidget):
         self.hex_edit.editingFinished.connect(self._on_hex_edited)
 
         layout.addWidget(self.hex_edit)
+        if not show_hex:
+            self.hex_edit.hide()
 
         layout.addStretch()
 
@@ -107,8 +112,11 @@ class ColorPickerInput(QWidget):
     @color.setter
     def color(self, value: QColor) -> None:
         if value.isValid():
+            changed = value != self._color
             self._color = value
             self._update_ui()
+            if changed:
+                self.colorChanged.emit(value)
 
     def _update_ui(self) -> None:
         self.swatch.setStyleSheet(
@@ -121,8 +129,7 @@ class ColorPickerInput(QWidget):
     def _on_hex_edited(self) -> None:
         text = self.hex_edit.text()
         if QColor.isValidColorName(text):
-            self._color = QColor(text)
-            self._update_ui()
+            self.color = QColor(text)
         else:
             self._update_ui()  # Revert to current color if invalid
 
