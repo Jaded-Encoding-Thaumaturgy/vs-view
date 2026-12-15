@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (
 from vsview.api import (
     ActionDefinition,
     Checkbox,
+    ColorGenerator,
     Dropdown,
     FilePicker,
     Frame,
@@ -68,7 +69,7 @@ from .ui import (
     SceneTableModel,
     confirm_scene_removal,
 )
-from .utils import ColorGenerator, color_from_name, monkey_patch_parser
+from .utils import color_from_name, monkey_patch_parser
 from .worker import FFV1_ARGS, H264_ARGS, ExportQueueManager
 
 logger = getLogger(__name__)

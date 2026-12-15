@@ -51,7 +51,7 @@ from ..app.settings.widgets import (
     LoginCredentialsInput,
     PathListEditWidget,
 )
-from ..app.utils import ObjectType, QObjectCounter, QObjectSet, cache_clip, path_to_hash
+from ..app.utils import ColorGenerator, ObjectType, QObjectCounter, QObjectSet, cache_clip, path_to_hash
 from ..app.views import NotificationSeverity, OutputInfo
 from ..app.views.components import (
     AbstractTableModel,
@@ -112,6 +112,7 @@ __all__ = [
     "BlockerRefusedError",
     "CallbackHandle",
     "Checkbox",
+    "ColorGenerator",
     "ColorPicker",
     "ColorPickerInput",
     "Context",

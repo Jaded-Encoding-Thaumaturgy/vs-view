@@ -28,13 +28,15 @@ from inspect import ismethod
 from logging import DEBUG, getLogger
 from operator import attrgetter
 from pathlib import Path
+from random import random
 from types import get_original_bases
-from typing import TYPE_CHECKING, Any, BinaryIO, Literal, Self, get_origin, overload, override
+from typing import TYPE_CHECKING, Any, BinaryIO, Final, Literal, Self, get_origin, overload, override
 from uuid import uuid4
 
 import vapoursynth as vs
 from jetpytools import inject_self
 from PySide6.QtCore import QObject, Qt, QThread, QTimer, SignalInstance
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QApplication
 from shiboken6 import Shiboken
 
@@ -794,6 +796,37 @@ class WorkTracker(AbstractContextManager[None]):
     def decrement(self) -> None:
         with self._lock:
             self._count -= 1
+
+
+class ColorGenerator:
+    """Thread-safe generator yielding visually distinct QColors via golden-ratio hue steps."""
+
+    GOLDEN_RATIO_CONJUGATE: Final = 0.618033988749895
+
+    __slots__ = ("_alpha", "_hue", "_lock", "_saturation", "_value")
+
+    def __init__(
+        self,
+        hue: float | None = None,
+        saturation: float = 0.5,
+        value: float = 0.55,
+        alpha: float = 1.0,
+    ) -> None:
+        self._hue = random() if hue is None else hue
+        self._saturation = saturation
+        self._value = value
+        self._alpha = alpha
+        self._lock = threading.Lock()
+
+    def next_color(self) -> QColor:
+        with self._lock:
+            hue = self._hue
+            self._hue = (hue + self.GOLDEN_RATIO_CONJUGATE) % 1.0
+        return QColor.fromHsvF(hue, self._saturation, self._value, self._alpha)
+
+    def continue_from(self, color: QColor) -> None:
+        with self._lock:
+            self._hue = (color.hueF() + self.GOLDEN_RATIO_CONJUGATE) % 1.0
 
 
 def deepmerge(source: Mapping[Any, Any], destination: dict[Any, Any]) -> dict[Any, Any]:
