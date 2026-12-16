@@ -459,15 +459,15 @@ class PluginWorkspaceController(QObject):
                 with self._isolated("on_view_mouse_released", plugin.identifier):
                     plugin.on_view_mouse_released(event)
 
-    @Slot(str, QRect)
-    def on_view_rect_selection_changed(self, identifier: str, rect: QRect) -> None:
+    @Slot(str, QRect, bool)
+    def on_view_rect_selection_changed(self, identifier: str, rect: QRect, from_user: bool) -> None:
         from .api import WidgetPluginBase
 
         plugin, group = self.plugin_keys.resolve(identifier)
         if not isinstance(plugin, WidgetPluginBase):
             return
 
-        if plugin in self.rect_selection_changed_subscribers and self._is_truly_visible(plugin):
+        if from_user and plugin in self.rect_selection_changed_subscribers and self._is_truly_visible(plugin):
             with self._isolated("on_view_rect_selection_changed", plugin.identifier):
                 plugin.on_view_rect_selection_changed(group, rect)
 

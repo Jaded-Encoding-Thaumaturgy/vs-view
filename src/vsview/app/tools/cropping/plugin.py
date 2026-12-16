@@ -220,6 +220,7 @@ class RegionSelectorPlugin(WidgetPluginBase[GlobalSettings], IconReloadMixin):
     @Slot()
     def clear_selection(self) -> None:
         self.api.current_view.clear_rect_selections(self)
+        self._apply_view_selection(QRect())
 
     @Slot(bool)
     def on_region_toggled(self, checked: bool) -> None:
@@ -268,7 +269,6 @@ class RegionSelectorPlugin(WidgetPluginBase[GlobalSettings], IconReloadMixin):
 
         if (rect != snapped_rect) or force:
             self.api.current_view.add_rect_selection(self, snapped_rect, **self._rect_selection_config())
-            return
 
         self.crop_rect = snapped_rect
         self._update_fields()

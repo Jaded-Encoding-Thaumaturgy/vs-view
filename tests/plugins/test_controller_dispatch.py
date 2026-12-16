@@ -226,19 +226,23 @@ def test_rect_selection_hooks_reach_only_the_owning_plugin(
     visible, hidden = plugins.visible, plugins.hidden
 
     key = controller.plugin_keys.key(visible, "crop")
-    controller.on_view_rect_selection_changed(key, QRect(1, 2, 3, 4))
+    controller.on_view_rect_selection_changed(key, QRect(1, 2, 3, 4), True)
     controller.on_view_rect_selection_finished(key, QRect(1, 2, 3, 4))
 
     rect = QRect(1, 2, 3, 4)
     expected = [f"rect changed 'crop' {rect}", f"rect finished 'crop' {rect}"]
     assert visible.events == expected
 
+    # Programmatic changes (from_user=False) are not forwarded to the plugin's hooks
+    controller.on_view_rect_selection_changed(key, QRect(5, 5, 1, 1), False)
+    assert visible.events == expected
+
     # A rect owned by another plugin does not reach the visible one (owner-only dispatch)
-    controller.on_view_rect_selection_changed(controller.plugin_keys.key(hidden, "x"), QRect(9, 9, 1, 1))
+    controller.on_view_rect_selection_changed(controller.plugin_keys.key(hidden, "x"), QRect(9, 9, 1, 1), True)
     assert visible.events == expected
 
     # Keys without a registered owner are dropped entirely
-    controller.on_view_rect_selection_changed("no_such_plugin", QRect())
+    controller.on_view_rect_selection_changed("no_such_plugin", QRect(), True)
     assert hidden.events == []
 
 

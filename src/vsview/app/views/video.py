@@ -5,8 +5,9 @@ Graphics view widget for displaying video frames.
 from __future__ import annotations
 
 import math
+from collections import defaultdict
 from collections.abc import Hashable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Flag, auto
 from logging import getLogger
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, NamedTuple, override
@@ -172,7 +173,7 @@ class RectSelectionDragState:
     origin: tuple[float, float]
     initial_rect: QRect
     restore_rect: QRect
-    target: tuple[str, Hashable]
+    target: _KeyId
     handle: RectSelectionHandle | None = None
     did_update: bool = False
 
@@ -189,6 +190,7 @@ class RectSelection:
     rect: QRect
     color: QColor | None = None
     width: int | None = None
+    shade: bool = True
 
     @override
     def __hash__(self) -> int:
@@ -366,7 +368,7 @@ class BaseGraphicsView(QGraphicsView):
 
     displayTransformChanged = Signal(QTransform)
     contextMenuRequested = Signal(QContextMenuEvent)
-    rectSelectionChanged = Signal(str, QRect)  # identifier, rect (empty rect = removed)
+    rectSelectionChanged = Signal(str, QRect, bool)  # identifier, rect (empty rect = removed), from_user
     rectSelectionFinished = Signal(str, QRect)  # identifier, rect
 
     @copy_signature(QGraphicsView.__init__)
@@ -403,10 +405,9 @@ class BaseGraphicsView(QGraphicsView):
         self.pixmap_item.setTransformationMode(Qt.TransformationMode.FastTransformation)
         self.setScene(self.graphics_scene)
 
-        self._rect_selections = dict[str, dict[Hashable, RectSelection]]()
-        # Last style seen per (identifier, id), so a selection re-created after removal
-        self._selection_styles = dict[tuple[str, Hashable], tuple[QColor | None, int | None]]()
-        self._editable_selection: tuple[str, Hashable] | None = None
+        self._rect_selections = defaultdict[str, dict[Hashable, RectSelection]](dict)
+        self._selection_styles = dict[_KeyId, tuple[QColor | None, int | None, bool]]()
+        self._editable_selection: _KeyId | None = None
         self._rect_selection_drag: RectSelectionDragState | None = None
         self._init_rect_selection_overlay()
 
@@ -511,7 +512,7 @@ class BaseGraphicsView(QGraphicsView):
         }
 
     @property
-    def editable_rect_selection(self) -> tuple[str, Hashable] | None:
+    def editable_rect_selection(self) -> _KeyId | None:
         """
         Return the `(identifier, rect_id)` of the rect selection currently enabled for mouse editing, or None.
         Only one rect selection can be enabled at a time.
@@ -754,6 +755,8 @@ class BaseGraphicsView(QGraphicsView):
         self.update()
 
     def update_scene_rect(self) -> None:
+        if not Shiboken.isValid(self.pixmap_item):
+            return
         self.setSceneRect(self.pixmap_item.mapRectToScene(self.pixmap_item.boundingRect()))
         self.viewport().updateGeometry()
         self._update_rect_selection_overlay()
@@ -820,6 +823,7 @@ class BaseGraphicsView(QGraphicsView):
         rect_id: Hashable | None = None,
         editable: bool = False,
         finished: bool = False,
+        shade: bool = True,
     ) -> Hashable:
         """
         Add (or replace) a rect selection overlay in source image pixel coordinates.
@@ -835,30 +839,31 @@ class BaseGraphicsView(QGraphicsView):
             editable: If True, make this selection the one enabled for mouse editing.
                 Only one selection can be enabled at a time.
             finished: If True, emits rectSelectionFinished signal as well.
+            shade: If True, darken the image area outside the selection.
 
         Returns:
             The ID of the selection, to pass to `discard_rect_selection` and `set_rect_selection_editable`.
         """
-        normalized = self._normalize_rect_selection(rect)
-        sel_id = rect_id if rect_id is not None else self._default_selection_id(identifier, normalized)
+        nrect = self._normalize_rect_selection(rect)
+        sel_id = rect_id if rect_id is not None else self._default_selection_id(identifier, nrect)
+        keyid = _KeyId(identifier, sel_id)
 
         if editable:
-            self._editable_selection = (identifier, sel_id)
+            self._editable_selection = keyid
 
-        if normalized.isEmpty():
-            if self._remove_selection(identifier, sel_id):
-                self._after_selection_mutated(identifier, QRect(), emit_changed=True, emit_finished=finished)
+        if nrect.isEmpty():
+            if self._remove_selection(*keyid):
+                self._after_selection_mutated(
+                    identifier, QRect(), emit_changed=True, emit_finished=finished, from_user=False
+                )
         else:
             color_value = QColor(color) if color is not None else None
-            width_value = max(width, 1) if width is not None else None
-            self._rect_selections.setdefault(identifier, {})[sel_id] = RectSelection(
-                sel_id,
-                rect=normalized,
-                color=color_value,
-                width=width_value,
+            width_value = max(width, 0) if width is not None else None
+            self._rect_selections[identifier][sel_id] = RectSelection(sel_id, nrect, color_value, width_value, shade)
+            self._selection_styles[keyid] = (color_value, width_value, shade)
+            self._after_selection_mutated(
+                identifier, QRect(nrect), emit_changed=True, emit_finished=finished, from_user=False
             )
-            self._selection_styles[identifier, sel_id] = (color_value, width_value)
-            self._after_selection_mutated(identifier, QRect(normalized), emit_changed=True, emit_finished=finished)
 
         return sel_id
 
@@ -873,9 +878,10 @@ class BaseGraphicsView(QGraphicsView):
             rect_id: The ID returned by `add_rect_selection`.
             editable: Whether to enable mouse editing of this selection.
         """
+        keyid = _KeyId(identifier, rect_id)
         if editable:
-            self._editable_selection = (identifier, rect_id)
-        elif self._editable_selection == (identifier, rect_id):
+            self._editable_selection = keyid
+        elif self._editable_selection == keyid:
             self._editable_selection = None
             self._rect_selection_drag = None
 
@@ -898,7 +904,7 @@ class BaseGraphicsView(QGraphicsView):
         )
 
         if self._remove_selection(identifier, sel_id):
-            self._after_selection_mutated(identifier, QRect(), emit_changed=True, emit_finished=False)
+            self._after_selection_mutated(identifier, QRect(), emit_changed=True, emit_finished=False, from_user=False)
 
     def clear_rect_selections(self, identifier: str | Iterable[str]) -> None:
         """
@@ -909,7 +915,7 @@ class BaseGraphicsView(QGraphicsView):
         """
         for ident in to_arr(identifier):
             if self._rect_selections.pop(ident, None):
-                self._after_selection_mutated(ident, QRect(), emit_changed=True, emit_finished=False)
+                self._after_selection_mutated(ident, QRect(), emit_changed=True, emit_finished=False, from_user=False)
 
     def _sync_hdr_transform(self) -> None:
         if not self._hdr_enabled or not self._hdr_viewport:
@@ -946,6 +952,8 @@ class BaseGraphicsView(QGraphicsView):
         self._update_sar_transform()
 
     def _update_sar_transform(self) -> None:
+        if not Shiboken.isValid(self.pixmap_item):
+            return
         scale = self._sar if self._sar_applied else 1.0
         transform = QTransform().scale(scale, 1.0)
 
@@ -961,6 +969,8 @@ class BaseGraphicsView(QGraphicsView):
         self._update_rect_selection_overlay()
 
     def _update_rect_selection_overlay(self) -> None:
+        if not Shiboken.isValid(self.pixmap_item) or not Shiboken.isValid(self._rect_selection_overlay):
+            return
         self._rect_selection_overlay.image_rect = self.pixmap_item.boundingRect()
 
         # Convert image rects to item rects
@@ -1018,20 +1028,23 @@ class BaseGraphicsView(QGraphicsView):
             self._remove_selection(identifier, sel_id)
             changed_rect = QRect()
         else:
+            keyid = _KeyId(identifier, sel_id)
             if existing is not None:
-                color, width = existing.color, existing.width
+                color, width, shade = existing.color, existing.width, existing.shade
+                self._rect_selections[identifier][sel_id] = replace(existing, rect=QRect(rect))
             else:
-                color, width = self._selection_styles.get((identifier, sel_id), (None, None))
-            self._rect_selections.setdefault(identifier, {})[sel_id] = RectSelection(
-                id=sel_id,
-                rect=QRect(rect),
-                color=color,
-                width=width,
-            )
-            self._selection_styles[identifier, sel_id] = (color, width)
+                color, width, shade = self._selection_styles.get(keyid, (None, None, True))
+                self._rect_selections[identifier][sel_id] = RectSelection(sel_id, QRect(rect), color, width, shade)
+            self._selection_styles[keyid] = (color, width, shade)
             changed_rect = QRect(rect)
 
-        self._after_selection_mutated(identifier, changed_rect, emit_changed=emit_changed, emit_finished=emit_finished)
+        self._after_selection_mutated(
+            identifier,
+            changed_rect,
+            emit_changed=emit_changed,
+            emit_finished=emit_finished,
+            from_user=True,
+        )
 
     def _remove_selection(self, identifier: str, sel_id: Hashable) -> bool:
         if (group := self._rect_selections.get(identifier)) is None or sel_id not in group:
@@ -1043,11 +1056,18 @@ class BaseGraphicsView(QGraphicsView):
 
         return True
 
-    def _after_selection_mutated(self, identifier: str, rect: QRect, emit_changed: bool, emit_finished: bool) -> None:
+    def _after_selection_mutated(
+        self,
+        identifier: str,
+        rect: QRect,
+        emit_changed: bool,
+        emit_finished: bool,
+        from_user: bool,
+    ) -> None:
         self._update_rect_selection_overlay()
 
         if emit_changed:
-            self.rectSelectionChanged.emit(identifier, rect)
+            self.rectSelectionChanged.emit(identifier, rect, from_user)
         if emit_finished:
             self.rectSelectionFinished.emit(identifier, rect)
 
@@ -1056,7 +1076,7 @@ class BaseGraphicsView(QGraphicsView):
         Clamp a rect to image bounds.
         Return an empty QRect if the result is degenerate.
         """
-        if rect.isEmpty() or (pixmap := self.pixmap_item.pixmap()).isNull():
+        if rect.isEmpty() or not Shiboken.isValid(self.pixmap_item) or (pixmap := self.pixmap_item.pixmap()).isNull():
             return QRect()
 
         image_w, image_h = pixmap.width(), pixmap.height()
@@ -1072,12 +1092,18 @@ class BaseGraphicsView(QGraphicsView):
 
     @property
     def _image_rect(self) -> QRectF:
+        if not Shiboken.isValid(self.pixmap_item):
+            return QRectF()
         pixmap = self.pixmap_item.pixmap()
         return QRectF(0.0, 0.0, pixmap.width(), pixmap.height())
 
     @property
     def _image_scale_factors(self) -> tuple[float, float]:
-        if (pixmap := self.pixmap_item.pixmap()).isNull() or (bounds := self.pixmap_item.boundingRect()).isEmpty():
+        if (
+            not Shiboken.isValid(self.pixmap_item)
+            or (pixmap := self.pixmap_item.pixmap()).isNull()
+            or (bounds := self.pixmap_item.boundingRect()).isEmpty()
+        ):
             return 1.0, 1.0
 
         return pixmap.width() / bounds.width(), pixmap.height() / bounds.height()
@@ -1126,7 +1152,7 @@ class BaseGraphicsView(QGraphicsView):
         return None
 
     def _update_rect_selection_cursor(self, pos: QPoint | QPointF | None = None) -> None:
-        if self._editable_selection is None:
+        if self._editable_selection is None or not Shiboken.isValid(self.pixmap_item):
             self.viewport().setCursor(Qt.CursorShape.OpenHandCursor)
             return
 
@@ -1151,6 +1177,7 @@ class BaseGraphicsView(QGraphicsView):
     def _start_rect_selection_drag(self, event: QMouseEvent) -> bool:
         if (
             self._editable_selection is None
+            or not Shiboken.isValid(self.pixmap_item)
             or self.pixmap_item.pixmap().isNull()
             or event.button() != Qt.MouseButton.LeftButton
         ):
@@ -1504,3 +1531,8 @@ class GraphicsView(BaseGraphicsView):
             buttons,
             QApplication.keyboardModifiers(),
         )
+
+
+class _KeyId(NamedTuple):
+    identifier: str
+    id: Hashable

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 import vapoursynth as vs
@@ -23,7 +23,7 @@ from vsview.app.tools.frameprops.plugin import FramePropPreviewGraphicsView, Fra
 from vsview.app.views.notifications import Notification
 
 if TYPE_CHECKING:
-    from tests.harness import HarnessPluginController
+    from tests.harness import HarnessGraphicsViewProxy, HarnessPluginController
 
 pytestmark = [pytest.mark.unit, pytest.mark.qt, pytest.mark.vpy("no-core")]
 
@@ -49,8 +49,10 @@ def plugin_controller(
 
 # RegionSelectorPlugin Tests
 def _set_crop_rect(plugin: RegionSelectorPlugin, rect: QRect, *, finished: bool = False) -> None:
-    plugin.api.current_view.add_rect_selection(
-        plugin, rect, rect_id=RegionSelectorPlugin.RECT_SELECTION_ID, finished=finished
+    # Simulates the user editing the crop rect in the view, so the harness notifies the hook
+    view = cast("HarnessGraphicsViewProxy", plugin.api.current_view)
+    view.add_rect_selection(
+        plugin, rect, rect_id=RegionSelectorPlugin.RECT_SELECTION_ID, finished=finished, from_user=True
     )
 
 

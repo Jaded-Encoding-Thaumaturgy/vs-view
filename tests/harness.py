@@ -135,6 +135,7 @@ class HarnessGraphicsViewProxy:
         rect_id: Hashable | None = None,
         editable: bool = False,
         finished: bool = False,
+        from_user: bool = False,
     ) -> Hashable:
         key = self._key(plugin, group)
         sel_id = (
@@ -143,10 +144,10 @@ class HarnessGraphicsViewProxy:
         if editable:
             self._editable_selection = (key, sel_id)
         if rect.isEmpty():
-            self._remove_selection(key, sel_id, finished=finished)
+            self._remove_selection(key, sel_id, finished=finished, from_user=from_user)
         else:
             self._rect_selections.setdefault(key, {})[sel_id] = QRect(rect)
-            self._notify(key, QRect(rect), finished=finished)
+            self._notify(key, QRect(rect), finished=finished, from_user=from_user)
         return sel_id
 
     def set_rect_selection_editable(
@@ -159,15 +160,21 @@ class HarnessGraphicsViewProxy:
             self._editable_selection = None
 
     def discard_rect_selection(
-        self, plugin: _PluginLike, rect: QRect, rect_id: Hashable | None = None, *, group: str = ""
+        self,
+        plugin: _PluginLike,
+        rect: QRect,
+        rect_id: Hashable | None = None,
+        *,
+        group: str = "",
+        from_user: bool = False,
     ) -> None:
         key = self._key(plugin, group)
         sel_id = (
             rect_id if rect_id is not None else complex_hash.hash(key, rect.x(), rect.y(), rect.width(), rect.height())
         )
-        self._remove_selection(key, sel_id)
+        self._remove_selection(key, sel_id, from_user=from_user)
 
-    def clear_rect_selections(self, plugin: _PluginLike, *, group: str | None = None) -> None:
+    def clear_rect_selections(self, plugin: _PluginLike, *, group: str | None = None, from_user: bool = False) -> None:
         if group is not None:
             keys = [self._key(plugin, group)]
         else:
@@ -175,15 +182,15 @@ class HarnessGraphicsViewProxy:
             keys = [k for k in self._rect_selections if k == prefix or k.startswith(f"{prefix}.")]
         for key in keys:
             if self._rect_selections.pop(key, None):
-                self._notify(key, QRect(), finished=False)
+                self._notify(key, QRect(), finished=False, from_user=from_user)
 
-    def _remove_selection(self, key: str, sel_id: Hashable, *, finished: bool = False) -> None:
+    def _remove_selection(self, key: str, sel_id: Hashable, *, finished: bool = False, from_user: bool = False) -> None:
         if (group := self._rect_selections.get(key)) is not None and group.pop(sel_id, None) is not None:
             if not group:
                 self._rect_selections.pop(key, None)
-            self._notify(key, QRect(), finished=finished)
+            self._notify(key, QRect(), finished=finished, from_user=from_user)
 
-    def _notify(self, key: str, rect: QRect, *, finished: bool) -> None:
+    def _notify(self, key: str, rect: QRect, *, finished: bool, from_user: bool) -> None:
         # Owner-only dispatch, mirroring the real controller: the key is namespaced with the
         # owning plugin instance's prefix, so only that plugin's hooks are called.
         if self._harness is None:
@@ -191,7 +198,8 @@ class HarnessGraphicsViewProxy:
         plugin, group = self._harness.plugin_keys.resolve(key)
         if not isinstance(plugin, WidgetPluginBase):
             return
-        plugin.on_view_rect_selection_changed(group, rect)
+        if from_user:
+            plugin.on_view_rect_selection_changed(group, rect)
         if finished:
             plugin.on_view_rect_selection_finished(group, rect)
 

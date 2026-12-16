@@ -336,8 +336,8 @@ def test_create_tabs_signal_forwarding(
 
     sel_rect = QRect(0, 0, 20, 20)
     sel_group = "some_plugin"
-    view.rectSelectionChanged.emit(sel_group, sel_rect)
-    plugin_controller.on_view_rect_selection_changed.assert_called_once_with(sel_group, sel_rect)  # pyrefly: ignore[missing-attribute]
+    view.rectSelectionChanged.emit(sel_group, sel_rect, True)
+    plugin_controller.on_view_rect_selection_changed.assert_called_once_with(sel_group, sel_rect, True)  # pyrefly: ignore[missing-attribute]
 
     view.rectSelectionFinished.emit(sel_group, sel_rect)
     plugin_controller.on_view_rect_selection_finished.assert_called_once_with(sel_group, sel_rect)  # pyrefly: ignore[missing-attribute]

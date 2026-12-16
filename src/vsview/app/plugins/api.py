@@ -1082,7 +1082,9 @@ class WidgetPluginBase(_PluginBase[TGlobalSettings, TLocalSettings], QWidget, me
 
     def on_view_rect_selection_changed(self, group: str, rect: QRect) -> None:
         """
-        Called when one of this plugin's rect selection overlays is added, altered or removed.
+        Called when the user alters one of this plugin's rect selection overlays in the view (mouse drag).
+
+        Changes made programmatically through the view API do not trigger this hook.
 
         Execution Thread: **Main**.
 

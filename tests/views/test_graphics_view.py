@@ -622,10 +622,10 @@ def test_rect_selection_normalization_and_clipping(qtbot: QtBot) -> None:
     view.set_rect_selection_editable(SEL_GROUP, SEL_ID, True)
     qtbot.waitUntil(view.isVisible, timeout=2000)
 
-    # Partial top-left overlap gets clipped to (0, 0)
+    # Partial top-left overlap gets clipped to (0, 0); programmatic calls report from_user=False
     with qtbot.waitSignal(view.rectSelectionChanged) as blocker:
         view.add_rect_selection(SEL_GROUP, QRect(-20, -10, 50, 40), rect_id=SEL_ID)
-    assert blocker.args == [SEL_GROUP, QRect(0, 0, 30, 30)]
+    assert blocker.args == [SEL_GROUP, QRect(0, 0, 30, 30), False]
     assert _first_rect(view) == QRect(0, 0, 30, 30)
 
     # Partial bottom-right overlap gets clamped to image width/height
@@ -771,19 +771,23 @@ def test_discard_and_clear_rect_selections(qtbot: QtBot) -> None:
 def test_named_rect_selections_emit_identifier_signals_and_survive_reset_scene(qtbot: QtBot) -> None:
     view = _make_rect_view(qtbot)
 
-    emitted = list[tuple[str, QRect]]()
-    view.rectSelectionChanged.connect(lambda identifier, rect: emitted.append((identifier, rect)))
+    emitted = list[tuple[str, QRect, bool]]()
+    view.rectSelectionChanged.connect(lambda identifier, rect, from_user: emitted.append((identifier, rect, from_user)))
 
     with qtbot.waitSignal(view.rectSelectionChanged) as blocker:
         sel_id = view.add_rect_selection("group_a", QRect(5, 5, 10, 10))
-    assert blocker.args == ["group_a", QRect(5, 5, 10, 10)]
+    assert blocker.args == ["group_a", QRect(5, 5, 10, 10), False]
 
     with qtbot.waitSignal(view.rectSelectionChanged) as blocker:
         view.discard_rect_selection("group_a", QRect(5, 5, 10, 10), rect_id=sel_id)
-    assert blocker.args == ["group_a", QRect()]
+    assert blocker.args == ["group_a", QRect(), False]
 
     view.add_rect_selection("group_a", QRect(5, 5, 10, 10), rect_id=sel_id)
-    assert emitted == [("group_a", QRect(5, 5, 10, 10)), ("group_a", QRect()), ("group_a", QRect(5, 5, 10, 10))]
+    assert emitted == [
+        ("group_a", QRect(5, 5, 10, 10), False),
+        ("group_a", QRect(), False),
+        ("group_a", QRect(5, 5, 10, 10), False),
+    ]
 
     view.reset_scene()
     assert view.rect_selections == {"group_a": [QRect(5, 5, 10, 10)]}
@@ -794,6 +798,9 @@ def test_any_named_rect_can_be_dragged_when_enabled(qtbot: QtBot) -> None:
 
     sel_id = view.add_rect_selection("plugin", QRect(10, 10, 20, 20), rect_id="r1", editable=True)
     assert view.editable_rect_selection == ("plugin", sel_id)
+
+    changed = list[tuple[str, QRect, bool]]()
+    view.rectSelectionChanged.connect(lambda identifier, rect, from_user: changed.append((identifier, rect, from_user)))
 
     # Drag inside the plugin rect moves it, and the signals carry the plugin's identifier
     start = _view_pos_for_image_point(view, QPointF(15, 15)).toPoint()
@@ -806,6 +813,10 @@ def test_any_named_rect_can_be_dragged_when_enabled(qtbot: QtBot) -> None:
 
     assert blocker.args == ["plugin", QRect(20, 20, 20, 20)]
     assert view.rect_selections == {"plugin": [QRect(20, 20, 20, 20)]}
+    # Mouse-drag edits are reported with from_user=True
+    assert changed
+    assert all(from_user for _, _, from_user in changed)
+    assert changed[-1] == ("plugin", QRect(20, 20, 20, 20), True)
 
 
 def test_enabled_rect_can_be_created_by_drag_in_any_group(qtbot: QtBot) -> None:
