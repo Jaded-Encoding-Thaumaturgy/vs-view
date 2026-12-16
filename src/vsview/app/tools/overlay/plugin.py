@@ -79,8 +79,6 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
     PROGRESS_INTERVAL_MS = 16
     PROGRESS_LOOP_MS = 1200
 
-    PENDING_OPACITY_FACTOR = 0.35
-
     def __init__(self, parent: QWidget, api: PluginAPI) -> None:
         super().__init__(parent, api)
         IconReloadMixin.__init__(self)
@@ -306,8 +304,7 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
 
     def _push_overlay_now(self, layer: OverlayLayer) -> None:
         if layer.image is not None and not layer.rect.isEmpty():
-            opacity = layer.opacity * (self.PENDING_OPACITY_FACTOR if layer.pending else 1.0)
-            self.api.current_view.set_overlay_layer(self, layer.id, layer.image, layer.rect, opacity, layer.group)
+            self.api.current_view.set_overlay_layer(self, layer.id, layer.image, layer.rect, layer.opacity, layer.group)
 
     def _remove_overlay_now(self, layer: OverlayLayer) -> None:
         self.api.current_view.remove_overlay_layer(self, layer.id, group=layer.group)
