@@ -3,6 +3,9 @@
 # flake8: noqa
 # fmt: off
 # isort: skip_file
+# pyrefly: ignore-errors
+# ty: ignore
+# type: ignore
 
 from collections.abc import Buffer, Callable, Iterable, Iterator, Mapping, MutableMapping
 from concurrent.futures import Future
@@ -187,7 +190,7 @@ class _VSCallback_std_FrameEval_eval_2(Protocol):
 class _VSCallback_std_FrameEval_eval_3(Protocol):
     def __call__(self, *, n: int, f: VideoFrame | list[VideoFrame]) -> VideoNode: ...
 
-type _VSCallback_std_FrameEval_eval = (  # noqa: PYI047
+type _VSCallback_std_FrameEval_eval = (  # ruff: ignore[unused-private-type-alias]
     _VSCallback_std_FrameEval_eval_0
     | _VSCallback_std_FrameEval_eval_1
     | _VSCallback_std_FrameEval_eval_2
@@ -200,7 +203,7 @@ class _VSCallback_std_Lut_function_0(Protocol):
 class _VSCallback_std_Lut_function_1(Protocol):
     def __call__(self, *, x: float) -> _FloatLike: ...
 
-type _VSCallback_std_Lut_function = _VSCallback_std_Lut_function_0 | _VSCallback_std_Lut_function_1  # noqa: PYI047
+type _VSCallback_std_Lut_function = _VSCallback_std_Lut_function_0 | _VSCallback_std_Lut_function_1  # ruff: ignore[unused-private-type-alias]
 
 class _VSCallback_std_Lut2_function_0(Protocol):
     def __call__(self, *, x: int, y: int) -> _IntLike: ...
@@ -208,7 +211,7 @@ class _VSCallback_std_Lut2_function_0(Protocol):
 class _VSCallback_std_Lut2_function_1(Protocol):
     def __call__(self, *, x: float, y: float) -> _FloatLike: ...
 
-type _VSCallback_std_Lut2_function = _VSCallback_std_Lut2_function_0 | _VSCallback_std_Lut2_function_1  # noqa: PYI047
+type _VSCallback_std_Lut2_function = _VSCallback_std_Lut2_function_0 | _VSCallback_std_Lut2_function_1  # ruff: ignore[unused-private-type-alias]
 
 class _VSCallback_std_ModifyFrame_selector_0(Protocol):
     def __call__(self, *, n: int, f: VideoFrame) -> VideoFrame: ...
@@ -219,7 +222,7 @@ class _VSCallback_std_ModifyFrame_selector_1(Protocol):
 class _VSCallback_std_ModifyFrame_selector_2(Protocol):
     def __call__(self, *, n: int, f: VideoFrame | list[VideoFrame]) -> VideoFrame: ...
 
-type _VSCallback_std_ModifyFrame_selector = (  # noqa: PYI047
+type _VSCallback_std_ModifyFrame_selector = (  # ruff: ignore[unused-private-type-alias]
     _VSCallback_std_ModifyFrame_selector_0
     | _VSCallback_std_ModifyFrame_selector_1
     | _VSCallback_std_ModifyFrame_selector_2
@@ -322,11 +325,11 @@ class CoreTimings:
     @property
     def enabled(self) -> bool: ...
     @enabled.setter
-    def enabled(self, enabled: bool) -> bool: ...
+    def enabled(self, enabled: bool) -> None: ...
     @property
     def freed_nodes(self) -> bool: ...
     @freed_nodes.setter
-    def freed_nodes(self, value: Literal[0]) -> bool: ...
+    def freed_nodes(self, value: Literal[0]) -> None: ...
 
 # VapourSynth & plugin versioning
 
@@ -832,9 +835,9 @@ class FrameProps(MutableMapping[str, _PropValue]):
     @overload
     def setdefault(self, key: str, default: Literal[0] = 0, /) -> _PropValue | Literal[0]: ...
     @overload
-    def setdefault(self, key: str, default: _PropValueInputs, /) -> _PropValue: ...  # pyright: ignore[reportIncompatibleMethodOverride]
+    def setdefault(self, key: str, default: _PropValueInputs, /) -> _PropValue: ...
     def copy(self) -> dict[str, _PropValue]: ...
-    @overload  # type: ignore[override]
+    @overload
     def get(
         self,
         key: Literal[
@@ -892,7 +895,7 @@ class FrameProps(MutableMapping[str, _PropValue]):
     @overload
     def get(self, key: str, /) -> _PropValue | None: ...
     @overload
-    def get[T](self, key: str, default: T, /) -> _PropValue | T: ...  # pyright: ignore[reportIncompatibleMethodOverride]
+    def get[T](self, key: str, default: T, /) -> _PropValue | T: ...
 
 class FuncData:
     def __call__(self, **kwargs: Any) -> Any: ...
@@ -1572,9 +1575,9 @@ class _Wrapper_VideoNode_bound_trt_rtx_Model:
 class FramePtr: ...
 
 # These memoryview-likes don't exist at runtime.
-class _video_view(memoryview):  # type: ignore[misc]
-    def __getitem__(self, index: tuple[int, int]) -> float: ...  # type: ignore[override]
-    def __setitem__(self, index: tuple[int, int], other: float) -> None: ...  # type: ignore[override]
+class _video_view(memoryview):  # pyrefly: ignore[invalid-inheritance]  # ty: ignore[subclass-of-final-class]
+    def __getitem__(self, index: tuple[int, int]) -> float: ...
+    def __setitem__(self, index: tuple[int, int], other: float) -> None: ...
     @property
     def shape(self) -> tuple[int, int]: ...
     @property
@@ -1582,12 +1585,12 @@ class _video_view(memoryview):  # type: ignore[misc]
     @property
     def ndim(self) -> Literal[2]: ...
     @property
-    def obj(self) -> FramePtr: ...  # type: ignore[override]
-    def tolist(self) -> list[float]: ...  # type: ignore[override]
+    def obj(self) -> FramePtr: ...  # ty: ignore[incompatible-property-override]
+    def tolist(self) -> list[float]: ...
 
-class _audio_view(memoryview):  # type: ignore[misc]
-    def __getitem__(self, index: int) -> float: ...  # type: ignore[override]
-    def __setitem__(self, index: int, other: float) -> None: ...  # type: ignore[override]
+class _audio_view(memoryview):  # pyrefly: ignore[invalid-inheritance]  # ty: ignore[subclass-of-final-class]
+    def __getitem__(self, index: int) -> float: ...
+    def __setitem__(self, index: int, other: float) -> None: ...
     @property
     def shape(self) -> tuple[int]: ...
     @property
@@ -1595,8 +1598,8 @@ class _audio_view(memoryview):  # type: ignore[misc]
     @property
     def ndim(self) -> Literal[1]: ...
     @property
-    def obj(self) -> FramePtr: ...  # type: ignore[override]
-    def tolist(self) -> list[float]: ...  # type: ignore[override]
+    def obj(self) -> FramePtr: ...  # ty: ignore[incompatible-property-override]
+    def tolist(self) -> list[float]: ...
 
 class RawFrame:
     def __repr__(self) -> str: ...
@@ -1704,12 +1707,10 @@ class VideoNode(RawNode):
     fps_den: Final[int]
     fps: Final[Fraction]
     def get_frame(self, n: _IntLike) -> VideoFrame: ...
-    @overload  # type: ignore[override]
+    @overload
     def get_frame_async(self, n: _IntLike) -> Future[VideoFrame]: ...
     @overload
-    def get_frame_async(  # pyright: ignore[reportIncompatibleMethodOverride]
-        self, n: _IntLike, cb: Callable[[VideoFrame | None, Exception | None], None]
-    ) -> None: ...
+    def get_frame_async(self, n: _IntLike, cb: Callable[[VideoFrame | None, Exception | None], None]) -> None: ...
     def frames(
         self,
         prefetch: int | None = None,
@@ -1855,12 +1856,10 @@ class AudioNode(RawNode):
     @property
     def channels(self) -> ChannelLayout: ...
     def get_frame(self, n: _IntLike) -> AudioFrame: ...
-    @overload  # type: ignore[override]
+    @overload
     def get_frame_async(self, n: _IntLike) -> Future[AudioFrame]: ...
     @overload
-    def get_frame_async(  # pyright: ignore[reportIncompatibleMethodOverride]
-        self, n: _IntLike, cb: Callable[[AudioFrame | None, Exception | None], None]
-    ) -> None: ...
+    def get_frame_async(self, n: _IntLike, cb: Callable[[AudioFrame | None, Exception | None], None]) -> None: ...
     def frames(
         self,
         prefetch: int | None = None,
