@@ -100,6 +100,7 @@ class GraphicsViewProxy(_GraphicsViewProxy):
         rect_id: Hashable | None = None,
         editable: bool = False,
         finished: bool = False,
+        shade: bool = True,
     ) -> Hashable:
         """
         Add (or replace) a rect selection overlay of the given plugin on the current view,
@@ -120,6 +121,7 @@ class GraphicsViewProxy(_GraphicsViewProxy):
             editable: If True, make this selection the one enabled for mouse editing (create/move/resize).
                 Only one selection can be enabled at a time; enabling this one disables the previous.
             finished: If True, also triggers the `on_view_rect_selection_finished` hook.
+            shade: If True, darken the image area outside the selection.
 
         Returns:
             The ID of the selection, to pass to `discard_rect_selection` and `set_rect_selection_editable`.
@@ -134,6 +136,7 @@ class GraphicsViewProxy(_GraphicsViewProxy):
             rect_id=rect_id,
             editable=editable,
             finished=finished,
+            shade=shade,
         )
 
     def set_rect_selection_editable(
@@ -181,7 +184,7 @@ class GraphicsViewProxy(_GraphicsViewProxy):
         key = _get_controller(plugin.api).plugin_keys.key(plugin, group)
         self.__view.discard_rect_selection(key, rect, rect_id)
 
-    def clear_rect_selections(self, plugin: _PluginLike, *, group: str | None = None) -> None:
+    def clear_rect_selections(self, plugin: _PluginLike, group: str | None = None) -> None:
         """
         Clear rect selections owned by the given plugin.
 
@@ -198,6 +201,66 @@ class GraphicsViewProxy(_GraphicsViewProxy):
             prefix = registry.prefix(plugin)
             keys = [k for k in self.__view.rect_selections if k == prefix or k.startswith(f"{prefix}.")]
             self.__view.clear_rect_selections(keys)
+
+    def set_overlay_layer(
+        self,
+        plugin: _PluginLike,
+        layer_id: Hashable,
+        image: QImage | QPixmap,
+        rect: QRect,
+        opacity: float = 1.0,
+        group: str = "",
+    ) -> None:
+        """
+        Add (or replace) an overlay layer of the given plugin on the current view,
+        drawn on top of the current frame.
+
+        Must be called on the main GUI thread.
+
+        Args:
+            plugin: The plugin instance owning the layer.
+            layer_id: A hashable ID uniquely identifying this layer within the sub-group.
+            image: The overlay image. A null image removes the layer instead.
+            rect: The clipping rect in **source image pixel coordinates**, clamped to the image bounds.
+                An empty QRect removes the layer instead.
+            opacity: The layer opacity, clamped to [0, 1].
+            group: An optional sub-group name within the plugin's namespace.
+        """
+        key = _get_controller(plugin.api).plugin_keys.key(plugin, group)
+        pixmap = image if isinstance(image, QPixmap) else QPixmap.fromImage(image)
+        self.__view.set_overlay_layer(key, layer_id, pixmap, rect, opacity)
+
+    def remove_overlay_layer(self, plugin: _PluginLike, layer_id: Hashable, group: str = "") -> None:
+        """
+        Remove an overlay layer owned by the given plugin.
+
+        Must be called on the main GUI thread.
+
+        Args:
+            plugin: The plugin instance owning the layer.
+            layer_id: The ID supplied to `set_overlay_layer`.
+            group: The sub-group the layer belongs to.
+        """
+        key = _get_controller(plugin.api).plugin_keys.key(plugin, group)
+        self.__view.remove_overlay_layer(key, layer_id)
+
+    def clear_overlay_layers(self, plugin: _PluginLike, *, group: str | None = None) -> None:
+        """
+        Clear overlay layers owned by the given plugin.
+
+        Must be called on the main GUI thread.
+
+        Args:
+            plugin: The plugin instance owning the layers.
+            group: Clear only this sub-group, or all of the plugin's sub-groups when None.
+        """
+        registry = _get_controller(plugin.api).plugin_keys
+        if group is not None:
+            self.__view.clear_overlay_layers(registry.key(plugin, group))
+        else:
+            prefix = registry.prefix(plugin)
+            keys = [k for k in self.__view.overlay_layers if k == prefix or k.startswith(f"{prefix}.")]
+            self.__view.clear_overlay_layers(keys)
 
     class ViewportProxy(_ViewportProxy):
         """Proxy for a viewport."""

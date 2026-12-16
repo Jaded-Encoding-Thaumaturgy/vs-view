@@ -12,9 +12,9 @@ from typing import Any, ClassVar, Literal, override
 from unittest.mock import MagicMock
 from weakref import WeakSet
 
-from jetpytools import complex_hash
+from jetpytools import clamp, complex_hash
 from PySide6.QtCore import QObject, QPoint, QPointF, QRect, Qt, Signal
-from PySide6.QtGui import QAction, QCursor, QImage, QPixmap, QShortcut
+from PySide6.QtGui import QAction, QColor, QCursor, QImage, QPixmap, QShortcut
 from PySide6.QtWidgets import QWidget
 from pytestqt.qtbot import QtBot
 from vsengine import ManagedEnvironment
@@ -96,9 +96,14 @@ class HarnessViewportProxy:
 
 class HarnessGraphicsViewProxy:
     def __init__(self, harness: HarnessPluginController | None = None) -> None:
-        self.testing = HarnessTesting(self, ["_rect_selections", "_editable_selection"])
+        self.testing = HarnessTesting(
+            self,
+            ["_rect_selections", "_rect_selection_styles", "_editable_selection", "_overlay_layers"],
+        )
         self.viewport = HarnessViewportProxy()
         self._rect_selections: dict[str, dict[Hashable, QRect]] = {}
+        self._rect_selection_styles: dict[str, dict[Hashable, tuple[QColor | None, int | None, bool]]] = {}
+        self._overlay_layers: dict[str, dict[Hashable, tuple[QPixmap, QRect, float]]] = {}
         self._editable_selection: tuple[str, Hashable] | None = None
         self._harness = harness
         self._cursor_pos = QPointF(0.0, 0.0)
@@ -128,13 +133,13 @@ class HarnessGraphicsViewProxy:
         self,
         plugin: _PluginLike,
         rect: QRect,
-        *,
         group: str = "",
         color: object = None,
         width: int | None = None,
         rect_id: Hashable | None = None,
         editable: bool = False,
         finished: bool = False,
+        shade: bool = True,
         from_user: bool = False,
     ) -> Hashable:
         key = self._key(plugin, group)
@@ -147,11 +152,16 @@ class HarnessGraphicsViewProxy:
             self._remove_selection(key, sel_id, finished=finished, from_user=from_user)
         else:
             self._rect_selections.setdefault(key, {})[sel_id] = QRect(rect)
+            self._rect_selection_styles.setdefault(key, {})[sel_id] = (
+                QColor(color) if color is not None else None,
+                max(width, 0) if width is not None else None,
+                shade,
+            )
             self._notify(key, QRect(rect), finished=finished, from_user=from_user)
         return sel_id
 
     def set_rect_selection_editable(
-        self, plugin: _PluginLike, rect_id: Hashable, editable: bool, *, group: str = ""
+        self, plugin: _PluginLike, rect_id: Hashable, editable: bool, group: str = ""
     ) -> None:
         key = self._key(plugin, group)
         if editable:
@@ -164,7 +174,6 @@ class HarnessGraphicsViewProxy:
         plugin: _PluginLike,
         rect: QRect,
         rect_id: Hashable | None = None,
-        *,
         group: str = "",
         from_user: bool = False,
     ) -> None:
@@ -174,7 +183,7 @@ class HarnessGraphicsViewProxy:
         )
         self._remove_selection(key, sel_id, from_user=from_user)
 
-    def clear_rect_selections(self, plugin: _PluginLike, *, group: str | None = None, from_user: bool = False) -> None:
+    def clear_rect_selections(self, plugin: _PluginLike, group: str | None = None, *, from_user: bool = False) -> None:
         if group is not None:
             keys = [self._key(plugin, group)]
         else:
@@ -183,16 +192,51 @@ class HarnessGraphicsViewProxy:
         for key in keys:
             if self._rect_selections.pop(key, None):
                 self._notify(key, QRect(), finished=False, from_user=from_user)
+            self._rect_selection_styles.pop(key, None)
 
     def _remove_selection(self, key: str, sel_id: Hashable, *, finished: bool = False, from_user: bool = False) -> None:
         if (group := self._rect_selections.get(key)) is not None and group.pop(sel_id, None) is not None:
             if not group:
                 self._rect_selections.pop(key, None)
+            if (styles := self._rect_selection_styles.get(key)) is not None:
+                styles.pop(sel_id, None)
+                if not styles:
+                    self._rect_selection_styles.pop(key, None)
             self._notify(key, QRect(), finished=finished, from_user=from_user)
 
+    def set_overlay_layer(
+        self,
+        plugin: _PluginLike,
+        layer_id: Hashable,
+        image: QImage | QPixmap,
+        rect: QRect,
+        opacity: float = 1.0,
+        group: str = "",
+    ) -> None:
+        key = self._key(plugin, group)
+        pixmap = image if isinstance(image, QPixmap) else QPixmap.fromImage(image)
+        if pixmap.isNull() or rect.isEmpty():
+            self._remove_overlay(key, layer_id)
+            return
+        self._overlay_layers.setdefault(key, {})[layer_id] = (pixmap, QRect(rect), clamp(opacity, 0.0, 1.0))
+
+    def remove_overlay_layer(self, plugin: _PluginLike, layer_id: Hashable, group: str = "") -> None:
+        self._remove_overlay(self._key(plugin, group), layer_id)
+
+    def clear_overlay_layers(self, plugin: _PluginLike, group: str | None = None) -> None:
+        if group is not None:
+            keys = [self._key(plugin, group)]
+        else:
+            prefix = self._key(plugin)
+            keys = [k for k in self._overlay_layers if k == prefix or k.startswith(f"{prefix}.")]
+        for key in keys:
+            self._overlay_layers.pop(key, None)
+
+    def _remove_overlay(self, key: str, layer_id: Hashable) -> None:
+        if (group := self._overlay_layers.get(key)) is not None and group.pop(layer_id, None) is not None and not group:
+            self._overlay_layers.pop(key, None)
+
     def _notify(self, key: str, rect: QRect, *, finished: bool, from_user: bool) -> None:
-        # Owner-only dispatch, mirroring the real controller: the key is namespaced with the
-        # owning plugin instance's prefix, so only that plugin's hooks are called.
         if self._harness is None:
             return
         plugin, group = self._harness.plugin_keys.resolve(key)

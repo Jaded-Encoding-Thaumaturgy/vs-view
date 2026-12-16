@@ -5,6 +5,7 @@ from typing import Any
 
 import pytest
 from PySide6.QtCore import SIGNAL, QRect, Qt
+from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import QWidget
 from pytestqt.qtbot import QtBot
 
@@ -156,3 +157,61 @@ def test_editable_rect_selection_is_scoped_to_the_plugin(qtbot: QtBot, workspace
 
     view_proxy.set_rect_selection_editable(plugin_b, other_id, False)
     assert view.editable_rect_selection is None
+
+
+def test_overlay_layers_are_namespaced_per_plugin_instance(qtbot: QtBot, workspace: ScriptWorkspace) -> None:
+    api = workspace.plugin_controller.api
+    view_proxy = api.current_view
+    plugin_a = RectPlugin(None, api)  # pyrefly: ignore[bad-argument-type]
+    plugin_b = RectPlugin(None, api)  # pyrefly: ignore[bad-argument-type]
+    qtbot.addWidget(plugin_a)
+    qtbot.addWidget(plugin_b)
+
+    view = workspace.tab_manager.tabs.view(0)
+    registry = workspace.plugin_controller.plugin_keys
+
+    image = QImage(32, 32, QImage.Format.Format_RGB32)
+    image.fill(Qt.GlobalColor.blue)
+
+    view_proxy.set_overlay_layer(plugin_a, "l0", image, QRect(2, 2, 20, 20), 0.5, group="cmp")
+    view_proxy.set_overlay_layer(plugin_b, "l0", QPixmap.fromImage(image), QRect(30, 30, 10, 10), 1.0)
+
+    # QImage and QPixmap are both accepted; stored under per-instance namespaced keys
+    assert view.overlay_layers == {
+        f"{registry.prefix(plugin_a)}.cmp": [("l0", QRect(2, 2, 20, 20), 0.5)],
+        registry.prefix(plugin_b): [("l0", QRect(30, 30, 10, 10), 1.0)],
+    }
+
+    # Remove/clear only touch the caller's namespace
+    view_proxy.remove_overlay_layer(plugin_a, "l0", group="cmp")
+    assert view.overlay_layers == {registry.prefix(plugin_b): [("l0", QRect(30, 30, 10, 10), 1.0)]}
+
+    view_proxy.set_overlay_layer(plugin_a, "l1", image, QRect(4, 4, 8, 8), 0.25, group="other")
+    view_proxy.clear_overlay_layers(plugin_a, group="other")
+    assert view.overlay_layers == {registry.prefix(plugin_b): [("l0", QRect(30, 30, 10, 10), 1.0)]}
+
+    view_proxy.clear_overlay_layers(plugin_b)
+    assert view.overlay_layers == {}
+
+
+def test_overlay_layer_with_empty_rect_or_null_image_removes_the_layer(
+    qtbot: QtBot, workspace: ScriptWorkspace
+) -> None:
+    api = workspace.plugin_controller.api
+    view_proxy = api.current_view
+    plugin = RectPlugin(None, api)  # pyrefly: ignore[bad-argument-type]
+    qtbot.addWidget(plugin)
+
+    view = workspace.tab_manager.tabs.view(0)
+    image = QImage(32, 32, QImage.Format.Format_RGB32)
+    image.fill(Qt.GlobalColor.blue)
+
+    view_proxy.set_overlay_layer(plugin, "l0", image, QRect(2, 2, 20, 20), 1.0, group="cmp")
+    assert view.overlay_layers != {}
+
+    view_proxy.set_overlay_layer(plugin, "l0", image, QRect(), 1.0, group="cmp")
+    assert view.overlay_layers == {}
+
+    view_proxy.set_overlay_layer(plugin, "l0", image, QRect(2, 2, 20, 20), 1.0, group="cmp")
+    view_proxy.set_overlay_layer(plugin, "l0", QImage(), QRect(2, 2, 20, 20), 1.0, group="cmp")
+    assert view.overlay_layers == {}

@@ -7,12 +7,12 @@ from __future__ import annotations
 import math
 from collections import defaultdict
 from collections.abc import Hashable, Iterable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from enum import Flag, auto
 from logging import getLogger
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, NamedTuple, override
 
-from jetpytools import cachedproperty, clamp, complex_hash, copy_signature, cround, to_arr
+from jetpytools import cachedproperty, clamp, complex_hash, copy_signature, cround, fallback, to_arr
 from PySide6.QtCore import (
     QEvent,
     QObject,
@@ -49,6 +49,7 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QGraphicsItem,
     QGraphicsObject,
+    QGraphicsPixmapItem,
     QGraphicsScene,
     QGraphicsView,
     QHBoxLayout,
@@ -178,37 +179,44 @@ class RectSelectionDragState:
     did_update: bool = False
 
 
-@dataclass(slots=True, eq=False)
+@dataclass(frozen=True, slots=True)
 class RectSelection:
-    """
-    A named rectangular selection overlay, unique within its group by `id`.
-
-    Style fields set to `None` follow the overlay defaults at paint time.
-    """
-
     id: Hashable
-    rect: QRect
-    color: QColor | None = None
-    width: int | None = None
-    shade: bool = True
+    rect: QRect = field(hash=False, compare=False)
+    color: QColor | None = field(default=None, hash=False, compare=False)
+    width: int | None = field(default=None, hash=False, compare=False)
+    shade: bool = field(default=True, hash=False, compare=False)
+
+
+@dataclass(frozen=True, slots=True)
+class OverlayLayer:
+    id: Hashable
+    pixmap: QPixmap = field(hash=False, compare=False)
+    rect: QRect = field(hash=False, compare=False)
+    opacity: float = field(hash=False, compare=False)
+
+
+class OverlayLayerItem(QGraphicsPixmapItem):
+    def __init__(self, parent: QGraphicsItem | None = None) -> None:
+        super().__init__(parent)
+        self.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+        self.setTransformationMode(Qt.TransformationMode.FastTransformation)
+        self._clip_path = QPainterPath()
 
     @override
-    def __hash__(self) -> int:
-        return hash(self.id)
+    def paint(self, painter: QPainter, option: QStyleOptionGraphicsItem, widget: QWidget) -> None:
+        if not self._clip_path.isEmpty():
+            painter.setClipPath(self._clip_path)
+        super().paint(painter, option, widget)
 
-    @override
-    def __eq__(self, other: object) -> bool:
-        return self.id == other.id if isinstance(other, RectSelection) else NotImplemented
+    def set_clip_path(self, path: QPainterPath) -> None:
+        if self._clip_path != path:
+            self._clip_path = path
+            self.update()
 
 
 class RectSelectionOverlay(QGraphicsObject):
-    """
-    Semi-transparent overlay drawn on top of the pixmap item to visualise rectangular selection regions.
-    The area outside the union of all selections is darkened,
-    and each selection border is painted with its own color and width.
-
-    Resize handles are painted only on the editable selection.
-    """
+    """Semi-transparent overlay drawn on top of the pixmap item to visualise rectangular selection regions."""
 
     class Selection(NamedTuple):
         """One painted selection rect in item coordinates. `None` style fields follow the overlay defaults."""
@@ -217,10 +225,12 @@ class RectSelectionOverlay(QGraphicsObject):
         color: QColor | None
         width: int | None
         editable: bool = False
+        shaded: bool = True
 
     DEFAULT_SHADE_COLOR: ClassVar[QColor] = QColor.fromRgbF(0.0, 0.0, 0.0, 0.38)
     DEFAULT_SELECTION_COLOR: ClassVar[QColor] = QColor("#FFD64F")
     DEFAULT_SELECTION_WIDTH: ClassVar[int] = 2
+    HANDLE_SIZE: ClassVar[float] = 8.0
 
     def __init__(self, parent: QGraphicsItem | None = None) -> None:
         super().__init__(parent)
@@ -255,7 +265,11 @@ class RectSelectionOverlay(QGraphicsObject):
     @selections.setter
     def selections(self, selections: Iterable[Selection]) -> None:
         """Replace all painted selections. The overlay is hidden when no selection is non-empty."""
-        self._selections = list(selections)
+        selections = list(selections)
+        if selections != self._selections:
+            self.prepareGeometryChange()
+            self._selections = selections
+
         self._update_visibility()
         self.update()
 
@@ -287,12 +301,27 @@ class RectSelectionOverlay(QGraphicsObject):
     @selection_width.setter
     def selection_width(self, width: int) -> None:
         if self._selection_width != width:
+            self.prepareGeometryChange()
             self._selection_width = width
             self.update()
 
     @override
     def boundingRect(self) -> QRectF:
-        return self._image_rect
+        if (r := self._image_rect).isEmpty() or not self._selections:
+            return r
+
+        scale_x, scale_y = self._viewport_scale()
+        margin_x = margin_y = 0.0
+        for sel in self._selections:
+            if sel.rect.isEmpty():
+                continue
+            overhang = max(fallback(sel.width, self._selection_width), 1) / 2.0
+            if sel.editable:
+                overhang = max(overhang, self.HANDLE_SIZE / 2.0 + 0.5)
+            margin_x = max(margin_x, overhang / scale_x)
+            margin_y = max(margin_y, overhang / scale_y)
+
+        return r.adjusted(-margin_x, -margin_y, margin_x, margin_y)
 
     @override
     def paint(self, painter: QPainter, option: QStyleOptionGraphicsItem, widget: QWidget | None = None) -> None:
@@ -305,21 +334,20 @@ class RectSelectionOverlay(QGraphicsObject):
         if not entries:
             return
 
-        # Darken everything outside the union of the selection rects,
-        # so overlapping selections never shade each other's interior.
-        shade_path = QPainterPath()
-        shade_path.addRect(self._image_rect)
-        for _, rect in entries:
-            rect_path = QPainterPath()
-            rect_path.addRect(rect)
-            shade_path = shade_path.subtracted(rect_path)
+        if shaded := [rect for sel, rect in entries if sel.shaded]:
+            shade_path = QPainterPath()
+            shade_path.addRect(self._image_rect)
+            for rect in shaded:
+                rect_path = QPainterPath()
+                rect_path.addRect(rect)
+                shade_path = shade_path.subtracted(rect_path)
 
-        painter.fillPath(shade_path, self._shade_color)
+            painter.fillPath(shade_path, self._shade_color)
 
         scale_x = max(abs(painter.worldTransform().m11()), 1e-6)
         scale_y = max(abs(painter.worldTransform().m22()), 1e-6)
-        handle_width = 8.0 / scale_x
-        handle_height = 8.0 / scale_y
+        handle_width = self.HANDLE_SIZE / scale_x
+        handle_height = self.HANDLE_SIZE / scale_y
 
         handle_pen = QPen(QColor(20, 20, 20))
         handle_pen.setCosmetic(True)
@@ -331,7 +359,8 @@ class RectSelectionOverlay(QGraphicsObject):
 
             pen = QPen(color)
             pen.setCosmetic(True)
-            pen.setWidth(width)
+            pen.setStyle(Qt.PenStyle.NoPen if width <= 0 else Qt.PenStyle.SolidLine)
+            pen.setWidth(max(width, 1))
             painter.setPen(pen)
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawRect(rect)
@@ -351,6 +380,17 @@ class RectSelectionOverlay(QGraphicsObject):
                         handle_height,
                     )
                 )
+
+    def _viewport_scale(self) -> tuple[float, float]:
+        base_x = abs(self.sceneTransform().m11()) or 1.0
+        base_y = abs(self.sceneTransform().m22()) or 1.0
+
+        if not (views := self.scene().views()):
+            return base_x, base_y
+
+        scale_x = min(base_x * (abs(view.transform().m11()) or 1.0) for view in views)
+        scale_y = min(base_y * (abs(view.transform().m22()) or 1.0) for view in views)
+        return max(scale_x, 1e-6), max(scale_y, 1e-6)
 
     def _update_visibility(self) -> None:
         self.setVisible(not self._image_rect.isEmpty() and any(not sel.rect.isEmpty() for sel in self._selections))
@@ -410,6 +450,9 @@ class BaseGraphicsView(QGraphicsView):
         self._editable_selection: _KeyId | None = None
         self._rect_selection_drag: RectSelectionDragState | None = None
         self._init_rect_selection_overlay()
+
+        self._overlay_layers = defaultdict[str, dict[Hashable, OverlayLayer]](dict)
+        self._overlay_layer_items = dict[_KeyId, OverlayLayerItem]()
 
         self.wheelScrolled.connect(self._on_wheel_scrolled)
 
@@ -508,6 +551,18 @@ class BaseGraphicsView(QGraphicsView):
         return {
             identifier: [QRect(sel.rect) for sel in group.values()]
             for identifier, group in self._rect_selections.items()
+            if group
+        }
+
+    @property
+    def overlay_layers(self) -> dict[str, list[tuple[Hashable, QRect, float]]]:
+        """
+        Return a snapshot of all overlay layers, keyed by their group identifier,
+        as `(layer_id, rect, opacity)` tuples with the rect in source image pixel coordinates.
+        """
+        return {
+            identifier: [(layer.id, QRect(layer.rect), layer.opacity) for layer in group.values()]
+            for identifier, group in self._overlay_layers.items()
             if group
         }
 
@@ -690,6 +745,7 @@ class BaseGraphicsView(QGraphicsView):
         self.pixmap_item = self.graphics_scene.addPixmap(QPixmap())
         self.pixmap_item.setTransformationMode(Qt.TransformationMode.FastTransformation)
         self._init_rect_selection_overlay()
+        self._sync_overlay_layers()
 
         # Re-apply SAR transform if it was enabled
         self._update_sar_transform()
@@ -716,6 +772,7 @@ class BaseGraphicsView(QGraphicsView):
             self.pixmap_item.setVisible(True)
 
         self._update_rect_selection_overlay()
+        self._sync_overlay_layers()
 
         if old_size != pixmap.deviceIndependentSize():
             self.update_scene_rect()
@@ -752,6 +809,7 @@ class BaseGraphicsView(QGraphicsView):
 
             self.pixmap_item.setVisible(True)
 
+        self._sync_overlay_layers()
         self.update()
 
     def update_scene_rect(self) -> None:
@@ -917,6 +975,68 @@ class BaseGraphicsView(QGraphicsView):
             if self._rect_selections.pop(ident, None):
                 self._after_selection_mutated(ident, QRect(), emit_changed=True, emit_finished=False, from_user=False)
 
+    def set_overlay_layer(
+        self, identifier: str, layer_id: Hashable, pixmap: QPixmap, rect: QRect, opacity: float = 1.0
+    ) -> None:
+        """
+        Add (or replace) an overlay layer drawn on top of the current frame.
+
+        The pixmap is drawn in base-image coordinate space — scaled by
+        `base_size / pixmap_size` when its resolution differs from the base image —
+        and clipped to `rect`. Layers are hidden while HDR mode is enabled.
+
+        Args:
+            identifier: The group identifier of the layer.
+            layer_id: A hashable ID uniquely identifying this layer within the group.
+            pixmap: The overlay image. A null pixmap removes the layer instead.
+            rect: The clipping rect in source image pixel coordinates, clamped to the image bounds.
+                An empty rect removes the layer instead.
+            opacity: The layer opacity, clamped to [0, 1].
+        """
+        normalized = self._normalize_rect_selection(rect)
+
+        if pixmap.isNull() or normalized.isEmpty():
+            self.remove_overlay_layer(identifier, layer_id)
+            return
+
+        pixmap.setDevicePixelRatio(self.devicePixelRatio())
+        self._overlay_layers[identifier][layer_id] = OverlayLayer(
+            layer_id, pixmap, normalized, clamp(opacity, 0.0, 1.0)
+        )
+        self._sync_overlay_layers()
+
+    def remove_overlay_layer(self, identifier: str, layer_id: Hashable) -> None:
+        """
+        Remove an overlay layer from the given group.
+
+        Args:
+            identifier: The group identifier of the layer.
+            layer_id: The ID supplied to `set_overlay_layer`.
+        """
+        if (group := self._overlay_layers.get(identifier)) is None or layer_id not in group:
+            return
+
+        del group[layer_id]
+        if not group:
+            self._overlay_layers.pop(identifier, None)
+
+        self._sync_overlay_layers()
+
+    def clear_overlay_layers(self, identifier: str | Iterable[str]) -> None:
+        """
+        Clear all overlay layers of the given group identifier(s).
+
+        Args:
+            identifier: A single identifier or an iterable of identifiers to clear.
+        """
+        removed = False
+        for ident in to_arr(identifier):
+            if self._overlay_layers.pop(ident, None):
+                removed = True
+
+        if removed:
+            self._sync_overlay_layers()
+
     def _sync_hdr_transform(self) -> None:
         if not self._hdr_enabled or not self._hdr_viewport:
             return
@@ -986,12 +1106,78 @@ class BaseGraphicsView(QGraphicsView):
                 sel.color,
                 sel.width,
                 editable=self._editable_selection == (identifier, sel.id),
+                shaded=sel.shade,
             )
             for identifier, group in self._rect_selections.items()
             for sel in group.values()
         ]
 
         self._rect_selection_overlay.selections = selections
+
+    def _sync_overlay_layers(self) -> None:
+        if not Shiboken.isValid(self.pixmap_item):
+            return
+
+        base = self.pixmap_item.pixmap()
+        dpr_x, dpr_y = self._image_scale_factors
+
+        for key, item in self._overlay_layer_items.copy().items():
+            if (
+                self._overlay_layers.get(key.identifier, {}).get(key.id) is None
+                or not Shiboken.isValid(item)
+                or item.parentItem() is not self.pixmap_item
+            ):
+                if Shiboken.isValid(item):
+                    self.graphics_scene.removeItem(item)
+                del self._overlay_layer_items[key]
+
+        for identifier, group in self._overlay_layers.items():
+            for layer_id in group:
+                if (keyid := _KeyId(identifier, layer_id)) not in self._overlay_layer_items:
+                    self._overlay_layer_items[keyid] = OverlayLayerItem(self.pixmap_item)
+
+        total = sum(len(group) for group in self._overlay_layers.values())
+        index = 0
+
+        for identifier, group in self._overlay_layers.items():
+            for layer_id, layer in group.items():
+                item = self._overlay_layer_items[_KeyId(identifier, layer_id)]
+                pixmap = layer.pixmap
+
+                if base.isNull() or pixmap.isNull():
+                    item.setVisible(False)
+                    index += 1
+                    continue
+
+                rect = self._normalize_rect_selection(layer.rect)
+                if layer.rect != rect:
+                    layer = replace(layer, rect=rect)
+                    group[layer_id] = layer
+
+                if rect.isEmpty():
+                    item.setVisible(False)
+                    index += 1
+                    continue
+
+                item.setPixmap(pixmap)
+                scale_x = base.width() / pixmap.width()
+                scale_y = base.height() / pixmap.height()
+                item.setTransform(QTransform.fromScale(scale_x, scale_y))
+
+                clip = QRectF(
+                    rect.x() / dpr_x / scale_x,
+                    rect.y() / dpr_y / scale_y,
+                    rect.width() / dpr_x / scale_x,
+                    rect.height() / dpr_y / scale_y,
+                )
+                clip_path = QPainterPath()
+                clip_path.addRect(clip)
+                item.set_clip_path(clip_path)
+
+                item.setOpacity(layer.opacity)
+                item.setZValue(0.5 if total <= 1 else 0.5 + 0.49 * index / (total - 1))
+                item.setVisible(not self._hdr_enabled)
+                index += 1
 
     def _default_selection_id(self, identifier: str, norm_rect: QRect) -> Hashable:
         return complex_hash.hash(identifier, norm_rect.x(), norm_rect.y(), norm_rect.width(), norm_rect.height())
