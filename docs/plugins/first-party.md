@@ -57,6 +57,14 @@ First-party plugins are official components integrated directly into the **VSVie
 
     [:lucide-move-right: Explore Frame Strip](#frame-strip)
 
+- :lucide-copy: **Overlay**
+
+    ---
+
+    Overlay one or more other video outputs on top of the current frame for wipe, region, or blend comparisons.
+
+    [:lucide-move-right: Explore Overlay](#overlay)
+
 
 </div>
 
@@ -296,3 +304,30 @@ Default values can also be configured in **Settings** -> **Plugin - Frame Strip*
     <figure markdown="span">
         ![](../assets/frame_strip_horizontal.png)
     </figure>
+
+---
+
+## Overlay
+
+The Overlay dock draws one or more video outputs on top of the current frame in the main view,
+for wipe, region, or blend comparisons.
+
+### Features
+
+- **Layers:** Each layer draws its own source output, clipped to its own rectangle, with its own opacity, outline color, and outline width.
+  Add a layer with the **Plus** button, and remove one with the **X-Circle** button on its row. A new layer starts with no region.
+- **Live Updates:** Overlays re-render on every frame change, including during playback.
+- **Persistence:** The enabled state and the layers (source, opacity, rectangle, color, width, and whether the region was drawn) are saved per workspace and re-applied after a reload.
+
+!!! note "SDR only"
+
+    Overlays are only shown for SDR outputs. When the active output is HDR, the tool is disabled and its overlays are hidden.
+
+### How to Use
+
+1.  Click the **Copy** icon to turn overlays on. If there are no layers yet, one is created with the current output and no region yet.
+2.  Pick another output in the layer's **source dropdown**.
+3.  With the layer's radio button selected and editing on (**Frame Corners**), drag in the viewport to draw the layer's region, then drag its handles to adjust the compared region.
+4.  Use the layer's **opacity slider** to blend. The **color** swatch and **px** box change the rectangle outline.
+
+In **Settings** -> **Plugin - Overlay** you can choose whether overlays are shown when a workspace loads. The layers themselves are configured in the dock and saved automatically.

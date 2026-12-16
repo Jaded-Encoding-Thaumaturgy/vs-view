@@ -1,0 +1,148 @@
+import math
+from bisect import bisect_right
+from typing import override
+
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import QColor, QPainter, QPaintEvent, QPen
+from PySide6.QtWidgets import QFrame, QWidget
+
+
+class LayerRow(QFrame):
+    PROGRESS_SEGMENT_FRACTION = 0.3
+    PROGRESS_FADE_FRACTION = 0.3
+    PROGRESS_SAMPLE_STEP = 3.0
+    PROGRESS_WIDTH = 2
+    ROW_CORNER_RADIUS = 4
+
+    def __init__(self, color: QColor, parent: QWidget) -> None:
+        super().__init__(parent)
+        self._color = color
+        self._pending = False
+        self._phase = 0.0
+        self._sample_key: tuple[float, ...] | None = None
+        self._sample_lengths = list[float]()
+        self._sample_points = list[QPointF]()
+
+    @property
+    def pending(self) -> bool:
+        return self._pending
+
+    @pending.setter
+    def pending(self, value: bool) -> None:
+        if self._pending != value:
+            self._pending = value
+            if not value:
+                self._phase = 0.0
+            self.update()
+
+    @property
+    def color(self) -> QColor:
+        return self._color
+
+    @color.setter
+    def color(self, value: QColor) -> None:
+        if self._color != value:
+            self._color = value
+            self.update()
+
+    @override
+    def paintEvent(self, event: QPaintEvent) -> None:
+        super().paintEvent(event)
+        if not self._pending:
+            return
+
+        rect = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        radius = min(self.ROW_CORNER_RADIUS, rect.width() / 2, rect.height() / 2)
+        lengths, points = self._perimeter_samples(rect, radius)
+        perimeter = lengths[-1]
+        start = self._phase * perimeter
+        segment = perimeter * self.PROGRESS_SEGMENT_FRACTION
+
+        steps = max(2, math.ceil(segment / self.PROGRESS_SAMPLE_STEP))
+        pen = QPen(self._color, self.PROGRESS_WIDTH, c=Qt.PenCapStyle.FlatCap)
+        with QPainter(self) as painter:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            for k in range(steps):
+                p0 = self._point_at(lengths, points, (start + segment * k / steps) % perimeter)
+                p1 = self._point_at(lengths, points, (start + segment * (k + 1) / steps) % perimeter)
+                color = QColor(self._color)
+                color.setAlphaF(self._fade_alpha((k + 0.5) / steps))
+                pen.setColor(color)
+                painter.setPen(pen)
+                painter.drawLine(p0, p1)
+
+    def advance_progress(self, delta: float) -> None:
+        if not self._pending:
+            return
+        self._phase = (self._phase + delta) % 1.0
+        self.update()
+
+    def _perimeter_samples(self, rect: QRectF, radius: float) -> tuple[list[float], list[QPointF]]:
+        key = (rect.x(), rect.y(), rect.width(), rect.height(), radius)
+        if key == self._sample_key:
+            return self._sample_lengths, self._sample_points
+
+        x, y, w, h = rect.x(), rect.y(), rect.width(), rect.height()
+        edges = (
+            (QPointF(x + radius, y), QPointF(x + w - radius, y)),
+            (QPointF(x + w, y + radius), QPointF(x + w, y + h - radius)),
+            (QPointF(x + w - radius, y + h), QPointF(x + radius, y + h)),
+            (QPointF(x, y + h - radius), QPointF(x, y + radius)),
+        )
+        arcs = (
+            (x + w - radius, y + radius, -90.0, 0.0),
+            (x + w - radius, y + h - radius, 0.0, 90.0),
+            (x + radius, y + h - radius, 90.0, 180.0),
+            (x + radius, y + radius, 180.0, 270.0),
+        )
+
+        lengths = [0.0]
+        points = [edges[0][0]]
+        s = 0.0
+        for (p0, p1), (cx, cy, a0, a1) in zip(edges, arcs):
+            length = math.hypot(p1.x() - p0.x(), p1.y() - p0.y())
+            n = max(1, math.ceil(length / self.PROGRESS_SAMPLE_STEP))
+            for k in range(1, n + 1):
+                t = k / n
+                s += length / n
+                lengths.append(s)
+                points.append(QPointF(p0.x() + (p1.x() - p0.x()) * t, p0.y() + (p1.y() - p0.y()) * t))
+
+            arc_length = radius * math.radians(a1 - a0)
+            n = max(1, math.ceil(arc_length / self.PROGRESS_SAMPLE_STEP))
+            for k in range(1, n + 1):
+                angle = math.radians(a0 + (a1 - a0) * k / n)
+                s += arc_length / n
+                lengths.append(s)
+                points.append(QPointF(cx + radius * math.cos(angle), cy + radius * math.sin(angle)))
+
+        self._sample_key = key
+        self._sample_lengths = lengths
+        self._sample_points = points
+        return lengths, points
+
+    @staticmethod
+    def _fade_alpha(t: float) -> float:
+        fade = LayerRow.PROGRESS_FADE_FRACTION
+        if t < fade:
+            u = t / fade
+        elif t > 1.0 - fade:
+            u = (1.0 - t) / fade
+        else:
+            return 1.0
+        return u * u * (3.0 - 2.0 * u)
+
+    @staticmethod
+    def _point_at(lengths: list[float], points: list[QPointF], s: float) -> QPointF:
+        i = max(bisect_right(lengths, s) - 1, 0)
+        if i >= len(lengths) - 1:
+            return points[0]
+
+        s0, s1 = lengths[i], lengths[i + 1]
+        if s1 <= s0:
+            return points[i]
+
+        t = (s - s0) / (s1 - s0)
+        p0, p1 = points[i], points[i + 1]
+        return QPointF(p0.x() + (p1.x() - p0.x()) * t, p0.y() + (p1.y() - p0.y()) * t)
