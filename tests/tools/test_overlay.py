@@ -445,7 +445,6 @@ def test_hdr_output_disables_the_tool_and_clears_the_view(
     plugin_controller.set_current_voutput(hdr)
 
     assert plugin.isEnabled() is False
-    assert plugin.hdr_label.isVisible()
     assert view_proxy.testing._overlay_layers == {}
     assert view_proxy.testing._rect_selections == {}
     # The in-memory rect survives the view being cleared

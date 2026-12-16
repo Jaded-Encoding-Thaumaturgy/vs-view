@@ -13,7 +13,6 @@ from PySide6.QtWidgets import (
     QButtonGroup,
     QComboBox,
     QHBoxLayout,
-    QLabel,
     QRadioButton,
     QSlider,
     QSpinBox,
@@ -158,10 +157,6 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         top_bar.addStretch()
         self.main_layout.addLayout(top_bar)
 
-        self.hdr_label = QLabel("Not available for HDR outputs.", self, wordWrap=True)
-        self.hdr_label.hide()
-        self.main_layout.addWidget(self.hdr_label)
-
         self.layers_container = QWidget(self)
         self.layers_layout = QVBoxLayout(self.layers_container)
         self.layers_layout.setContentsMargins(0, 0, 0, 0)
@@ -224,14 +219,12 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         if voutput.packer.hdr:
             self._hdr_active = True
             self.setDisabled(True)
-            self.hdr_label.show()
             logger.warning("The Overlay tool isn't available for HDR outputs.")
             self._clear_view()
             return
 
         self._hdr_active = False
         self.setEnabled(True)
-        self.hdr_label.hide()
 
         self._refresh_combos()
         if self.enabled:
