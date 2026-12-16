@@ -557,6 +557,8 @@ class LocalSettings(LocalSettingsModel):
 class FramePropsPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadMixin):
     identifier = "jet_vsview_frameprops"
     display_name = "Frame Props"
+    default_visible_as_dock = False
+    default_visible_as_panel = True
 
     MAX_DISPLAYED_PROPS = 100
 

@@ -94,6 +94,8 @@ class LocalSettings(LocalSettingsModel):
 class SplitPlanesPlugin(WidgetPluginBase[GlobalSettings, LocalSettings]):
     identifier = "jet_vsview_split_planes"
     display_name = "Split Planes"
+    default_visible_as_dock = False
+    default_visible_as_panel = True
 
     def __init__(self, parent: QWidget, api: PluginAPI) -> None:
         super().__init__(parent, api)

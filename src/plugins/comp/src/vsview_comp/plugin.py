@@ -173,6 +173,8 @@ class GlobalSettings(BaseModel):
 class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
     identifier = PLUGIN_ID
     display_name = PLUGIN_DISPLAY
+    default_visible_as_dock = False
+    default_visible_as_panel = True
 
     shortcuts = (ActionDefinition(f"{PLUGIN_ID}.add_current_frame", "Add Current Frame", "Ctrl+Space"),)
 

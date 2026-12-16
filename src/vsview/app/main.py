@@ -69,6 +69,7 @@ from ..vsenv import QtEventLoop, get_policy, unregister_policy
 from .cache.session import close_session
 from .garbage import GarbageCollector
 from .icon import IconReloadMixin
+from .plugins.api import WidgetPluginBase
 from .plugins.manager import PluginManager
 from .settings import ActionID, SecretsManager, SettingsManager, ShortcutManager
 from .settings.dialog import SettingsDialog, ShortcutEditor
@@ -682,26 +683,27 @@ class MainWindow(QMainWindow):
         view_tools = self.settings_manager.global_settings.view_tools
 
         for dock in self.plugin_manager.tooldocks:
-            view_tools.docks.setdefault(dock.identifier, True)
+            view_tools.docks.setdefault(dock.identifier, dock.default_visible_as_dock)
 
         for panel in self.plugin_manager.toolpanels:
-            view_tools.panels.setdefault(panel.identifier, True)
+            view_tools.panels.setdefault(panel.identifier, panel.default_visible_as_panel)
 
     def _populate_plugin_menu(
         self,
         menu: QMenu,
-        plugins: list[Any],
+        plugins: list[type[WidgetPluginBase[Any, Any]]],
         settings: dict[str, bool],
         callback: Callable[[LoaderWorkspace[Any], int, bool], None],
+        default_visible: Callable[[type[WidgetPluginBase[Any, Any]]], bool],
     ) -> None:
         menu.clear()
 
-        for i, plugin in enumerate(plugins):
+        for i, plugin in enumerate(sorted(plugins, key=lambda p: p.display_name)):
             action = QAction(
                 plugin.display_name,
                 menu,
                 checkable=True,
-                checked=settings.get(plugin.identifier, True),
+                checked=settings.get(plugin.identifier, default_visible(plugin)),
             )
 
             @Slot(bool)
@@ -726,6 +728,7 @@ class MainWindow(QMainWindow):
                 self.plugin_manager.tooldocks,
                 self.settings_manager.global_settings.view_tools.docks,
                 lambda wk, idx, checked: wk.docks[idx].setVisible(checked) if wk.dock_toggle_btn.isChecked() else None,
+                lambda plugin: plugin.default_visible_as_dock,
             )
         )
 
@@ -737,6 +740,7 @@ class MainWindow(QMainWindow):
                 self.plugin_manager.toolpanels,
                 self.settings_manager.global_settings.view_tools.panels,
                 lambda wk, idx, checked: wk.plugin_splitter.plugin_tabs.setTabVisible(idx, checked),
+                lambda plugin: plugin.default_visible_as_panel,
             )
         )
 

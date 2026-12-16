@@ -286,6 +286,12 @@ class BaseGenericFileWorkspace[PathLikeT: PathLike](LoaderWorkspace[PathLikeT]):
         if layout.dock_state:
             self.dock_container.restoreState(layout.dock_state)
 
+        # restoreState resurrects docks that were visible at save time, so re-apply the View menu settings.
+        for dock in self.docks:
+            if not self._dock_visible_by_setting(dock):
+                with QSignalBlocker(dock):
+                    dock.setVisible(False)
+
         dock_visible = any(not dock.isHidden() for dock in self.docks)
         self.dock_toggle_btn.setChecked(dock_visible)
 

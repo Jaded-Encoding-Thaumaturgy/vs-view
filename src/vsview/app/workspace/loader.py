@@ -1123,13 +1123,13 @@ class LoaderWorkspace[T](BaseWorkspace):
     def _setup_docks(self) -> None:
         from ..plugins.manager import PluginManager
 
-        for plugin_type in PluginManager.tooldocks:
-            dock = PluginDock(plugin_type.display_name, plugin_type.identifier, self.dock_container)
+        for plugin in PluginManager.tooldocks:
+            dock = PluginDock(plugin.display_name, plugin.identifier, self.dock_container)
 
             try:
-                plugin_obj = plugin_type(dock, self.plugin_controller.api)
+                plugin_obj = plugin(dock, self.plugin_controller.api)
             except Exception:
-                logger.exception("Failed to create the tool dock %r, skipping it", plugin_type.identifier)
+                logger.exception("Failed to create the tool dock %r, skipping it", plugin.identifier)
                 dock.deleteLater()
                 continue
 
@@ -1152,23 +1152,23 @@ class LoaderWorkspace[T](BaseWorkspace):
 
         tabs = self.plugin_splitter.plugin_tabs
 
-        for plugin_type in PluginManager.toolpanels:
+        for plugin in PluginManager.toolpanels:
             children_before = {Shiboken.getCppPointer(child)[0] for child in tabs.children()}
 
             try:
-                plugin_obj = plugin_type(tabs, self.plugin_controller.api)
+                plugin_obj = plugin(tabs, self.plugin_controller.api)
             except Exception:
-                logger.exception("Failed to create the tool panel %r, skipping it", plugin_type.identifier)
+                logger.exception("Failed to create the tool panel %r, skipping it", plugin.identifier)
                 for child in tabs.children():
                     if Shiboken.getCppPointer(child)[0] not in children_before and isinstance(child, QWidget):
                         child.deleteLater()
                 continue
 
             self.plugins.append(plugin_obj)
-            self.plugin_splitter.add_plugin(plugin_obj, plugin_type.display_name)
+            self.plugin_splitter.add_plugin(plugin_obj, plugin.display_name)
             tabs.setTabVisible(
                 tabs.indexOf(plugin_obj),
-                self.global_settings.view_tools.panels.get(plugin_type.identifier, True),
+                self.global_settings.view_tools.panels.get(plugin.identifier, plugin.default_visible_as_panel),
             )
 
     def _hide_plugin(self, plugin: WidgetPluginBase[Any, Any]) -> None:
@@ -1177,11 +1177,15 @@ class LoaderWorkspace[T](BaseWorkspace):
         except Exception:
             logger.exception("%s: Failed for plugin %r", plugin.on_hide, plugin.identifier)
 
+    def _dock_visible_by_setting(self, dock: PluginDock) -> bool:
+        widget = dock.widget()
+        default = widget.default_visible_as_dock if isinstance(widget, WidgetPluginBase) else True
+        return self.global_settings.view_tools.docks.get(dock.objectName(), default)
+
     @Slot(bool)
     def _on_dock_toggle(self, checked: bool) -> None:
         for dock in self.docks:
-            if self.global_settings.view_tools.docks.get(dock.objectName(), True):
-                dock.setVisible(checked)
+            dock.setVisible(checked and self._dock_visible_by_setting(dock))
 
         with QSignalBlocker(self.dock_toggle_btn), QSignalBlocker(self.tab_manager.toggle_tooldock_btn):
             self.dock_toggle_btn.setChecked(checked)

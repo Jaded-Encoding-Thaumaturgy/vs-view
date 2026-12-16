@@ -31,6 +31,8 @@ logger = getLogger(__name__)
 class HistogramPlugin(WidgetPluginBase[GlobalSettings]):
     identifier = "jet_vsview_histogram"
     display_name = "Histogram"
+    default_visible_as_dock = False
+    default_visible_as_panel = True
 
     def __init__(self, parent: QWidget, api: PluginAPI) -> None:
         super().__init__(parent, api)

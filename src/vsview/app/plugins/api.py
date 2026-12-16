@@ -1029,6 +1029,20 @@ class WidgetPluginBase(_PluginBase[TGlobalSettings, TLocalSettings], QWidget, me
         When a hidden plugin becomes visible again, `on_current_voutput_changed` is invoked automatically.
     """
 
+    default_visible_as_panel: ClassVar[bool] = True
+    """
+    Whether the plugin is visible by default when shown as a tool panel.
+
+    Used as the initial value in the View menu when no saved setting exists for this plugin.
+    """
+
+    default_visible_as_dock: ClassVar[bool] = True
+    """
+    Whether the plugin is visible by default when shown as a tool dock.
+
+    Used as the initial value in the View menu when no saved setting exists for this plugin.
+    """
+
     __plugin_base__ = True
 
     def __init__(self, parent: QWidget, api: PluginAPI) -> None:
