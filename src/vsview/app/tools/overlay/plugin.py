@@ -2,7 +2,7 @@ from contextlib import suppress
 from dataclasses import dataclass
 from functools import partial
 from logging import getLogger
-from typing import ClassVar, Final, override
+from typing import ClassVar, override
 
 import vapoursynth as vs
 import vsengine.video
@@ -46,7 +46,7 @@ logger = getLogger(__name__)
 class OverlayLayer:
     """Runtime state of one compare layer. `rect` is in base-image pixel coordinates."""
 
-    GROUP_PREFIX: ClassVar[Final[str]] = "layer"
+    GROUP_PREFIX: ClassVar[str] = "layer"
 
     id: int
     source: VideoOutputProxy
