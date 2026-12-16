@@ -1,3 +1,4 @@
+from concurrent.futures import wait
 from contextlib import suppress
 from dataclasses import dataclass
 from functools import partial
@@ -20,6 +21,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from vsengine import UnifiedFuture
 
 from vsview.api import (
     ColorGenerator,
@@ -94,6 +96,7 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         self._width_spins = dict[int, QSpinBox]()
         self._layer_counter = 0
         self._pending_frame: int | None = None
+        self._pending_tasks = set[UnifiedFuture[None]]()
         self._render_scheduled = False
         self._hdr_active = False
         self._rows = dict[int, LayerRow]()
@@ -212,6 +215,10 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
 
         if self.enabled:
             self._apply_to_view()
+
+    @override
+    def on_workspace_destroy(self) -> None:
+        self._on_destroy()
 
     @override
     @run_in_loop(return_future=False)
@@ -361,15 +368,21 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
             # Nothing to draw until the user draws the layer's region
             if layer.rect.isEmpty() or (packed := self._packed_source(layer.source)) is None:
                 continue
+
             layer.request_gen += 1
             gen = layer.request_gen
             layer.pending = True
             self._push_overlay_now(layer)
+
             success = partial(on_success, layer)
             error = partial(on_error, layer)
             render = partial(on_rendered, layer, gen)
+
             with self.api.vs_context():
-                vsengine.video.frame(packed, n).then(success, error).map(render, on_loop=True)
+                fut = vsengine.video.frame(packed, n).then(success, error).map(render, on_loop=True)
+                self._pending_tasks.add(fut)
+                fut.add_done_callback(lambda _, f=fut: self._pending_tasks.discard(f))
+
         self._sync_pending_ui()
 
     def _packed_source(self, voutput: VideoOutputProxy) -> vs.VideoNode | None:
@@ -445,12 +458,15 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         ]
 
     def _on_destroy(self) -> None:
+        tasks = self._pending_tasks.copy()
+        self._pending_tasks.clear()
         self._debounce_timer.stop()
         self._progress_timer.stop()
         self.layers.clear()
         self._packed.clear()
         with suppress(NoCurrentViewError):
             self._clear_view()
+        wait(tasks, timeout=10)
 
     # UI
     def _sync_pending_ui(self) -> None:
