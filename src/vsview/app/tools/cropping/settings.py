@@ -86,9 +86,9 @@ class GlobalSettings(BaseModel):
         int,
         Spin(
             label="Selection Outline Width",
-            min=1,
+            min=0,
             max=20,
             suffix=" px",
-            tooltip="Pen width of the selection rectangle outline in pixels",
+            tooltip="Pen width of the selection rectangle outline in pixels (0 hides the outline)",
         ),
     ] = 2
