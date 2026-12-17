@@ -4,7 +4,11 @@ from typing import override
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPaintEvent, QPen
-from PySide6.QtWidgets import QFrame, QWidget
+from PySide6.QtWidgets import QComboBox, QFrame, QHBoxLayout, QRadioButton, QSlider, QSpinBox, QToolButton, QWidget
+
+from vsview.app.settings.widgets import ColorPickerInput
+
+from .constants import SELECTION_WIDTH_MAX, SELECTION_WIDTH_MIN, BlendMode
 
 
 class LayerRow(QFrame):
@@ -14,7 +18,14 @@ class LayerRow(QFrame):
     PROGRESS_WIDTH = 2
     ROW_CORNER_RADIUS = 4
 
-    def __init__(self, color: QColor, parent: QWidget) -> None:
+    def __init__(
+        self,
+        color: QColor,
+        remove_btn: QToolButton,
+        parent: QWidget | None = None,
+        *,
+        opacity_max: int = 100,
+    ) -> None:
         super().__init__(parent)
         self._color = color
         self._pending = False
@@ -22,6 +33,40 @@ class LayerRow(QFrame):
         self._sample_key: tuple[float, ...] | None = None
         self._sample_lengths = list[float]()
         self._sample_points = list[QPointF]()
+
+        self.select_radio = QRadioButton(self)
+        self.select_radio.setToolTip("Select this layer to edit its region in the video view")
+
+        self.source_combo = QComboBox(self)
+
+        self.blend_mode_combo = QComboBox(self)
+        for mode in BlendMode:
+            self.blend_mode_combo.addItem(mode.label, mode)
+        self.blend_mode_combo.setToolTip("Blend mode used to draw this layer over the current frame")
+
+        self.width_spin = QSpinBox(self, suffix=" px", minimum=SELECTION_WIDTH_MIN, maximum=SELECTION_WIDTH_MAX)
+        self.width_spin.setToolTip("Pen width of this layer's selection rectangle outline in pixels")
+
+        self.opacity_slider = QSlider(Qt.Orientation.Horizontal, self)
+        self.opacity_slider.setRange(0, opacity_max)
+        self.opacity_slider.setMaximumWidth(120)
+
+        self.color_picker = ColorPickerInput(self, show_hex=False)
+        self.color_picker.setToolTip("Outline color of this layer's selection rectangle")
+
+        self.remove_btn = remove_btn
+        self.remove_btn.setParent(self)
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(4, 2, 4, 2)
+        layout.setSpacing(6)
+        layout.addWidget(self.select_radio)
+        layout.addWidget(self.source_combo, 1)
+        layout.addWidget(self.blend_mode_combo)
+        layout.addWidget(self.width_spin)
+        layout.addWidget(self.opacity_slider)
+        layout.addWidget(self.color_picker)
+        layout.addWidget(self.remove_btn)
 
     @property
     def pending(self) -> bool:

@@ -8,24 +8,13 @@ from typing import ClassVar, override
 import vapoursynth as vs
 import vsengine.video
 from jetpytools import clamp, fallback
-from PySide6.QtCore import QPoint, QRect, QSignalBlocker, QSize, Qt, QTimer, Slot
+from PySide6.QtCore import QPoint, QRect, QSignalBlocker, QSize, QTimer, Slot
 from PySide6.QtGui import QColor, QCursor, QImage, QPixmap
-from PySide6.QtWidgets import (
-    QButtonGroup,
-    QComboBox,
-    QHBoxLayout,
-    QRadioButton,
-    QSlider,
-    QSpinBox,
-    QToolTip,
-    QVBoxLayout,
-    QWidget,
-)
+from PySide6.QtWidgets import QButtonGroup, QComboBox, QHBoxLayout, QToolTip, QVBoxLayout, QWidget
 from vsengine import UnifiedFuture
 
 from vsview.api import (
     ColorGenerator,
-    ColorPickerInput,
     GraphicsViewProxy,
     IconName,
     IconReloadMixin,
@@ -91,11 +80,6 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         self.selected_id: int | None = None
         self._color_gen = ColorGenerator()
         self._packed = dict[VideoOutputProxy, vs.VideoNode]()
-        self._combos = dict[int, QComboBox]()
-        self._blend_combos = dict[int, QComboBox]()
-        self._opacity_sliders = dict[int, QSlider]()
-        self._color_pickers = dict[int, ColorPickerInput]()
-        self._width_spins = dict[int, QSpinBox]()
         self._layer_counter = 0
         self._pending_frame: int | None = None
         self._pending_tasks = set[UnifiedFuture[None]]()
@@ -263,6 +247,9 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
     @override
     def on_hide(self) -> None:
         self._clear_view()
+
+    def layer_row(self, layer_id: int) -> LayerRow | None:
+        return self._rows.get(layer_id)
 
     # View application
     def _apply_to_view(self) -> None:
@@ -510,11 +497,6 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         while item := self.layers_layout.takeAt(0):
             if widget := item.widget():
                 widget.deleteLater()
-        self._combos.clear()
-        self._blend_combos.clear()
-        self._opacity_sliders.clear()
-        self._color_pickers.clear()
-        self._width_spins.clear()
         self._rows.clear()
         for button in self.button_group.buttons():
             self.button_group.removeButton(button)
@@ -524,62 +506,32 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         self._apply_row_pending()
 
     def _create_layer_row(self, layer: OverlayLayer) -> LayerRow:
-        row = LayerRow(layer.color, self.layers_container)
+        remove_btn = self.make_tool_button(IconName.X_CIRCLE, "Remove layer", icon_states=self.DEFAULT_ICON_STATES)
+        row = LayerRow(layer.color, remove_btn, self.layers_container, opacity_max=self.OPACITY_SLIDER_MAX)
         self._rows[layer.id] = row
-        layout = QHBoxLayout(row)
-        layout.setContentsMargins(4, 2, 4, 2)
-        layout.setSpacing(6)
 
-        radio = QRadioButton(row)
-        radio.setChecked(layer.id == self.selected_id)
-        radio.setToolTip("Select this layer to edit its region in the video view")
-        self.button_group.addButton(radio, layer.id)
-        radio.toggled.connect(partial(self._on_layer_selected, layer.id))
-        layout.addWidget(radio)
+        row.select_radio.setChecked(layer.id == self.selected_id)
+        self.button_group.addButton(row.select_radio, layer.id)
+        row.select_radio.toggled.connect(partial(self._on_layer_selected, layer.id))
 
-        combo = QComboBox(row)
-        combo.setObjectName("sourceCombo")
-        self._fill_source_combo(combo, layer.source)
-        combo.currentIndexChanged.connect(partial(self._on_source_changed, layer.id))
-        self._combos[layer.id] = combo
-        layout.addWidget(combo, 1)
+        self._fill_source_combo(row.source_combo, layer.source)
+        row.source_combo.currentIndexChanged.connect(partial(self._on_source_changed, layer.id))
 
-        blend = QComboBox(row)
-        blend.setObjectName("blendModeCombo")
-        for mode in BlendMode:
-            blend.addItem(mode.label, mode)
-        with QSignalBlocker(blend):
-            blend.setCurrentIndex(list(BlendMode).index(layer.blend_mode))
-        blend.setToolTip("Blend mode used to draw this layer over the current frame")
-        blend.currentIndexChanged.connect(partial(self._on_blend_mode_changed, layer.id))
-        self._blend_combos[layer.id] = blend
-        layout.addWidget(blend)
+        with QSignalBlocker(row.blend_mode_combo):
+            row.blend_mode_combo.setCurrentIndex(list(BlendMode).index(layer.blend_mode))
+        row.blend_mode_combo.currentIndexChanged.connect(partial(self._on_blend_mode_changed, layer.id))
 
-        spin = QSpinBox(row, suffix=" px", minimum=SELECTION_WIDTH_MIN, maximum=SELECTION_WIDTH_MAX, value=layer.width)
-        spin.setToolTip("Pen width of this layer's selection rectangle outline in pixels")
-        spin.valueChanged.connect(partial(self._on_width_changed, layer.id))
-        self._width_spins[layer.id] = spin
-        layout.addWidget(spin)
+        row.width_spin.setValue(layer.width)
+        row.width_spin.valueChanged.connect(partial(self._on_width_changed, layer.id))
 
-        slider = QSlider(Qt.Orientation.Horizontal, row)
-        slider.setRange(0, self.OPACITY_SLIDER_MAX)
-        slider.setValue(round(layer.opacity * self.OPACITY_SLIDER_MAX))
-        slider.setMaximumWidth(120)
-        slider.setToolTip(f"{round(layer.opacity * 100)}%")
-        slider.valueChanged.connect(partial(self._on_opacity_changed, layer.id))
-        self._opacity_sliders[layer.id] = slider
-        layout.addWidget(slider)
+        row.opacity_slider.setValue(round(layer.opacity * self.OPACITY_SLIDER_MAX))
+        row.opacity_slider.setToolTip(f"{round(layer.opacity * 100)}%")
+        row.opacity_slider.valueChanged.connect(partial(self._on_opacity_changed, layer.id))
 
-        picker = ColorPickerInput(row, show_hex=False)
-        picker.setToolTip("Outline color of this layer's selection rectangle")
-        picker.color = layer.color
-        picker.colorChanged.connect(partial(self._on_color_changed, layer.id))
-        self._color_pickers[layer.id] = picker
-        layout.addWidget(picker)
+        row.color_picker.color = layer.color
+        row.color_picker.colorChanged.connect(partial(self._on_color_changed, layer.id))
 
-        remove_btn = self.make_tool_button(IconName.X_CIRCLE, "Remove layer", row, icon_states=self.DEFAULT_ICON_STATES)
         remove_btn.clicked.connect(partial(self._on_remove_layer, layer.id))
-        layout.addWidget(remove_btn)
 
         return row
 
@@ -593,8 +545,8 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
 
     def _refresh_combos(self) -> None:
         for layer in self.layers:
-            if (combo := self._combos.get(layer.id)) is not None:
-                self._fill_source_combo(combo, layer.source)
+            if (row := self._rows.get(layer.id)) is not None:
+                self._fill_source_combo(row.source_combo, layer.source)
 
     def _show_draw_hint(self) -> None:
         if self.edit_btn.isChecked():
@@ -678,10 +630,10 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
     @Slot(int, int)
     def _on_source_changed(self, layer_id: int, index: int) -> None:
         layer = next((layer for layer in self.layers if layer.id == layer_id), None)
-        combo = self._combos.get(layer_id)
-        if layer is None or combo is None:
+        row = self._rows.get(layer_id)
+        if layer is None or row is None:
             return
-        vs_index = combo.itemData(index)
+        vs_index = row.source_combo.itemData(index)
         source = next((v for v in self.api.voutputs if v.vs_index == vs_index), None)
         if source is None or source == layer.source:
             return
@@ -695,12 +647,12 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
     @Slot(int, int)
     def _on_blend_mode_changed(self, layer_id: int, index: int) -> None:
         layer = next((layer for layer in self.layers if layer.id == layer_id), None)
-        combo = self._blend_combos.get(layer_id)
-        if layer is None or combo is None:
+        row = self._rows.get(layer_id)
+        if layer is None or row is None:
             return
         try:
             # itemData of a StrEnum comes back as its plain string value
-            mode = BlendMode(combo.itemData(index))
+            mode = BlendMode(row.blend_mode_combo.itemData(index))
         except ValueError:
             return
         if mode is layer.blend_mode:
@@ -716,7 +668,8 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
             return
 
         layer.opacity = value / self.OPACITY_SLIDER_MAX
-        if (slider := self._opacity_sliders.get(layer_id)) is not None:
+        if (row := self._rows.get(layer_id)) is not None:
+            slider = row.opacity_slider
             text = f"{value}%"
             slider.setToolTip(text)
             if slider.isVisible():
@@ -751,11 +704,6 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
             return
 
         self.layers.remove(layer)
-        self._combos.pop(layer_id, None)
-        self._blend_combos.pop(layer_id, None)
-        self._opacity_sliders.pop(layer_id, None)
-        self._color_pickers.pop(layer_id, None)
-        self._width_spins.pop(layer_id, None)
         self._rows.pop(layer_id, None)
 
         view = self.api.current_view

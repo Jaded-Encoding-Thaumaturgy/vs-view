@@ -99,7 +99,18 @@ class HarnessGraphicsViewProxy:
     def __init__(self, harness: HarnessPluginController | None = None) -> None:
         self.testing = HarnessTesting(
             self,
-            ["_rect_selections", "_rect_selection_styles", "_editable_selection", "_overlay_layers"],
+            [
+                "_rect_selections",
+                "_rect_selection_styles",
+                "_editable_selection",
+                "_overlay_layers",
+                "rect_selections",
+                "rect_selection_styles",
+                "overlay_layers",
+                "has_rect_selections",
+                "has_overlay_layers",
+                "editable_selection",
+            ],
         )
         self.viewport = HarnessViewportProxy()
         self._rect_selections: dict[str, dict[Hashable, QRect]] = {}
@@ -123,6 +134,43 @@ class HarnessGraphicsViewProxy:
     @property
     def cursor_pos(self) -> QPointF:
         return self._cursor_pos
+
+    @property
+    def editable_selection(self) -> tuple[_PluginLike | None, str, Hashable] | None:
+        """The currently editable selection as (plugin, group, selection id), or None."""
+        if self._editable_selection is None:
+            return None
+        key, sel_id = self._editable_selection
+        if self._harness is not None:
+            plugin, group = self._harness.plugin_keys.resolve(key)
+            return plugin, group, sel_id
+        return None, key, sel_id
+
+    def rect_selections(self, plugin: _PluginLike, group: str = "") -> dict[Hashable, QRect]:
+        """The plugin's registered rect selections for the group, keyed by selection id."""
+        return self._rect_selections.get(self._key(plugin, group), {})
+
+    def rect_selection_styles(
+        self, plugin: _PluginLike, group: str = ""
+    ) -> dict[Hashable, tuple[QColor | None, int | None, bool]]:
+        """The outline styles of the plugin's rect selections for the group, keyed by selection id."""
+        return self._rect_selection_styles.get(self._key(plugin, group), {})
+
+    def overlay_layers(
+        self, plugin: _PluginLike, group: str = ""
+    ) -> dict[Hashable, tuple[QPixmap, QRect, float, CompMode]]:
+        """The plugin's overlay layers for the group, keyed by layer id."""
+        return self._overlay_layers.get(self._key(plugin, group), {})
+
+    def has_rect_selections(self, plugin: _PluginLike) -> bool:
+        """Whether the plugin has any rect selection registered in any group."""
+        prefix = self._key(plugin)
+        return any(key == prefix or key.startswith(f"{prefix}.") for key in self._rect_selections)
+
+    def has_overlay_layers(self, plugin: _PluginLike) -> bool:
+        """Whether the plugin has any overlay layer registered in any group."""
+        prefix = self._key(plugin)
+        return any(key == prefix or key.startswith(f"{prefix}.") for key in self._overlay_layers)
 
     def _key(self, plugin: _PluginLike, group: str = "") -> str:
         if self._harness is not None:
