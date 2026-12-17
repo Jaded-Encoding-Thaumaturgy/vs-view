@@ -15,7 +15,14 @@ from PySide6.QtGui import QCursor, QImage, QShowEvent
 from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QVBoxLayout, QWidget
 from vsengine.futures import UnifiedFuture
 
-from vsview.api import PluginAPI, VideoOutputProxy, WidgetPluginBase, run_in_background, run_in_loop
+from vsview.api import (
+    NotificationSeverity,
+    PluginAPI,
+    VideoOutputProxy,
+    WidgetPluginBase,
+    run_in_background,
+    run_in_loop,
+)
 from vsview.env import getenv_bool
 
 from .analysis import enrich_cytoscape_payload
@@ -407,7 +414,11 @@ class GraphPlugin(WidgetPluginBase[GraphSettings, None]):
             return
 
         if (node := cached.graph.nodes_by_id.get(node_id)) is None:
-            logger.warning("Cannot copy %s: node '%s' not found in current graph.", target.description, node_id)
+            self.api.notify(
+                f"Cannot copy {target.description}: node '{node_id}' not found in current graph.",
+                NotificationSeverity.WARNING,
+                self.display_name,
+            )
             return
 
         with self.api.vs_context():
@@ -477,7 +488,11 @@ class GraphPlugin(WidgetPluginBase[GraphSettings, None]):
                 return cached
 
             if (voutput := next((v for v in self.api.voutputs if v.vs_index == key), None)) is None:
-                logger.error("Failed to extract graph: output %d does not exist", key)
+                self.api.notify(
+                    f"Failed to extract graph: output {key} does not exist",
+                    NotificationSeverity.ERROR,
+                    self.display_name,
+                )
                 return None
 
             generation = self._generation
@@ -487,8 +502,8 @@ class GraphPlugin(WidgetPluginBase[GraphSettings, None]):
                     graph = vsgraph.get_graph(voutput.source_clip)
                     cached = CachedGraph(graph=graph, payload=enrich_cytoscape_payload(graph, graph.to_cytoscape()))
                 except Exception as e:
-                    logger.error("Failed to extract graph from output %d: %s", key, e)
-                    logger.debug("", exc_info=e)
+                    self.api.notify(f"Failed to extract graph from output {key}: {e}", "error", self.display_name)
+                    logger.debug("Full traceback:", exc_info=e)
                     return None
 
             self._graph_cache[key] = cached
@@ -502,8 +517,7 @@ class GraphPlugin(WidgetPluginBase[GraphSettings, None]):
         encoded = data_base64.split(",", 1)[-1].strip()
         image = QImage()
         if not image.loadFromData(base64.b64decode(encoded, validate=True), "PNG"):
-            self.api.statusMessage.emit("Failed to copy graph image: the image is empty or invalid")
-            logger.error("Failed to copy graph image: the image is empty or invalid")
+            self.api.notify("Failed to copy graph image: the image is empty or invalid", "error", self.display_name)
             return
         vsengine.from_thread(lambda: QApplication.clipboard().setImage(image))
         self.api.statusMessage.emit("Copied graph image to clipboard")
@@ -513,8 +527,7 @@ class GraphPlugin(WidgetPluginBase[GraphSettings, None]):
     def _save_image(self, path: str, data_base64: str) -> None:
         encoded = data_base64.split(",", 1)[-1].strip()
         if not (data := base64.b64decode(encoded, validate=True)):
-            self.api.statusMessage.emit("Failed to save graph image: the image is empty")
-            logger.error("Failed to save graph image: the image is empty")
+            self.api.notify("Failed to save graph image: the image is empty", "error", self.display_name)
             return
         Path(path).write_bytes(data)
         self.api.statusMessage.emit(f"Saved graph image to {path}")

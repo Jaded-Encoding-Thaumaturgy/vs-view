@@ -122,7 +122,11 @@ class MonacoEditorDock(QDockWidget, IconReloadMixin):
         elif MonacoEditorDock.INDEX_PATH.is_file():
             url = QUrl.fromLocalFile(MonacoEditorDock.INDEX_PATH)
         else:
-            logger.error("The editor frontend is not built: %s is missing", MonacoEditorDock.INDEX_PATH)
+            self.api.notify(
+                f"The editor frontend is not built: {MonacoEditorDock.INDEX_PATH} is missing",
+                "error",
+                title="Editor",
+            )
             self.editor.setHtml(
                 "<h3>The editor frontend is not built.</h3>"
                 f"<p><code>{html.escape(str(MonacoEditorDock.INDEX_PATH))}</code> is missing.</p>"
@@ -134,7 +138,7 @@ class MonacoEditorDock(QDockWidget, IconReloadMixin):
             self.editor.load(url)
 
         # Initialize LSP Process Manager
-        self.lsp_manager = LSPProcessManager(self)
+        self.lsp_manager = LSPProcessManager(self, self.api)
 
         container = QWidget(self)
         layout = QVBoxLayout(container)
@@ -327,8 +331,8 @@ class MonacoEditorDock(QDockWidget, IconReloadMixin):
         try:
             with (resolved := filepath.resolve()).open(encoding="utf-8", newline="") as f:
                 content = f.read()
-        except Exception:
-            logger.exception("Error opening script from %s:", filepath)
+        except Exception as e:  # ruff: ignore[catch-exception-or-base-exception]
+            self.api.notify(f"Error opening script {filepath}: {e}", "error", title="Editor", exc_info=True)
             return False
 
         uri = resolved.as_uri()
@@ -394,7 +398,7 @@ class MonacoEditorDock(QDockWidget, IconReloadMixin):
 
         def on_failed(filepath: Path, exc: BaseException | None = None) -> None:
             if exc is not None:
-                logger.error("Error saving script to %s:", filepath, exc_info=exc)
+                self.api.notify(f"Error saving script to {filepath}: {exc}", "error", title="Editor", exc_info=exc)
 
             if not Shiboken.isValid(self):
                 return
@@ -528,7 +532,7 @@ class MonacoEditorDock(QDockWidget, IconReloadMixin):
         self.format_btn.setDisabled(True)
 
         if not (ruff_binary := find_ruff()):
-            logger.error("ruff executable not found")
+            self.api.notify("ruff executable not found; cannot format the document", "error", title="Editor")
             self.format_btn.setEnabled(True)
             return
 
@@ -549,7 +553,7 @@ class MonacoEditorDock(QDockWidget, IconReloadMixin):
 
         (
             run_ruff()
-            .catch(lambda e: logger.error("Error formatting code with ruff:", exc_info=e))
+            .catch(lambda e: self.api.notify(f"Error formatting code: {e}", "error", title="Editor", exc_info=e))
             .add_loop_callback(lambda _: self.format_btn.setEnabled(True))
         )
 
@@ -628,8 +632,8 @@ class MonacoEditorDock(QDockWidget, IconReloadMixin):
 
                     output_stubs(input_file=None, output=stub_file)
                 logger.debug("VapourSynth stubs generated successfully.")
-            except Exception:
-                logger.exception("Failed to generate VapourSynth stubs:")
+            except Exception as e:  # ruff: ignore[catch-exception-or-base-exception]
+                self.api.notify(f"Failed to generate VapourSynth stubs: {e}", "error", title="Editor", exc_info=True)
 
         self.loop.from_thread(self._send_pyrefly_settings)
 
@@ -976,7 +980,7 @@ class EditorWorkspace(
         if state := self.settings.local_.dock_state:
             res = self.restoreState(state)
             if not res:
-                logger.warning("Failed to restore dock state")
+                self.api.notify("Failed to restore the dock state", "warning", title="Editor")
             return
 
         if self._saved_dock_sizes and all(s > 0 for s in self._saved_dock_sizes):
@@ -1001,7 +1005,11 @@ class EditorWorkspace(
                 try:
                     code = new_path.read_text(encoding="utf-8")
                 except (OSError, UnicodeDecodeError) as e:
-                    logger.warning("Could not read the main script %s, using the editor text: %s", new_path, e)
+                    self.api.notify(
+                        f"Could not read the main script {new_path}, using the editor text: {e}",
+                        "warning",
+                        title="Editor",
+                    )
             self.content = ContentPath(code, str(new_path))
 
             if is_file:

@@ -86,9 +86,9 @@ class AudioConvert(NodeProcessor[AudioNode, GlobalSettings]):
                 dither_type=self.settings.global_.dither_type,
             )
         except Error as e:
-            logger.exception("std.AudioResample failed on audio %r", audio)
             self.api.notify(
                 f"{self.display_name} failed, playing the audio unconverted: {e}",
                 NotificationSeverity.WARNING,
+                exc_info=True,
             )
             return audio

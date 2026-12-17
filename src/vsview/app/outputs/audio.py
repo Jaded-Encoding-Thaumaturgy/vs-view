@@ -147,17 +147,12 @@ class AudioOutput:
             if (processor := PluginManager.audio_processor) is not None:
                 try:
                     audio = processor(api).prepare(audio)
-                except Exception as e:
+                except Exception as e:  # ruff: ignore[catch-exception-or-base-exception]
                     name = getattr(processor, "display_name", processor.__name__)
-                    logger.exception(
-                        "Audio processor %r failed on audio output %r, playing the raw audio",
-                        name,
-                        self.vs_name,
-                    )
                     api.notify(
-                        f"Audio processor {name!r} failed on audio output {self.vs_name!r}, "  # no format
-                        f"playing the raw audio: {e}",
+                        f"Audio processor {name!r} failed on audio output {self.vs_name!r}, playing the raw audio: {e}",
                         Notification.Severity.WARNING,
+                        exc_info=True,
                     )
 
             if self.vs_output.num_channels > 2 and self.downmix:
@@ -264,11 +259,6 @@ class AudioOutput:
         self.sink.setup(SettingsManager.global_settings.playback.audio_buffer_size * self.bytes_per_frame, self.volume)
 
         if not self.sink.ready:
-            logger.error(
-                "Failed to start audio sink - format may not be supported (%d Hz, speed=%.2fx)",
-                self.qformat.sampleRate(),
-                speed,
-            )
             return False
 
         self.volume = volume

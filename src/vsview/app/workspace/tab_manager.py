@@ -375,7 +375,7 @@ class TabManager(QWidget, IconReloadMixin):
             return
 
         if self.controller.busy or not self.switch_allowed():
-            logger.warning("Workspace is busy, cannot switch output")
+            self.controller.api.notify("Workspace is busy, cannot switch output", "warning", key="vsview.playback.busy")
             with QSignalBlocker(self.tabs):
                 self.tabs.setCurrentIndex(self.tabs.previous_tab_index)
             return

@@ -48,6 +48,7 @@ from vsview.api import (
     IconName,
     IconReloadMixin,
     Login,
+    NotificationSeverity,
     PluginAPI,
     SegmentedControl,
     Spin,
@@ -823,20 +824,35 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
         try:
             frames = ast.literal_eval(text)
         except (SyntaxError, ValueError) as e:
-            logger.error("Failed to parse frame list: %s", e)
+            self.api.notify(
+                f"Failed to parse frame list: {e}",
+                NotificationSeverity.ERROR,
+                self.display_name,
+                f"{self.identifier}.frame_list",
+            )
             return
 
         if isinstance(frames, int):
             frames = [frames]
         elif not isinstance(frames, Sequence):
-            logger.error("Invalid frame list format: %s", text)
+            self.api.notify(
+                f"Invalid frame list format: {text}",
+                NotificationSeverity.ERROR,
+                self.display_name,
+                f"{self.identifier}.frame_list",
+            )
             return
 
         for f in frames:
             if f in range(self.api.current_voutput.info.total_frames):
                 self.frames_list.add_item(frame=f)
             else:
-                logger.warning("Skipping invalid frame number: %s", f)
+                self.api.notify(
+                    f"Skipping invalid frame number: {f}",
+                    NotificationSeverity.WARNING,
+                    self.display_name,
+                    f"{self.identifier}.frame_list",
+                )
 
     @Slot()
     def on_select_frames_clicked(self) -> None:
@@ -871,7 +887,12 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
             if isinstance(exc, CancelledError):
                 logger.info("Frame selection cancelled.")
             else:
-                logger.error("Error during frame selection: %s", exc)
+                self.api.notify(
+                    f"Error during frame selection: {exc}",
+                    NotificationSeverity.ERROR,
+                    self.display_name,
+                    f"{self.identifier}.select_frames",
+                )
 
         worker = SelectFrameWorker(self.api, cfg, self.progress_bar.update_progress, self)
         self._select_frames_worker = worker
@@ -902,7 +923,12 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
                 if isinstance(exc, CancelledError):
                     logger.info("Frame extraction cancelled.")
                 else:
-                    logger.error("Error during frame extraction: %s", exc)
+                    self.api.notify(
+                        f"Error during frame extraction: {exc}",
+                        NotificationSeverity.ERROR,
+                        self.display_name,
+                        f"{self.identifier}.extract_frames",
+                    )
                 return []
 
             self._extraction_finished = False
@@ -1047,7 +1073,12 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
     @Slot()
     def on_upload_btn_clicked(self) -> None:
         if not self._extracted:
-            logger.error("No extracted frames to upload")
+            self.api.notify(
+                "No extracted frames to upload",
+                NotificationSeverity.WARNING,
+                self.display_name,
+                f"{self.identifier}.upload",
+            )
             return
 
         data = self.frames_list.get_data()
@@ -1090,7 +1121,12 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
         labels: dict[int, str],
     ) -> None:
         if not self._extracted:
-            logger.error("No extracted frames to upload")
+            self.api.notify(
+                "No extracted frames to upload",
+                NotificationSeverity.WARNING,
+                self.display_name,
+                f"{self.identifier}.upload",
+            )
             self._on_upload_error()
             return
 
@@ -1124,7 +1160,12 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
                 image_path = extracted.images.get(frame)
 
                 if not image_path or not image_path.is_file():
-                    logger.error("Missing extracted image for frame %s in %s", frame, extracted.directory)
+                    self.api.notify(
+                        f"Missing extracted image for frame {frame} in {extracted.directory}",
+                        NotificationSeverity.ERROR,
+                        self.display_name,
+                        f"{self.identifier}.upload",
+                    )
                     self._on_upload_error()
                     return
 
@@ -1133,7 +1174,7 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
             sources.append(ComparisonSource(labels[extracted.vs_index], images))
 
         if not sources or not any(images for _, images in sources):
-            logger.error("No images found to upload")
+            self.api.notify("No images found to upload", "error", self.display_name, f"{self.identifier}.upload")
             self._on_upload_error()
             return
 
@@ -1163,7 +1204,13 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
                 self._pending_upload = None
 
             def on_upload_success(url: str) -> None:
-                logger.info("Upload complete: %s", url)
+                self.api.notify(
+                    f"Upload complete: {url}",
+                    NotificationSeverity.SUCCESS,
+                    self.display_name,
+                    f"{self.identifier}.upload",
+                    log=True,
+                )
                 self._reported_url = url
                 escaped_url = html.escape(url)
                 self.url_label.setText(f'<a href="{escaped_url}">{escaped_url}</a>')
@@ -1175,9 +1222,20 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
 
             def on_upload_error(exc: BaseException) -> None:
                 if isinstance(exc, asyncio.CancelledError):
-                    logger.info("Upload cancelled.")
+                    self.api.notify(
+                        "Upload cancelled",
+                        NotificationSeverity.INFO,
+                        self.display_name,
+                        f"{self.identifier}.upload",
+                        log=True,
+                    )
                 else:
-                    logger.error("Error during upload: %s", exc)
+                    self.api.notify(
+                        f"Error during upload: {exc}",
+                        NotificationSeverity.ERROR,
+                        self.display_name,
+                        f"{self.identifier}.upload",
+                    )
                 self._update_buttons_state()
 
             self._pending_upload = (

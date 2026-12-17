@@ -23,6 +23,7 @@ from ...types import PathLike, Time
 from ...vsenv import run_in_loop
 from ..settings import SettingsManager
 from ..settings.models import LocalSettings
+from ..views import Notification
 from .lifecycle import LoadResult
 from .loader import LoaderWorkspace, VSEngineWorkspace
 
@@ -429,14 +430,16 @@ class VideoFileWorkspace(GenericFileWorkspace):
     @override
     def loader(self) -> None:
         if not self.content.exists():
-            logger.error("File not found: %s", self.content)
-            raise FileNotFoundError(f"File not found: {self.content}")
+            msg = f"File not found: {self.content}"
+            self._notify(msg, Notification.Severity.ERROR, title="Load")
+            raise FileNotFoundError(msg)
 
         try:
             with self.env.use():
                 self._source().set_output()
-        except Exception:
-            logger.exception("There was an error:")
+        except Exception as e:
+            msg = f"Failed to load {self.content}: {e}"
+            self._notify(msg, Notification.Severity.ERROR, title="Load", exc_info=True)
             raise
 
         logger.debug("Loaded file: %s", self.content)
@@ -467,7 +470,8 @@ class PythonScriptWorkspace(GenericFileWorkspace, VSEngineWorkspace[Path]):
     @override
     def loader(self) -> None:
         if not self.content.exists():
-            logger.error("File not found: %s", self.content)
-            raise FileNotFoundError(f"File not found: {self.content}")
+            msg = f"File not found: {self.content}"
+            self._notify(msg, Notification.Severity.ERROR, title="Load")
+            raise FileNotFoundError(msg)
 
         return super().loader()

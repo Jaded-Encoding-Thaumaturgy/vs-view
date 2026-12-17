@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import sys
 from collections import deque
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import ClassVar, cast, override
+from logging import ERROR, INFO, WARNING, getLogger
+from typing import ClassVar, Self, cast, override
 
 from PySide6.QtCore import (
     QEasingCurve,
@@ -35,6 +37,8 @@ from ...assets import IconName
 from ..icon import IconReloadMixin, load_icon
 from ..settings import SettingsManager
 
+logger = getLogger(__name__)
+
 
 @dataclass(frozen=True, slots=True)
 class Notification:
@@ -43,10 +47,18 @@ class Notification:
     class Severity(StrEnum):
         """Severity of a notification. It sets the icon, the accent color and the default timeout."""
 
-        INFO = "info"
-        SUCCESS = "success"
-        WARNING = "warning"
-        ERROR = "error"
+        INFO = "info", INFO
+        SUCCESS = "success", INFO
+        WARNING = "warning", WARNING
+        ERROR = "error", ERROR
+
+        level: int
+
+        def __new__(cls, value: str, level: int) -> Self:
+            obj = str.__new__(cls, value)
+            obj._value_ = value
+            obj.level = level
+            return obj
 
     message: str
     severity: Severity = Severity.INFO
@@ -58,6 +70,29 @@ class Notification:
     Delay before the card closes by itself. `0` keeps it until the user closes it.
     `None` keeps error notifications open and uses the notification timeout setting for the other ones.
     """
+
+    @staticmethod
+    def log(
+        message: str,
+        severity: Notification.Severity,
+        log: bool | None = None,
+        exc_info: bool | BaseException = False,
+        stacklevel: int = 2,
+    ) -> None:
+        if log is None:
+            log = severity in (Notification.Severity.ERROR, Notification.Severity.WARNING)
+        if not log:
+            return
+
+        try:
+            frame = sys._getframe(stacklevel - 1)
+        except ValueError:
+            rlogger = logger
+        else:
+            name = frame.f_globals.get("__name__")
+            rlogger = getLogger(name) if isinstance(name, str) else logger
+
+        rlogger.log(severity.level, message, stacklevel=stacklevel, exc_info=exc_info)
 
 
 NotificationSeverity = Notification.Severity

@@ -17,7 +17,7 @@ from PySide6.QtCore import QObject, QProcess, QUrl, Slot
 from PySide6.QtNetwork import QHostAddress
 from PySide6.QtWebSockets import QWebSocket, QWebSocketProtocol, QWebSocketServer
 
-from vsview.api import QObjectSet
+from vsview.api import PluginAPI, QObjectSet
 from vsview.env import getenv_bool
 
 from .utils import find_executable
@@ -80,9 +80,10 @@ CLIENT_VIRTUAL_PATTERN = re.compile(
 class LSPProcessServer(QObject):
     """Manages a single LSP subprocess and its associated WebSocket bridge server."""
 
-    def __init__(self, config: LSPConfig, parent: QObject | None = None) -> None:
+    def __init__(self, config: LSPConfig, api: PluginAPI, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self.config = config
+        self.api = api
         self.server: QWebSocketServer | None = None
         self.clients = QObjectSet[QWebSocket]()
         self.process: QProcess | None = None
@@ -112,12 +113,20 @@ class LSPProcessServer(QObject):
         if executable_name.is_file():
             binary = executable_name.resolve()
         elif not (binary := find_executable(str(executable_name))):
-            logger.error("LSP executable %r for %r not found.", executable_name, self.config.id)
+            self.api.notify(
+                f"LSP executable {str(executable_name)!r} for {self.config.name!r} not found.",
+                "error",
+                "LSP",
+            )
             return -1
 
         self.server = QWebSocketServer(f"LSP Bridge ({self.config.name})", QWebSocketServer.SslMode.NonSecureMode, self)
         if not self.server.listen(QHostAddress.SpecialAddress.LocalHost, port):
-            logger.error("Failed to start LSP WebSocket server for %r: %s", self.config.id, self.server.errorString())
+            self.api.notify(
+                f"Failed to start the LSP WebSocket server for {self.config.name!r}: {self.server.errorString()}",
+                "error",
+                "LSP",
+            )
             return -1
 
         actual_port = self.server.serverPort()
@@ -134,12 +143,17 @@ class LSPProcessServer(QObject):
         try:
             self.process.start(str(binary), self.config.command[1:])
             started = self.process.waitForStarted(LSP_START_TIMEOUT_MS)
-        except Exception:
-            logger.exception("Failed to launch LSP subprocess for %r:", self.config.id)
+        except Exception as e:  # ruff: ignore[catch-exception-or-base-exception]
+            self.api.notify(
+                f"Failed to launch the LSP subprocess for {self.config.name!r}: {e}",
+                "error",
+                "LSP",
+                exc_info=True,
+            )
             started = False
 
         if not started:
-            logger.error("LSP subprocess for %r did not start.", self.config.id)
+            self.api.notify(f"The LSP subprocess for {self.config.name!r} did not start.", "error", "LSP")
             self.stop()
             return -1
 
@@ -296,7 +310,12 @@ class LSPProcessServer(QObject):
     @Slot(QProcess.ProcessError)
     def _on_process_error(self, error: QProcess.ProcessError) -> None:
         if self.process:
-            logger.error("LSP QProcess error for %r (%s): %s", self.config.id, error, self.process.errorString())
+            self.api.notify(
+                f"LSP process error for {self.config.name!r} ({error}): {self.process.errorString()}",
+                "error",
+                title="LSP",
+                key=f"vsview_editor.lsp.error.{self.config.id}",
+            )
 
     @Slot(int, QProcess.ExitStatus)
     def _on_process_finished(self, exit_code: int, exit_status: QProcess.ExitStatus) -> None:
@@ -373,16 +392,17 @@ class LSPProcessServer(QObject):
 
 
 class LSPProcessManager(QObject):
-    def __init__(self, parent: QObject) -> None:
+    def __init__(self, parent: QObject, api: PluginAPI) -> None:
         super().__init__(parent)
         self.servers = dict[str, LSPProcessServer]()
+        self.api = api
 
     def start_server(self, config: LSPConfig, port: int = 0, workspace_dir: Path | None = None) -> int:
         if config.id in self.servers:
             logger.debug("LSP server %r is already running. Stopping existing server first.", config.id)
             self.stop_server(config.id)
 
-        server = LSPProcessServer(config, self)
+        server = LSPProcessServer(config, self.api, self)
         actual_port = server.start(port=port, workspace_dir=workspace_dir)
         if actual_port > 0:
             self.servers[config.id] = server

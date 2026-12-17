@@ -137,9 +137,8 @@ class ExportQueueManager:
                         NotificationSeverity.WARNING,
                         key=job.notification_key,
                     )
-                except Exception as exc:
-                    logger.exception("Unexpected error during export job execution")
-                    self.api.notify(f"Export failed: {exc}", NotificationSeverity.ERROR, key=job.notification_key)
+                except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception]
+                    self.api.notify(f"Export failed: {exc}", "error", key=job.notification_key, exc_info=True)
                 finally:
                     job.done_event.set()
                     with self._lock:
@@ -164,7 +163,11 @@ class ExportQueueManager:
             try:
                 trimmed = job.voutput.vs_output.clip[s : e + 1]
             except vs.Error as exc:
-                logger.error("Failed to slice clip: %s", exc)
+                self.api.notify(
+                    f"Failed to slice clip for {dest_file.name}: {exc}",
+                    NotificationSeverity.ERROR,
+                    key=job.notification_key,
+                )
                 failed.append(dest_file.name[:100])
                 continue
 
@@ -172,19 +175,33 @@ class ExportQueueManager:
             try:
                 if job.fmt == "ffv1" and (cfmt.bits_per_sample > 16 or cfmt.sample_type == vs.FLOAT):
                     target_fmt = cfmt.replace(bits_per_sample=16, sample_type=vs.INTEGER)
-                    logger.warning("Converting format %s to 16-bit integer (%s)", cfmt.name, target_fmt.name)
+                    self.api.notify(
+                        f"Converting format {cfmt.name} to 16-bit integer ({target_fmt.name}) for {dest_file.name}",
+                        NotificationSeverity.WARNING,
+                    )
                     trimmed = trimmed.resize.Point(format=target_fmt)
                 elif job.fmt == "h264":
                     if cfmt.color_family == vs.RGB:
                         target_fmt = cfmt.replace(color_family=vs.YUV, bits_per_sample=8, sample_type=vs.INTEGER)
-                        logger.warning("Converting RGB format %s to %s", cfmt.name, target_fmt.name)
+                        self.api.notify(
+                            f"Converting RGB format {cfmt.name} to {target_fmt.name} for {dest_file.name}",
+                            NotificationSeverity.WARNING,
+                        )
                         trimmed = trimmed.resize.Point(format=target_fmt, matrix_s="709")
                     elif cfmt.bits_per_sample > 8:
                         target_fmt = cfmt.replace(bits_per_sample=8, sample_type=vs.INTEGER)
-                        logger.warning("Converting format %s to 8-bit (%s)", cfmt.name, target_fmt.name)
+                        self.api.notify(
+                            f"Converting format {cfmt.name} to 8-bit ({target_fmt.name}) for {dest_file.name}",
+                            NotificationSeverity.WARNING,
+                        )
                         trimmed = trimmed.resize.Point(format=target_fmt)
-            except vs.Error:
-                logger.exception("Failed to convert format for output %s", job.voutput.vs_index)
+            except vs.Error as exc:
+                self.api.notify(
+                    f"Failed to convert format for {dest_file.name}: {exc}",
+                    NotificationSeverity.ERROR,
+                    key=job.notification_key,
+                    exc_info=True,
+                )
                 failed.append(dest_file.name[:100])
                 continue
 
@@ -193,26 +210,28 @@ class ExportQueueManager:
             except Cancelled:
                 self.api.notify(f"Export cancelled for {dest_file.name}.", key=job.notification_key)
                 return
-            except Exception as exc:
-                logger.exception("Export failed for %s", dest_file)
+            except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception]
                 self.api.notify(
                     f"Export failed for {dest_file.name}: {exc}",
                     NotificationSeverity.ERROR,
                     key=job.notification_key,
+                    exc_info=True,
                 )
                 return
 
         if failed:
-            message = f"Exported {total - len(failed)} of {total} clip(s). Failed: {', '.join(failed)}"
-            logger.warning(message)
-            self.api.notify(message, NotificationSeverity.WARNING, key=job.notification_key)
+            self.api.notify(
+                f"Exported {total - len(failed)} of {total} clip(s). Failed: {', '.join(failed)}",
+                NotificationSeverity.WARNING,
+                key=job.notification_key,
+            )
             return
 
-        logger.info("Successfully exported %s clip(s).", total)
         self.api.notify(
             f"Successfully exported {total} clip(s).",
             NotificationSeverity.SUCCESS,
             key=job.notification_key,
+            log=True,
         )
 
     def _export_clip(self, job: ExportJob, clip: vs.VideoNode, destination_file: Path, ffmpeg_args: list[str]) -> None:

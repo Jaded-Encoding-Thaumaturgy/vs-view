@@ -19,6 +19,7 @@ from ..garbage import GarbageCollector
 from ..outputs import AudioBuffer, FrameBuffer
 from ..settings import SettingsManager
 from ..utils import WorkTracker
+from ..views import Notification
 from ..views.timeline import TimelineControlBar
 
 if TYPE_CHECKING:
@@ -167,6 +168,9 @@ class PlaybackManager(QObject):
 
     playbackStateChanged = Signal(bool)  # is playing
 
+    # Notification signal
+    notificationRequested = Signal(object)  # Notification
+
     def __init__(
         self,
         loop: QtEventLoop,
@@ -292,7 +296,12 @@ class PlaybackManager(QObject):
             return False
 
         if check_busy and self._controller.busy:
-            logger.warning("At least one plugin is busy, cannot request frame")
+            self._notify(
+                "At least one plugin is busy, cannot request frame",
+                Notification.Severity.WARNING,
+                key="vsview.playback.busy",
+            )
+
             if cb_render:
                 fut = Future[int]()
                 fut.set_result(2)
@@ -321,7 +330,12 @@ class PlaybackManager(QObject):
                 cb_render(fut)
 
         def on_error(exc: BaseException) -> None:
-            logger.error("Frame render failed with the message: %s", exc)
+            self._notify(
+                f"Frame render failed: {exc}",
+                Notification.Severity.ERROR,
+                "Rendering",
+                key="vsview.playback.render_failed",
+            )
 
             if cb_render:
                 cb_render(fut)
@@ -333,6 +347,18 @@ class PlaybackManager(QObject):
 
         fut.then(on_success, on_error, on_loop=True).add_done_callback(on_finally_done)
         return True
+
+    def _notify(
+        self,
+        message: str,
+        severity: Notification.Severity = Notification.Severity.INFO,
+        title: str = "",
+        key: str | None = None,
+        log: bool | None = None,
+        exc_info: bool | BaseException = False,
+    ) -> None:
+        Notification.log(message, severity, log=log, exc_info=exc_info, stacklevel=3)
+        self.notificationRequested.emit(Notification(message, severity, title, key))
 
     @run_in_background(name="RenderFrame")
     def _render_frame(self, n: int, voutput: VideoOutput, epoch: int, notify_plugins: bool = True) -> int:
@@ -512,7 +538,11 @@ class PlaybackManager(QObject):
             return
 
         if self._controller.busy:
-            logger.warning("At least one plugin is busy, cannot request frame")
+            self._notify(
+                "At least one plugin is busy, cannot request frame",
+                Notification.Severity.WARNING,
+                key="vsview.playback.busy",
+            )
             self._stop_playback()
             return
 
@@ -618,13 +648,15 @@ class PlaybackManager(QObject):
             try:
                 result = buffer.get_next_frame()
             except Exception as e:
-                logger.error(
-                    "An error occurred during rendering of frame %d:\n(%s) %s",
-                    self.state.current_frame + 1,
-                    e.__class__.__qualname__,
-                    e,
+                self._notify(
+                    f"An error occurred during rendering of frame {self.state.current_frame + 1}: "
+                    f"({e.__class__.__qualname__}) {e}",
+                    Notification.Severity.ERROR,
+                    title="Rendering",
+                    key="vsview.playback.render_failed",
                 )
                 logger.debug("Full traceback", exc_info=True)
+
                 self.loadFailed.emit()
                 return
 
@@ -691,7 +723,11 @@ class PlaybackManager(QObject):
                 props = next((voutput.props[n] for n in reversed(voutput.props) if n <= self.state.current_frame), None)
 
                 if not props or not (dnum := props.get("_DurationNum")) or not (dden := props.get("_DurationDen")):
-                    logger.warning("No duration props available for frame %d", self.state.current_frame)
+                    self._notify(
+                        f"No duration props available for frame {self.state.current_frame}; playback stopped",
+                        Notification.Severity.WARNING,
+                        key="vsview.playback.no_duration",
+                    )
                     return self._stop_playback()
 
                 self.state.next_frame_time_ns += cround(
@@ -779,11 +815,23 @@ class PlaybackManager(QObject):
             self._tbar.playback_container.settings.speed,
             self._tbar.playback_container.volume,
         ):
+            self._notify(
+                "Failed to start audio sink - format may not be supported "
+                f"({aoutput.qformat.sampleRate()} Hz, speed={self._tbar.playback_container.settings.speed:.2f}x)",
+                Notification.Severity.ERROR,
+                title="Audio",
+                key="vsview.audio.sink",
+            )
             return
 
         # Audio can only be played reliably if there are frame durations
         if not voutput.cum_durations:
-            logger.warning("No frame durations available, audio will not be played")
+            self._notify(
+                "No frame durations available, audio will not be played",
+                Notification.Severity.WARNING,
+                title="Audio",
+                key="vsview.playback.no_frame_durations",
+            )
             return
 
         with self._env.use():
@@ -847,10 +895,12 @@ class PlaybackManager(QObject):
             self.state.audio_timer.stop()
 
             if self.state.played_audio_frame != self.state.last_audio_frame:
-                logger.warning(
-                    "Audio stopped because audio frame %d was not ready in time. "
+                self._notify(
+                    f"Audio stopped because audio frame {self.state.played_audio_frame + 1} was not ready in time. "
                     'Raise the "Audio Buffer Size" playback setting if this happens often.',
-                    self.state.played_audio_frame + 1,
+                    Notification.Severity.WARNING,
+                    title="Audio",
+                    key="vsview.playback.audio_late",
                 )
             return
 
@@ -916,8 +966,14 @@ class PlaybackManager(QObject):
             for aoutput in self._outputs_manager.aoutputs:
                 try:
                     aoutput.prepare_audio(delay_s, self._controller.api)
-                except Exception:
-                    logger.exception("Failed to apply an audio delay of %ss to %r", delay_s, aoutput.vs_name)
+                except Exception:  # ruff: ignore[catch-exception-or-base-exception]
+                    self._notify(
+                        f"Failed to apply an audio delay of {delay_s}s to {aoutput.vs_name!r}",
+                        Notification.Severity.ERROR,
+                        title="Audio",
+                        key=f"vsview.audio_delay.{aoutput.vs_index}",
+                        exc_info=True,
+                    )
 
     @Slot(int)
     def _on_audio_output_changed(self, index: int) -> None:

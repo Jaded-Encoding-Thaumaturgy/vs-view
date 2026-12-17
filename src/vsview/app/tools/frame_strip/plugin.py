@@ -508,7 +508,13 @@ class FrameStripPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconRelo
             request_gen: int,
             vo: VideoOutputProxy,
         ) -> None:
-            logger.error("Failed to render frame %d for offset %d", frame_num, slot.offset, exc_info=e)
+            self.api.notify(
+                f"Failed to render frame {frame_num} for offset {slot.offset}: {e}",
+                "error",
+                self.display_name,
+                f"{self.identifier}.frame_error.{slot.offset}",
+                exc_info=e,
+            )
             self._on_frame_rendered(slot, frame_num, request_gen, vo, None)
 
         for offset, slot in list(self.slots.items()):

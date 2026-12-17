@@ -348,12 +348,12 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
                 return layer.source.packer_sdr.frame_to_qimage(frame)
 
         def on_error(layer: OverlayLayer, error: BaseException) -> None:
-            logger.error("Failed to render compare layer %d", layer.id, exc_info=error)
             self.api.notify(
                 f"Failed to render compare layer {layer.id}",
                 "error",
                 "Overlay",
                 f"{self.identifier}.on_frame_error",
+                exc_info=error,
             )
 
         def on_rendered(layer: OverlayLayer, gen: int, image: QImage | None) -> None:
@@ -396,10 +396,13 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         with self.api.vs_context():
             try:
                 packed = voutput.packer_sdr.pack_clip(voutput.vs_output.clip, voutput.vs_output.alpha)
-            except Exception:
-                msg = f"Failed to pack output {voutput.vs_name} for overlay"
-                logger.exception(msg)
-                self.api.notify(msg, "error", "Overlay")
+            except Exception:  # ruff: ignore[catch-exception-or-base-exception]
+                self.api.notify(
+                    f"Failed to pack output {voutput.vs_name} for overlay",
+                    "error",
+                    "Overlay",
+                    exc_info=True,
+                )
                 return None
             self._packed[voutput] = packed
 

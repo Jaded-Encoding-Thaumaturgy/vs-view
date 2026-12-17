@@ -47,7 +47,7 @@ from ..plugins.api import WidgetPluginBase
 from ..settings import ActionID, SettingsManager, ShortcutManager
 from ..settings.models import CacheRange
 from ..utils import ProcessMemorySnapshot, has_overriding_method, measure_memory
-from ..views import PluginDock, PluginSplitter
+from ..views import Notification, PluginDock, PluginSplitter
 from ..views.components import BlockableWidget, CustomLoadingPage, DockButton
 from ..views.tab import TabViewWidget
 from ..views.timeline import CacheRenderAction, TimelineControlBar
@@ -342,7 +342,12 @@ class LoaderWorkspace[T](BaseWorkspace):
     @override
     def _release_content(self) -> None:
         if not wait([self.render_cache.release()], timeout=self.task_timeout_ms / 1000).done:
-            logger.warning("Releasing the environment while render cache frames are still in flight")
+            self._notify(
+                "Releasing the environment while render cache frames are still in flight",
+                Notification.Severity.WARNING,
+                title="Render cache",
+                key="vsview.render_cache.in_flight",
+            )
 
         if (env := self._env) is None or env.disposed:
             # Their run's environment is gone, and VapourSynth calls made outside an environment are undefined.
@@ -352,7 +357,12 @@ class LoaderWorkspace[T](BaseWorkspace):
                 done, _ = wait(self.loop.from_thread(keep_environment(cb)) for cb in self._release_callbacks.snapshot())
             for f in done:
                 if (exc := f.exception()) is not None:
-                    logger.error(exc, exc_info=exc)
+                    self._notify(
+                        f"A release callback failed: {exc}",
+                        Notification.Severity.ERROR,
+                        title="Workspace",
+                        exc_info=exc,
+                    )
 
         if content := getattr(self, "content", None):
             output_metadata.pop(str(content), None)
@@ -404,7 +414,11 @@ class LoaderWorkspace[T](BaseWorkspace):
         try:
             PluginManager.wait_for_loaded()
         except Exception as e:  # ruff: ignore[catch-exception-or-base-exception]
-            logger.warning("Plugin loading failed (%s); loading the content with the plugins that loaded", e)
+            self._notify(
+                f"Plugin loading failed ({e}); loading the content with the plugins that loaded",
+                Notification.Severity.WARNING,
+                title="Plugins",
+            )
 
     def on_views_created(self, views: Sequence[GraphicsView]) -> None:
         """Lifecycle hook called when views have been created for video outputs."""
@@ -659,11 +673,24 @@ class LoaderWorkspace[T](BaseWorkspace):
             self.clear_failed_load()
             raise
 
+    def _notify(
+        self,
+        message: str,
+        severity: Notification.Severity = Notification.Severity.INFO,
+        title: str = "",
+        key: str | None = None,
+        log: bool | None = None,
+        exc_info: bool | BaseException = False,
+    ) -> None:
+        Notification.log(message, severity, log=log, exc_info=exc_info, stacklevel=3)
+        self.notificationRequested.emit(Notification(message, severity, title, key))
+
     def _warn_refused(self, action: str) -> None:
         if self.lifecycle.phase is Phase.LOADED and self.lifecycle.busy:
-            logger.warning("At least one plugin is busy, cannot %s", action)
+            message = f"At least one plugin is busy, cannot {action}"
         else:
-            logger.warning("Workspace is %s, cannot %s", self.lifecycle.phase.name.lower(), action)
+            message = f"Workspace is {self.lifecycle.phase.name.lower()}, cannot {action}"
+        self._notify(message, Notification.Severity.WARNING, key="vsview.workspace.refused")
 
     @run_in_loop(return_future=False)
     def _keep_loaded_content(self) -> bool:
@@ -1128,8 +1155,13 @@ class LoaderWorkspace[T](BaseWorkspace):
 
             try:
                 plugin_obj = plugin(dock, self.plugin_controller.api)
-            except Exception:
-                logger.exception("Failed to create the tool dock %r, skipping it", plugin.identifier)
+            except Exception:  # ruff: ignore[catch-exception-or-base-exception]
+                self._notify(
+                    f"Failed to create the tool dock {plugin.identifier!r}, skipping it",
+                    Notification.Severity.ERROR,
+                    title="Plugins",
+                    exc_info=True,
+                )
                 dock.deleteLater()
                 continue
 
@@ -1157,8 +1189,13 @@ class LoaderWorkspace[T](BaseWorkspace):
 
             try:
                 plugin_obj = plugin(tabs, self.plugin_controller.api)
-            except Exception:
-                logger.exception("Failed to create the tool panel %r, skipping it", plugin.identifier)
+            except Exception:  # ruff: ignore[catch-exception-or-base-exception]
+                self._notify(
+                    f"Failed to create the tool panel {plugin.identifier!r}, skipping it",
+                    Notification.Severity.ERROR,
+                    title="Plugins",
+                    exc_info=True,
+                )
                 for child in tabs.children():
                     if Shiboken.getCppPointer(child)[0] not in children_before and isinstance(child, QWidget):
                         child.deleteLater()
@@ -1174,8 +1211,13 @@ class LoaderWorkspace[T](BaseWorkspace):
     def _hide_plugin(self, plugin: WidgetPluginBase[Any, Any]) -> None:
         try:
             plugin.on_hide()
-        except Exception:
-            logger.exception("%s: Failed for plugin %r", plugin.on_hide, plugin.identifier)
+        except Exception:  # ruff: ignore[catch-exception-or-base-exception]
+            self._notify(
+                f"{plugin.on_hide.__qualname__} failed for plugin {plugin.identifier!r}",
+                Notification.Severity.ERROR,
+                title="Plugins",
+                exc_info=True,
+            )
 
     def _dock_visible_by_setting(self, dock: PluginDock) -> bool:
         widget = dock.widget()
@@ -1289,7 +1331,12 @@ class VSEngineWorkspace[T](LoaderWorkspace[T]):
 
         def add_script_scene(scene: ScriptScene) -> None:
             if scene.name in scenes:
-                logger.warning("Scene %r was already declared; replacing it.", scene.name)
+                self._notify(
+                    f"Scene {scene.name!r} was already declared; replacing it.",
+                    Notification.Severity.WARNING,
+                    title="Scenes",
+                    key=f"vsview.scene.duplicate.{scene.name}",
+                )
             scenes[scene.name] = scene
 
         ctx = Context(

@@ -770,7 +770,12 @@ class FramePropsPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconRelo
         auto_resize = not (widths and 0 in widths)
 
         if len(props) > self.MAX_DISPLAYED_PROPS:
-            logger.warning("Too many frame properties, skipping loading.")
+            self.api.notify(
+                f"Too many frame properties ({len(props)}), skipping loading.",
+                NotificationSeverity.WARNING,
+                self.display_name,
+                f"{self.identifier}.too_many_props",
+            )
             self.categorize_tree.current_model.clear_props()
             self.raw_table.current_model.clear_rows()
             return

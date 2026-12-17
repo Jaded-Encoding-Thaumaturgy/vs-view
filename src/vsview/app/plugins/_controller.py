@@ -23,6 +23,7 @@ from vsengine.loops import Cancelled
 
 from vsview.app.settings import SettingsManager
 from vsview.app.utils import QObjectSet, has_overriding_method
+from vsview.app.views import NotificationSeverity
 from vsview.types import Frame, Time
 from vsview.vsenv.loop import run_in_loop
 
@@ -354,7 +355,13 @@ class PluginWorkspaceController(QObject):
                     return
 
                 if exc := f.exception():
-                    logger.error("Failed to render initial frame %d for view %s", target_frame, view, exc_info=exc)
+                    self.__workspace._notify(
+                        f"Failed to render initial frame {target_frame} for view {view}: {exc}",
+                        NotificationSeverity.ERROR,
+                        "Rendering",
+                        "vsview.view.initial_frame",
+                        exc_info=exc,
+                    )
                     return
 
                 with (frame := f.result()):

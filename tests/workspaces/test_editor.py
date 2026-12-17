@@ -7,6 +7,7 @@ import threading
 from collections.abc import Generator
 from pathlib import Path
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 from jetpytools import CustomValueError
@@ -114,9 +115,9 @@ class TestLSPConfigAndServer:
         assert len(variations) == 2
         assert variations == ["file:///home/developer/project", "file:/home/developer/project"]
 
-    def test_lsp_process_manager_restart_server(self, mocker: MockerFixture) -> None:
+    def test_lsp_process_manager_restart_server(self, mocker: MockerFixture, mock_api: MagicMock) -> None:
         parent = QObject()
-        manager = LSPProcessManager(parent)
+        manager = LSPProcessManager(parent, mock_api)
 
         mock_server = mocker.MagicMock(spec=LSPProcessServer)
         mock_server.start.return_value = 12345
@@ -139,14 +140,14 @@ class TestLSPConfigAndServer:
         assert new_port == 54321
         assert mock_server.stop.call_count >= 1
 
-    def test_client_virtual_uri_translation(self, mocker: MockerFixture) -> None:
+    def test_client_virtual_uri_translation(self, mocker: MockerFixture, mock_api: MagicMock) -> None:
         config = LSPConfig(
             id="test_lsp",
             name="Test Server",
             command=["test-lsp", "--stdio"],
             language="python",
         )
-        server = LSPProcessServer(config)
+        server = LSPProcessServer(config, mock_api)
         server.real_uri = "file:///C:/Users/test/workspace"
         mock_proc = mocker.MagicMock()
         mock_proc.state.return_value = QProcess.ProcessState.Running
@@ -170,14 +171,14 @@ class TestLSPConfigAndServer:
         server._on_ws_message(msg3)
         assert b"file:///workspace_custom" in written_data[-1]
 
-    def test_process_finished_closes_clients(self, mocker: MockerFixture) -> None:
+    def test_process_finished_closes_clients(self, mocker: MockerFixture, mock_api: MagicMock) -> None:
         config = LSPConfig(
             id="test_lsp",
             name="Test Server",
             command=["test-lsp", "--stdio"],
             language="python",
         )
-        server = LSPProcessServer(config)
+        server = LSPProcessServer(config, mock_api)
         mock_client = mocker.MagicMock()
         mock_client.isValid.return_value = True
         server.clients.add(mock_client)

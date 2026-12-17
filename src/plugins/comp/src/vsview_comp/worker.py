@@ -28,9 +28,9 @@ from PySide6.QtGui import QImage
 from vapoursynth import GRAY8, VideoNode
 from vstools import clip_data_gather, core, depth, get_prop, remap_frames, vs
 
-from vsview.api import Packer, PluginAPI, PluginSecrets, PluginSettings, Time, run_in_background
+from vsview.api import NotificationSeverity, Packer, PluginAPI, PluginSecrets, PluginSettings, Time, run_in_background
 
-from ._metadata import COOKIE_KEY, LOGIN_CONTEXT
+from ._metadata import COOKIE_KEY, LOGIN_CONTEXT, PLUGIN_DISPLAY, PLUGIN_ID
 from .models import (
     ExtractedOutput,
     ExtractFramesConfig,
@@ -317,10 +317,11 @@ class SelectFrameWorker(QObject):
         end_frame = min(end_frame, min_clip_length - 1)
 
         if start_frame > end_frame:
-            logger.warning(
-                "No valid frame range after clamping to all clips (start=%s, end=%s)",
-                start_frame,
-                end_frame,
+            self.api.notify(
+                f"No valid frame range after clamping to all clips (start={start_frame}, end={end_frame})",
+                NotificationSeverity.WARNING,
+                title="Select Frames",
+                key=f"{PLUGIN_ID}.select_frames",
             )
             return None
 
@@ -735,7 +736,12 @@ class SlowPicsWorker(QObject):
                     logger.info("Re-login successful.")
                     client.headers.update({"X-XSRF-TOKEN": self._get_cookie(client.cookies, "XSRF-TOKEN")})
                 else:
-                    logger.warning("Re-login failed, uploading as anonymous")
+                    self.api.notify(
+                        "Re-login failed, uploading as anonymous",
+                        NotificationSeverity.WARNING,
+                        title=PLUGIN_DISPLAY,
+                        key=f"{PLUGIN_ID}.login",
+                    )
 
     async def _login(self, client: niquests.AsyncSession) -> bool:
         if not (credentials := self.secrets.get_credential(LOGIN_CONTEXT)):
@@ -752,7 +758,12 @@ class SlowPicsWorker(QObject):
                 login_page.text or "",
             )
             if not csrf_match:
-                logger.error("No CSRF found; Failed to login.")
+                self.api.notify(
+                    "No CSRF token found on the login page; login failed",
+                    NotificationSeverity.ERROR,
+                    title=PLUGIN_DISPLAY,
+                    key=f"{PLUGIN_ID}.login",
+                )
                 return False
 
             data = {
@@ -767,7 +778,7 @@ class SlowPicsWorker(QObject):
             self.secrets.set_json(COOKIE_KEY, COOKIE_KEY, self._cookies_jar(client.cookies))
             return True
         except Exception as e:
-            logger.error("Async login sequence failed: %s", e)
+            self.api.notify(f"Login failed: {e}", NotificationSeverity.ERROR, title=PLUGIN_ID, key=f"{PLUGIN_ID}.login")
             logger.debug("Full traceback", exc_info=True)
             return False
 

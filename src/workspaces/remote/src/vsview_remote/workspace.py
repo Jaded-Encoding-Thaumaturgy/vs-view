@@ -21,7 +21,7 @@ from vsremote import (
     VSRemoteError,
 )
 
-from vsview.api import ActionDefinition, IconName, run_in_loop
+from vsview.api import ActionDefinition, IconName, NotificationSeverity, run_in_loop
 from vsview.api.workspace import PluginWorkspace
 from vsview.app.error import StackFrame, show_error
 from vsview.app.outputs import VideoMetadata
@@ -89,7 +89,12 @@ class RemoteWorkspace(PythonScriptWorkspace, PluginWorkspace[GlobalSettings, Non
                 raise RuntimeError("This shouldn't happen")
 
             if self._client and not self._client.is_running:
-                logger.warning("Remote client transport is not running; resetting client.")
+                self.api.notify(
+                    "Remote client transport is not running; reconnecting.",
+                    NotificationSeverity.WARNING,
+                    title="Remote",
+                    key="vsview_remote.transport",
+                )
                 self._discard_client()
             elif self._client and self._client_config != config:
                 self._discard_client()
@@ -141,8 +146,9 @@ class RemoteWorkspace(PythonScriptWorkspace, PluginWorkspace[GlobalSettings, Non
     @override
     def loader(self) -> None:
         if not self.content.exists():
-            logger.error("File not found: %s", self.content)
-            raise FileNotFoundError(f"File not found: {self.content}")
+            msg = f"File not found: {self.content}"
+            self.api.notify(msg, NotificationSeverity.ERROR, title="Remote")
+            raise FileNotFoundError(msg)
 
         try:
             if (config := self._config) is None:
@@ -186,7 +192,7 @@ class RemoteWorkspace(PythonScriptWorkspace, PluginWorkspace[GlobalSettings, Non
             )
             raise err from None
         except Exception as err:
-            logger.exception("Remote Error:")
+            self.api.notify(f"Remote error: {err}", NotificationSeverity.ERROR, title="Remote", exc_info=True)
             err.__traceback__ = None
             raise err from None
 

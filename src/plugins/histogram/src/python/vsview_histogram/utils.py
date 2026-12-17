@@ -87,14 +87,11 @@ class CustomContextMenu(QMenu):
 
     @run_in_background(name="SavePlotImage")
     def _save_image(self, image: QImage, file_path: str, fmt: str = "PNG") -> None:
-        self.api.statusMessage.emit("Saving image...")
-
         try:
             if not image.convertToFormat(QImage.Format.Format_RGB32).save(file_path, fmt):  # pyrefly: ignore[no-matching-overload]
                 raise OSError(f"Failed to save image to {file_path!r}")
-        except Exception:
-            logger.exception("Error saving image:")
-            self.api.statusMessage.emit("Error saving image")
+        except Exception as e:  # ruff: ignore[catch-exception-or-base-exception]
+            self.api.notify(f"Error saving image to {file_path}: {e}", "error", title="Save Image", exc_info=True)
         else:
             logger.info("Saved image to %r", file_path)
             self.api.statusMessage.emit("Saved image")

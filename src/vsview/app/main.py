@@ -433,6 +433,7 @@ class MainWindow(QMainWindow):
             workspace.notificationRequested.connect(self.notification_manager.notify)
             workspace.plugin_controller.statusMessage.connect(self.notification_manager.notify_message)
             workspace.plugin_controller.notificationRequested.connect(self.notification_manager.notify)
+            workspace.playback.notificationRequested.connect(self.notification_manager.notify)
 
         self.disconnect_workspace()
 
@@ -449,11 +450,13 @@ class MainWindow(QMainWindow):
         return btn
 
     def delete_workspace[WorkspaceT: BaseWorkspace](self, btn: WorkspaceToolButton[WorkspaceT]) -> bool:
-        if Shiboken.isValid(btn.workspace) and not btn.workspace.confirm_close():
+        wk = btn.workspace
+
+        if Shiboken.isValid(wk) and not wk.confirm_close():
             return False
 
         # Removing a page that is not current emits no currentChanged, so nothing would reconnect the active workspace.
-        if btn.workspace is self._connected_workspace:
+        if wk is self._connected_workspace:
             self.disconnect_workspace()
 
         # Switching to another workspace before deleting the workspace and the environment,
@@ -464,26 +467,27 @@ class MainWindow(QMainWindow):
             nbtn.setChecked(True)
             nbtn.click()
 
-        self.stack.removeWidget(btn.workspace)
+        self.stack.removeWidget(wk)
 
         self.button_group.removeButton(btn)
         self.nav_container.remove_button(btn)
 
-        if isinstance(btn.workspace, LoaderWorkspace):
-            btn.workspace.notificationRequested.disconnect(self.notification_manager.notify)
-            btn.workspace.plugin_controller.statusMessage.disconnect(self.notification_manager.notify_message)
-            btn.workspace.plugin_controller.notificationRequested.disconnect(self.notification_manager.notify)
+        if isinstance(wk, LoaderWorkspace):
+            wk.notificationRequested.disconnect(self.notification_manager.notify)
+            wk.plugin_controller.statusMessage.disconnect(self.notification_manager.notify_message)
+            wk.plugin_controller.notificationRequested.disconnect(self.notification_manager.notify)
+            wk.playback.notificationRequested.disconnect(self.notification_manager.notify)
 
         def on_disposal_done(disposal: Future[None]) -> None:
             self._pending_disposals.discard(disposal)
             self._unregister_policy_if_idle()
 
         with self._teardown_track:
-            disposal = btn.workspace.teardown()
+            disposal = wk.teardown()
         self._pending_disposals.add(disposal)
         disposal.add_loop_callback(on_disposal_done)
 
-        btn.workspace.deleteLater()
+        wk.deleteLater()
         btn.deleteLater()
 
         with QSignalBlocker(self.settings_manager.signals):

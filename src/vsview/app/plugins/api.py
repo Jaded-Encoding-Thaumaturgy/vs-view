@@ -746,6 +746,8 @@ class PluginAPI(QObject):
         title: str = "",
         key: str | None = None,
         timeout_ms: int | None = None,
+        log: bool | None = None,
+        exc_info: bool | BaseException = False,
     ) -> None:
         """
         Show a notification in the bottom-right corner of the main window.
@@ -761,8 +763,12 @@ class PluginAPI(QObject):
                 `0` keeps it until the user closes it.
                 `None` keeps error notifications until the user closes them,
                 and uses the notification timeout setting for the other severities.
+            log: Whether to also log the message. `None` logs errors and warnings only.
+            exc_info: Passed to the logging call. The traceback is not shown in the notification.
         """
-        self.notificationRequested.emit(Notification(message, Notification.Severity(severity), title, key, timeout_ms))
+        sev = Notification.Severity(severity)
+        Notification.log(message, sev, log=log, exc_info=exc_info, stacklevel=3)
+        self.notificationRequested.emit(Notification(message, sev, title, key, timeout_ms))
 
     def get_local_storage(self, plugin: _PluginBase[Any, Any]) -> Path | None:
         """
