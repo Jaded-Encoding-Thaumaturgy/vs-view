@@ -8,7 +8,7 @@ from PySide6.QtCore import QRect
 
 from vsview.api import Checkbox, LocalSettingsModel
 
-from .constants import DEFAULT_SELECTION_WIDTH, SELECTION_WIDTH_MAX, SELECTION_WIDTH_MIN
+from .constants import DEFAULT_SELECTION_WIDTH, SELECTION_WIDTH_MAX, SELECTION_WIDTH_MIN, BlendMode
 
 
 def limit_opacity(value: float | None) -> float | None:
@@ -36,6 +36,7 @@ class LayerSettings(BaseModel):
     rect: Rect | None = None
     color: str = ""
     width: Annotated[int, AfterValidator(limit_width)] = DEFAULT_SELECTION_WIDTH
+    blend_mode: BlendMode = BlendMode.NORMAL
     drawn: bool = True
 
 

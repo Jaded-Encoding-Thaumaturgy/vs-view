@@ -31,6 +31,7 @@ from vsview.app.plugins.contracts import AudioOutputProxy, VideoOutputProxy
 from vsview.app.plugins.exceptions import NoCurrentVideoOutputError
 from vsview.app.settings import SettingsManager
 from vsview.app.settings.shortcuts import ShortcutManager
+from vsview.app.views.video import CompMode
 from vsview.app.workspace.callbacks import CallbackHandle, CallbackRegistry
 from vsview.types import Frame, Time
 from vsview.vsenv.loop import QtEventLoop
@@ -103,7 +104,7 @@ class HarnessGraphicsViewProxy:
         self.viewport = HarnessViewportProxy()
         self._rect_selections: dict[str, dict[Hashable, QRect]] = {}
         self._rect_selection_styles: dict[str, dict[Hashable, tuple[QColor | None, int | None, bool]]] = {}
-        self._overlay_layers: dict[str, dict[Hashable, tuple[QPixmap, QRect, float]]] = {}
+        self._overlay_layers: dict[str, dict[Hashable, tuple[QPixmap, QRect, float, CompMode]]] = {}
         self._editable_selection: tuple[str, Hashable] | None = None
         self._harness = harness
         self._cursor_pos = QPointF(0.0, 0.0)
@@ -211,6 +212,7 @@ class HarnessGraphicsViewProxy:
         image: QImage | QPixmap,
         rect: QRect,
         opacity: float = 1.0,
+        blend_mode: CompMode = CompMode.CompositionMode_SourceOver,
         group: str = "",
     ) -> None:
         key = self._key(plugin, group)
@@ -218,7 +220,7 @@ class HarnessGraphicsViewProxy:
         if pixmap.isNull() or rect.isEmpty():
             self._remove_overlay(key, layer_id)
             return
-        self._overlay_layers.setdefault(key, {})[layer_id] = (pixmap, QRect(rect), clamp(opacity, 0.0, 1.0))
+        self._overlay_layers.setdefault(key, {})[layer_id] = (pixmap, QRect(rect), clamp(opacity, 0.0, 1.0), blend_mode)
 
     def remove_overlay_layer(self, plugin: _PluginLike, layer_id: Hashable, group: str = "") -> None:
         self._remove_overlay(self._key(plugin, group), layer_id)

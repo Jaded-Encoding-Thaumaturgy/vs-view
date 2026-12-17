@@ -6,11 +6,12 @@ from typing import TYPE_CHECKING, Any
 import pytest
 import vapoursynth as vs
 from PySide6.QtCore import QRect, Qt
+from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import QComboBox, QSlider, QSpinBox, QToolButton, QWidget
 from pytestqt.qtbot import QtBot
 
 from vsview.app.packing import Packer
-from vsview.app.tools.overlay.constants import DEFAULT_SELECTION_WIDTH
+from vsview.app.tools.overlay.constants import DEFAULT_SELECTION_WIDTH, BlendMode
 from vsview.app.tools.overlay.plugin import OverlayPlugin
 from vsview.app.tools.overlay.settings import LayerSettings, Rect
 
@@ -140,7 +141,7 @@ def test_enable_creates_an_undrawn_layer_ready_to_draw(
     assert _saved_layers(plugin)[0].drawn
 
     qtbot.waitUntil(lambda: key in view_proxy.testing._overlay_layers, timeout=2000)
-    pixmap, rect, opacity = view_proxy.testing._overlay_layers[key][0]
+    pixmap, rect, opacity, _blend_mode = view_proxy.testing._overlay_layers[key][0]
     assert not pixmap.isNull()
     assert rect == QRect(0, 0, 32, 32)
     assert opacity == pytest.approx(1.0)
@@ -280,6 +281,32 @@ def test_opacity_slider_updates_overlay_and_settings(qtbot: QtBot, plugin_contro
     assert _saved_layers(plugin)[0].opacity == pytest.approx(0.5)
 
 
+def test_blend_mode_combo_updates_overlay_and_settings(
+    qtbot: QtBot, plugin_controller: HarnessPluginController
+) -> None:
+    plugin = plugin_controller.create_plugin(OverlayPlugin)
+    plugin.show()
+    view_proxy = plugin_controller.current_view_proxy
+    key = _layer_key(plugin_controller, plugin, 0)
+
+    _enable(qtbot, plugin)
+    view_proxy.add_rect_selection(plugin, QRect(0, 0, 64, 64), group="layer0", rect_id=0, editable=True, from_user=True)
+    qtbot.waitUntil(lambda: key in view_proxy.testing._overlay_layers, timeout=2000)
+
+    combo = _layer_row(plugin, 0).findChild(QComboBox, "blendModeCombo")
+    assert combo is not None
+    assert combo.currentData() == BlendMode.NORMAL
+    assert view_proxy.testing._overlay_layers[key][0][3] == QPainter.CompositionMode.CompositionMode_SourceOver
+
+    index = combo.findData(BlendMode.DIFFERENCE.value)
+    assert index >= 0
+    combo.setCurrentIndex(index)
+
+    assert plugin.layers[0].blend_mode is BlendMode.DIFFERENCE
+    assert view_proxy.testing._overlay_layers[key][0][3] == QPainter.CompositionMode.CompositionMode_Difference
+    assert _saved_layers(plugin)[0].blend_mode is BlendMode.DIFFERENCE
+
+
 def test_source_picker_switches_the_layer_output(qtbot: QtBot, plugin_controller: HarnessPluginController) -> None:
     plugin = plugin_controller.create_plugin(OverlayPlugin)
     plugin.show()
@@ -287,7 +314,7 @@ def test_source_picker_switches_the_layer_output(qtbot: QtBot, plugin_controller
     _enable(qtbot, plugin)
     qtbot.waitUntil(lambda: len(plugin.layers) == 1, timeout=2000)
 
-    combo = _layer_row(plugin, 0).findChild(QComboBox)
+    combo = _layer_row(plugin, 0).findChild(QComboBox, "sourceCombo")
     assert combo is not None
     assert combo.count() == 2
     assert combo.itemData(0) == 1  # vs_index 1 registered first

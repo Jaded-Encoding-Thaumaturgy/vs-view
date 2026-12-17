@@ -254,3 +254,67 @@ def test_overlay_layer_follows_the_base_sar_transform(qtbot: QtBot) -> None:
     image = _render_scene(view)
     assert_color_approx(_pixel(image, 40, 30), (255, 0, 0))  # inside the layer rect
     assert_color_approx(_pixel(image, 5, 5), (255, 255, 255))  # outside: base only
+
+
+@pytest.mark.parametrize(
+    ("blend_mode", "expected"),
+    [
+        (QPainter.CompositionMode.CompositionMode_SourceOver, (255, 0, 0)),
+        (QPainter.CompositionMode.CompositionMode_Difference, (0, 255, 255)),
+        (QPainter.CompositionMode.CompositionMode_Plus, (255, 255, 255)),
+        (QPainter.CompositionMode.CompositionMode_Multiply, (255, 0, 0)),
+        (QPainter.CompositionMode.CompositionMode_Screen, (255, 255, 255)),
+    ],
+)
+def test_overlay_layer_blend_mode_renders_against_the_base(
+    qtbot: QtBot, blend_mode: QPainter.CompositionMode, expected: tuple[int, int, int]
+) -> None:
+    view = _make_view(qtbot)  # white base
+    overlay = _solid_pixmap(100, 80, Qt.GlobalColor.red)
+
+    view.set_overlay_layer("g", "l0", overlay, QRect(0, 0, 100, 80), 1.0, blend_mode=blend_mode)
+
+    image = _render_scene(view)
+    assert_color_approx(_pixel(image, 50, 40), expected)
+
+
+def test_overlay_layer_blend_mode_defaults_to_source_over(qtbot: QtBot) -> None:
+    view = _make_view(qtbot)
+    overlay = _solid_pixmap(100, 80, Qt.GlobalColor.red)
+
+    view.set_overlay_layer("g", "l0", overlay, QRect(0, 0, 100, 80), 1.0)
+
+    image = _render_scene(view)
+    assert_color_approx(_pixel(image, 50, 40), (255, 0, 0))
+
+
+def test_overlay_layer_blend_mode_updates_when_the_layer_is_replaced(qtbot: QtBot) -> None:
+    view = _make_view(qtbot)
+    overlay = _solid_pixmap(100, 80, Qt.GlobalColor.red)
+    view.set_overlay_layer("g", "l0", overlay, QRect(0, 0, 100, 80), 1.0)
+    assert_color_approx(_pixel(_render_scene(view), 50, 40), (255, 0, 0))
+
+    view.set_overlay_layer(
+        "g",
+        "l0",
+        overlay,
+        QRect(0, 0, 100, 80),
+        1.0,
+        blend_mode=QPainter.CompositionMode.CompositionMode_Difference,
+    )
+    assert_color_approx(_pixel(_render_scene(view), 50, 40), (0, 255, 255))
+
+
+def test_overlay_layer_blend_mode_does_not_leak_into_other_layers(qtbot: QtBot) -> None:
+    view = _make_view(qtbot)
+    red = _solid_pixmap(100, 80, Qt.GlobalColor.red)
+    blue = _solid_pixmap(100, 80, Qt.GlobalColor.blue)
+    view.set_overlay_layer(
+        "g", "diff", red, QRect(0, 0, 100, 80), 1.0, blend_mode=QPainter.CompositionMode.CompositionMode_Difference
+    )
+    # painted after "diff", so on top: drawn with SourceOver, covering the difference result entirely
+    view.set_overlay_layer("g", "normal", blue, QRect(0, 0, 100, 80), 1.0)
+
+    image = _render_scene(view)
+    # blue as-is proves the difference mode of the layer below didn't leak into this one
+    assert_color_approx(_pixel(image, 50, 40), (0, 0, 255))

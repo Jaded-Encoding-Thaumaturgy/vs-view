@@ -35,7 +35,7 @@ from PySide6.QtWidgets import QGraphicsView, QWidget
 from vsview.app.settings import SettingsManager, ShortcutManager
 from vsview.app.settings.action import ActionDefinition
 from vsview.app.views.notifications import Notification
-from vsview.app.views.video import BaseGraphicsView
+from vsview.app.views.video import BaseGraphicsView, CompMode
 from vsview.types import Frame, Time
 from vsview.vsenv.loop import run_in_loop
 
@@ -209,6 +209,7 @@ class GraphicsViewProxy(_GraphicsViewProxy):
         image: QImage | QPixmap,
         rect: QRect,
         opacity: float = 1.0,
+        blend_mode: CompMode = CompMode.CompositionMode_SourceOver,
         group: str = "",
     ) -> None:
         """
@@ -224,11 +225,12 @@ class GraphicsViewProxy(_GraphicsViewProxy):
             rect: The clipping rect in **source image pixel coordinates**, clamped to the image bounds.
                 An empty QRect removes the layer instead.
             opacity: The layer opacity, clamped to [0, 1].
+            blend_mode: The composition mode used to blend the layer with the content below it.
             group: An optional sub-group name within the plugin's namespace.
         """
         key = _get_controller(plugin.api).plugin_keys.key(plugin, group)
         pixmap = image if isinstance(image, QPixmap) else QPixmap.fromImage(image)
-        self.__view.set_overlay_layer(key, layer_id, pixmap, rect, opacity)
+        self.__view.set_overlay_layer(key, layer_id, pixmap, rect, opacity, blend_mode)
 
     def remove_overlay_layer(self, plugin: _PluginLike, layer_id: Hashable, group: str = "") -> None:
         """

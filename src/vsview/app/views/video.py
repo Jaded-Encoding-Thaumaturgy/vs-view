@@ -71,6 +71,8 @@ from ..themes import AppearanceManager
 if TYPE_CHECKING:
     from .hdr import HDRViewport
 
+CompMode = QPainter.CompositionMode
+
 logger = getLogger(__name__)
 
 
@@ -194,6 +196,7 @@ class OverlayLayer:
     pixmap: QPixmap = field(hash=False, compare=False)
     rect: QRect = field(hash=False, compare=False)
     opacity: float = field(hash=False, compare=False)
+    blend_mode: CompMode = field(default=CompMode.CompositionMode_SourceOver, hash=False, compare=False)
 
 
 class OverlayLayerItem(QGraphicsPixmapItem):
@@ -202,16 +205,26 @@ class OverlayLayerItem(QGraphicsPixmapItem):
         self.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
         self.setTransformationMode(Qt.TransformationMode.FastTransformation)
         self._clip_path = QPainterPath()
+        self._composition_mode = CompMode.CompositionMode_SourceOver
 
     @override
     def paint(self, painter: QPainter, option: QStyleOptionGraphicsItem, widget: QWidget) -> None:
+        # save/restore so the blend mode can't leak into items painted after this one
+        painter.save()
+        painter.setCompositionMode(self._composition_mode)
         if not self._clip_path.isEmpty():
             painter.setClipPath(self._clip_path)
         super().paint(painter, option, widget)
+        painter.restore()
 
     def set_clip_path(self, path: QPainterPath) -> None:
         if self._clip_path != path:
             self._clip_path = path
+            self.update()
+
+    def set_composition_mode(self, mode: CompMode) -> None:
+        if self._composition_mode != mode:
+            self._composition_mode = mode
             self.update()
 
 
@@ -976,7 +989,13 @@ class BaseGraphicsView(QGraphicsView):
                 self._after_selection_mutated(ident, QRect(), emit_changed=True, emit_finished=False, from_user=False)
 
     def set_overlay_layer(
-        self, identifier: str, layer_id: Hashable, pixmap: QPixmap, rect: QRect, opacity: float = 1.0
+        self,
+        identifier: str,
+        layer_id: Hashable,
+        pixmap: QPixmap,
+        rect: QRect,
+        opacity: float = 1.0,
+        blend_mode: CompMode = CompMode.CompositionMode_SourceOver,
     ) -> None:
         """
         Add (or replace) an overlay layer drawn on top of the current frame.
@@ -992,6 +1011,7 @@ class BaseGraphicsView(QGraphicsView):
             rect: The clipping rect in source image pixel coordinates, clamped to the image bounds.
                 An empty rect removes the layer instead.
             opacity: The layer opacity, clamped to [0, 1].
+            blend_mode: The composition mode used to blend the layer with the content below it.
         """
         normalized = self._normalize_rect_selection(rect)
 
@@ -1001,7 +1021,11 @@ class BaseGraphicsView(QGraphicsView):
 
         pixmap.setDevicePixelRatio(self.devicePixelRatio())
         self._overlay_layers[identifier][layer_id] = OverlayLayer(
-            layer_id, pixmap, normalized, clamp(opacity, 0.0, 1.0)
+            layer_id,
+            pixmap,
+            normalized,
+            clamp(opacity, 0.0, 1.0),
+            blend_mode,
         )
         self._sync_overlay_layers()
 
@@ -1175,6 +1199,7 @@ class BaseGraphicsView(QGraphicsView):
                 item.set_clip_path(clip_path)
 
                 item.setOpacity(layer.opacity)
+                item.set_composition_mode(layer.blend_mode)
                 item.setZValue(0.5 if total <= 1 else 0.5 + 0.49 * index / (total - 1))
                 item.setVisible(not self._hdr_enabled)
                 index += 1

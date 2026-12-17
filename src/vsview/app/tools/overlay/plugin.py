@@ -36,7 +36,7 @@ from vsview.api import (
     run_in_loop,
 )
 
-from .constants import DEFAULT_SELECTION_WIDTH, SELECTION_WIDTH_MAX, SELECTION_WIDTH_MIN
+from .constants import DEFAULT_SELECTION_WIDTH, SELECTION_WIDTH_MAX, SELECTION_WIDTH_MIN, BlendMode
 from .settings import GlobalSettings, LayerSettings, LocalSettings, Rect
 from .ui import LayerRow
 
@@ -55,6 +55,7 @@ class OverlayLayer:
     rect: QRect
     color: QColor
     width: int
+    blend_mode: BlendMode
     image: QPixmap | None = None
     request_gen: int = 0
     pending: bool = False
@@ -91,6 +92,7 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         self._color_gen = ColorGenerator()
         self._packed = dict[VideoOutputProxy, vs.VideoNode]()
         self._combos = dict[int, QComboBox]()
+        self._blend_combos = dict[int, QComboBox]()
         self._opacity_sliders = dict[int, QSlider]()
         self._color_pickers = dict[int, ColorPickerInput]()
         self._width_spins = dict[int, QSpinBox]()
@@ -202,7 +204,14 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
             rect = QRect(*saved.rect) if saved.rect is not None else QRect()
             color = QColor(saved.color) if saved.color else None
             self._add_layer(
-                source, saved.opacity, rect=rect, color=color, width=saved.width, persist=False, undrawn=not saved.drawn
+                source,
+                saved.opacity,
+                rect=rect,
+                color=color,
+                width=saved.width,
+                blend_mode=saved.blend_mode,
+                persist=False,
+                undrawn=not saved.drawn,
             )
 
         if not self.layers:
@@ -306,7 +315,15 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
 
     def _push_overlay_now(self, layer: OverlayLayer) -> None:
         if layer.image is not None and not layer.rect.isEmpty():
-            self.api.current_view.set_overlay_layer(self, layer.id, layer.image, layer.rect, layer.opacity, layer.group)
+            self.api.current_view.set_overlay_layer(
+                self,
+                layer.id,
+                layer.image,
+                layer.rect,
+                layer.opacity,
+                layer.blend_mode.composition_mode,
+                layer.group,
+            )
 
     def _remove_overlay_now(self, layer: OverlayLayer) -> None:
         self.api.current_view.remove_overlay_layer(self, layer.id, group=layer.group)
@@ -410,6 +427,7 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         persist: bool,
         color: QColor | None = None,
         width: int = DEFAULT_SELECTION_WIDTH,
+        blend_mode: BlendMode = BlendMode.NORMAL,
         undrawn: bool = False,
     ) -> OverlayLayer:
         layer = OverlayLayer(
@@ -419,6 +437,7 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
             rect=QRect(rect) if rect else QRect(),
             color=color if color is not None and color.isValid() else self._color_gen.next_color(),
             width=clamp(width, SELECTION_WIDTH_MIN, SELECTION_WIDTH_MAX),
+            blend_mode=blend_mode,
             undrawn=undrawn,
         )
         self._layer_counter += 1
@@ -452,6 +471,7 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
                 rect=None if layer.rect.isEmpty() else Rect.from_qrect(layer.rect),
                 color=layer.color.name(),
                 width=layer.width,
+                blend_mode=layer.blend_mode,
                 drawn=not layer.undrawn,
             )
             for layer in self.layers
@@ -491,6 +511,7 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
             if widget := item.widget():
                 widget.deleteLater()
         self._combos.clear()
+        self._blend_combos.clear()
         self._opacity_sliders.clear()
         self._color_pickers.clear()
         self._width_spins.clear()
@@ -517,10 +538,22 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         layout.addWidget(radio)
 
         combo = QComboBox(row)
+        combo.setObjectName("sourceCombo")
         self._fill_source_combo(combo, layer.source)
         combo.currentIndexChanged.connect(partial(self._on_source_changed, layer.id))
         self._combos[layer.id] = combo
         layout.addWidget(combo, 1)
+
+        blend = QComboBox(row)
+        blend.setObjectName("blendModeCombo")
+        for mode in BlendMode:
+            blend.addItem(mode.label, mode)
+        with QSignalBlocker(blend):
+            blend.setCurrentIndex(list(BlendMode).index(layer.blend_mode))
+        blend.setToolTip("Blend mode used to draw this layer over the current frame")
+        blend.currentIndexChanged.connect(partial(self._on_blend_mode_changed, layer.id))
+        self._blend_combos[layer.id] = blend
+        layout.addWidget(blend)
 
         spin = QSpinBox(row, suffix=" px", minimum=SELECTION_WIDTH_MIN, maximum=SELECTION_WIDTH_MAX, value=layer.width)
         spin.setToolTip("Pen width of this layer's selection rectangle outline in pixels")
@@ -660,6 +693,24 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         self._schedule_render(self.api.current_frame)
 
     @Slot(int, int)
+    def _on_blend_mode_changed(self, layer_id: int, index: int) -> None:
+        layer = next((layer for layer in self.layers if layer.id == layer_id), None)
+        combo = self._blend_combos.get(layer_id)
+        if layer is None or combo is None:
+            return
+        try:
+            # itemData of a StrEnum comes back as its plain string value
+            mode = BlendMode(combo.itemData(index))
+        except ValueError:
+            return
+        if mode is layer.blend_mode:
+            return
+
+        layer.blend_mode = mode
+        self._persist_layers()
+        self._push_overlay_now(layer)
+
+    @Slot(int, int)
     def _on_opacity_changed(self, layer_id: int, value: int) -> None:
         if (layer := next((layer for layer in self.layers if layer.id == layer_id), None)) is None:
             return
@@ -701,6 +752,7 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
 
         self.layers.remove(layer)
         self._combos.pop(layer_id, None)
+        self._blend_combos.pop(layer_id, None)
         self._opacity_sliders.pop(layer_id, None)
         self._color_pickers.pop(layer_id, None)
         self._width_spins.pop(layer_id, None)
