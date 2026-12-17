@@ -693,12 +693,12 @@ class MainWindow(QMainWindow):
         menu: QMenu,
         plugins: list[type[WidgetPluginBase[Any, Any]]],
         settings: dict[str, bool],
-        callback: Callable[[LoaderWorkspace[Any], int, bool], None],
+        callback: Callable[[LoaderWorkspace[Any], str, bool], None],
         default_visible: Callable[[type[WidgetPluginBase[Any, Any]]], bool],
     ) -> None:
         menu.clear()
 
-        for i, plugin in enumerate(sorted(plugins, key=lambda p: p.display_name)):
+        for plugin in sorted(plugins, key=lambda p: p.display_name):
             action = QAction(
                 plugin.display_name,
                 menu,
@@ -707,39 +707,50 @@ class MainWindow(QMainWindow):
             )
 
             @Slot(bool)
-            def on_toggled(
-                checked: bool,
-                idx: int = i,
-                identifier: str = plugin.identifier,
-            ) -> None:
+            def on_toggled(checked: bool, identifier: str = plugin.identifier) -> None:
                 settings[identifier] = checked
                 workspace = self.stack.currentWidget()
                 if isinstance(workspace, LoaderWorkspace) and workspace.plugins_loaded:
-                    callback(workspace, idx, checked)
+                    callback(workspace, identifier, checked)
 
             action.toggled.connect(on_toggled)
             menu.addAction(action)
 
     @Slot()
     def _populate_tooldocks_menu(self) -> None:
+        def toggle_dock(wk: LoaderWorkspace[Any], identifier: str, checked: bool) -> None:
+            if not wk.dock_toggle_btn.isChecked():
+                return
+            for dock in wk.docks:
+                if dock.objectName() == identifier:
+                    dock.setVisible(checked)
+                    return
+
         self.plugin_manager.call_when_loaded(
             lambda: self._populate_plugin_menu(
                 self.view_tooldocks_submenu,
                 self.plugin_manager.tooldocks,
                 self.settings_manager.global_settings.view_tools.docks,
-                lambda wk, idx, checked: wk.docks[idx].setVisible(checked) if wk.dock_toggle_btn.isChecked() else None,
+                toggle_dock,
                 lambda plugin: plugin.default_visible_as_dock,
             )
         )
 
     @Slot()
     def _populate_toolpanels_menu(self) -> None:
+        def toggle_panel(wk: LoaderWorkspace[Any], identifier: str, checked: bool) -> None:
+            tabs = wk.plugin_splitter.plugin_tabs
+            for plugin in wk.plugins:
+                if plugin.identifier == identifier and (index := tabs.indexOf(plugin)) != -1:
+                    tabs.setTabVisible(index, checked)
+                    return
+
         self.plugin_manager.call_when_loaded(
             lambda: self._populate_plugin_menu(
                 self.view_toolpanels_submenu,
                 self.plugin_manager.toolpanels,
                 self.settings_manager.global_settings.view_tools.panels,
-                lambda wk, idx, checked: wk.plugin_splitter.plugin_tabs.setTabVisible(idx, checked),
+                toggle_panel,
                 lambda plugin: plugin.default_visible_as_panel,
             )
         )
