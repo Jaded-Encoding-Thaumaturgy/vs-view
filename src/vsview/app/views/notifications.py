@@ -1,11 +1,11 @@
 from __future__ import annotations
 
+import logging
 import sys
 from collections import deque
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
-from logging import ERROR, INFO, WARNING, getLogger
 from typing import ClassVar, Self, cast, override
 
 from PySide6.QtCore import (
@@ -37,7 +37,7 @@ from ...assets import IconName
 from ..icon import IconReloadMixin, load_icon
 from ..settings import SettingsManager
 
-logger = getLogger(__name__)
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,10 +47,10 @@ class Notification:
     class Severity(StrEnum):
         """Severity of a notification. It sets the icon, the accent color and the default timeout."""
 
-        INFO = "info", INFO
-        SUCCESS = "success", INFO
-        WARNING = "warning", WARNING
-        ERROR = "error", ERROR
+        INFO = "info", logging.INFO
+        SUCCESS = "success", logging.INFO
+        WARNING = "warning", logging.WARNING
+        ERROR = "error", logging.ERROR
 
         level: int
 
@@ -90,7 +90,7 @@ class Notification:
             rlogger = logger
         else:
             name = frame.f_globals.get("__name__")
-            rlogger = getLogger(name) if isinstance(name, str) else logger
+            rlogger = logging.getLogger(name) if isinstance(name, str) else logger
 
         rlogger.log(severity.level, message, stacklevel=stacklevel, exc_info=exc_info)
 
