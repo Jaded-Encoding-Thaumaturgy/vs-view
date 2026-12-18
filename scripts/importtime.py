@@ -59,7 +59,7 @@ def parse_import_time_report(filename: Path) -> Import:
     root = Import("root", 0, 0, -1)
 
     stack = deque([root])
-    for line in filename.read_text().splitlines()[::-1][:-1]:
+    for line in filename.read_text(encoding="utf-8").splitlines()[::-1][:-1]:
         import_ = Import.parse(line)
         while stack[-1].level >= import_.level:
             stack.pop()

@@ -323,7 +323,7 @@ def create_dist(
 
     logger.info("Successfully generated offline distribution!")
     if gh_output := os.environ.get("GITHUB_OUTPUT"):
-        with open(gh_output, "a") as f:
+        with open(gh_output, "a", encoding="utf-8") as f:
             f.write(f"offline-distribution-path={out_dist_path}\n")
 
     return main_wheel

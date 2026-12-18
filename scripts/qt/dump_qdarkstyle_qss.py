@@ -17,10 +17,10 @@ app = QApplication(sys.argv)
 
 # Dump dark theme
 dark_stylesheet = qdarkstyle.load_stylesheet(palette=DarkPalette)
-pathlib.Path("qdarkstyle_dark.qss").write_text(dark_stylesheet)
+pathlib.Path("qdarkstyle_dark.qss").write_text(dark_stylesheet, encoding="utf-8")
 print("Saved: qdarkstyle_dark.qss")
 
 # Dump light theme
 light_stylesheet = qdarkstyle.load_stylesheet(palette=LightPalette)
-pathlib.Path("qdarkstyle_light.qss").write_text(light_stylesheet)
+pathlib.Path("qdarkstyle_light.qss").write_text(light_stylesheet, encoding="utf-8")
 print("Saved: qdarkstyle_light.qss")
