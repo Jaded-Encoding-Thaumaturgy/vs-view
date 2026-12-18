@@ -3,10 +3,9 @@ from __future__ import annotations
 import logging
 import sys
 from collections import deque
-from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import ClassVar, Self, cast, override
+from typing import Self, cast, override
 
 from PySide6.QtCore import (
     QEasingCurve,
@@ -47,17 +46,21 @@ class Notification:
     class Severity(StrEnum):
         """Severity of a notification. It sets the icon, the accent color and the default timeout."""
 
-        INFO = "info", logging.INFO
-        SUCCESS = "success", logging.INFO
-        WARNING = "warning", logging.WARNING
-        ERROR = "error", logging.ERROR
+        INFO = "info", logging.INFO, IconName.INFO, None
+        SUCCESS = "success", logging.INFO, IconName.CHECK_CIRCLE, QColor("#4caf50")
+        WARNING = "warning", logging.WARNING, IconName.WARNING_CIRCLE, QColor("#ff9800")
+        ERROR = "error", logging.ERROR, IconName.X_CIRCLE, QColor("#f44336")
 
         level: int
+        icon: IconName
+        color: QColor | None
 
-        def __new__(cls, value: str, level: int) -> Self:
+        def __new__(cls, value: str, level: int, icon: IconName, color: QColor | None) -> Self:
             obj = str.__new__(cls, value)
             obj._value_ = value
             obj.level = level
+            obj.icon = icon
+            obj.color = color
             return obj
 
     message: str
@@ -108,18 +111,6 @@ class NotificationWidget(IconReloadMixin, QWidget):
     RADIUS = 6.0
     MAX_MESSAGE_LINES = 8
     MAX_MESSAGE_CHARS = 600
-
-    SEVERITY_ICONS: ClassVar[Mapping[Notification.Severity, IconName]] = {
-        Notification.Severity.INFO: IconName.INFO,
-        Notification.Severity.SUCCESS: IconName.CHECK_CIRCLE,
-        Notification.Severity.WARNING: IconName.WARNING_CIRCLE,
-        Notification.Severity.ERROR: IconName.X_CIRCLE,
-    }
-    SEVERITY_COLORS: ClassVar[Mapping[Notification.Severity, QColor]] = {
-        Notification.Severity.SUCCESS: QColor("#4caf50"),
-        Notification.Severity.WARNING: QColor("#ff9800"),
-        Notification.Severity.ERROR: QColor("#f44336"),
-    }
 
     def __init__(self, notification: Notification, parent: QWidget) -> None:
         super().__init__(parent)
@@ -184,7 +175,8 @@ class NotificationWidget(IconReloadMixin, QWidget):
 
     @property
     def accent_color(self) -> QColor:
-        return self.SEVERITY_COLORS.get(self._notification.severity, self.palette().color(QPalette.ColorRole.Highlight))
+        color = self._notification.severity.color
+        return color if color is not None else self.palette().color(QPalette.ColorRole.Highlight)
 
     @override
     def contextMenuEvent(self, event: QContextMenuEvent) -> None:
@@ -278,8 +270,7 @@ class NotificationWidget(IconReloadMixin, QWidget):
             self._timer.start(self._remaining_ms)
 
     def _reload_icons(self) -> None:
-        icon = self.SEVERITY_ICONS[self._notification.severity]
-        self.icon_label.setPixmap(load_icon(icon, self.ICON_SIZE, self.accent_color))
+        self.icon_label.setPixmap(load_icon(self._notification.severity.icon, self.ICON_SIZE, self.accent_color))
 
     @Slot()
     def _on_timeout(self) -> None:
