@@ -7,6 +7,7 @@ import pytest
 import vapoursynth as vs
 from PySide6.QtCore import QRect, Qt
 from PySide6.QtGui import QPainter
+from PySide6.QtWidgets import QApplication
 from pytestqt.qtbot import QtBot
 
 from vsview.app.packing import Packer
@@ -243,6 +244,34 @@ def test_add_and_remove_layer(qtbot: QtBot, plugin_controller: HarnessPluginCont
     assert view_proxy.testing.rect_selections(plugin, first.group) == {}
     assert view_proxy.testing.overlay_layers(plugin, first.group) == {}
     assert plugin.selected_id == second.id
+
+
+def test_row_selection_and_removal_update_the_editable_layer(
+    qtbot: QtBot, plugin_controller: HarnessPluginController
+) -> None:
+    plugin = plugin_controller.create_plugin(OverlayPlugin)
+    plugin.show()
+    view_proxy = plugin_controller.current_view_proxy
+
+    _enable(plugin)
+    qtbot.mouseClick(plugin.add_btn, Qt.MouseButton.LeftButton)
+    first, second = plugin.layers
+    assert plugin.selected_id == second.id
+
+    radio = _row(plugin, 0).select_radio
+    qtbot.waitUntil(
+        lambda: QApplication.widgetAt(radio.mapToGlobal(radio.rect().center())) is radio,
+        timeout=1000,
+    )
+    qtbot.mouseClick(radio, Qt.MouseButton.LeftButton)
+
+    assert plugin.selected_id == first.id
+    assert view_proxy.testing.editable_selection == (plugin, first.group, first.id)
+
+    qtbot.mouseClick(_row(plugin, 0).remove_btn, Qt.MouseButton.LeftButton)
+
+    assert plugin.selected_id == second.id
+    assert view_proxy.testing.editable_selection == (plugin, second.group, second.id)
 
 
 def test_opacity_slider_updates_overlay_and_settings(qtbot: QtBot, plugin_controller: HarnessPluginController) -> None:

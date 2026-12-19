@@ -621,7 +621,7 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         current = self.api.current_voutput
 
         layer = self._add_layer(current, self.DEFAULT_OPACITY, rect=None, persist=True, undrawn=True)
-        self._rebuild_layer_rows(layer.id)
+        self.layers_layout.addWidget(self._create_layer_row(layer, layer.id))
 
         view = self.api.current_view
         self._push_rect(view, layer)
