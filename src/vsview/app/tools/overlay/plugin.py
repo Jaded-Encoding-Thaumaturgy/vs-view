@@ -77,7 +77,6 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         IconReloadMixin.__init__(self)
 
         self.layers = list[OverlayLayer]()
-        self.selected_id: int | None = None
         self._color_gen = ColorGenerator()
         self._packed = dict[VideoOutputProxy, vs.VideoNode]()
         self._layer_counter = 0
@@ -159,6 +158,11 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
 
     # Properties
     @property
+    def selected_id(self) -> int | None:
+        checked_id = self.button_group.checkedId()
+        return checked_id if checked_id >= 0 else None
+
+    @property
     def enabled(self) -> bool:
         return fallback(self.settings.local_.enabled, self.settings.global_.enabled)
 
@@ -174,7 +178,6 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         self._packed.clear()
         self.layers.clear()
         self._layer_counter = 0
-        self.selected_id = None
 
         voutputs = self.api.voutputs
         current = self.api.current_voutput
@@ -432,8 +435,6 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         )
         self._layer_counter += 1
         self.layers.append(layer)
-        if self.selected_id is None:
-            self.selected_id = layer.id
         if persist:
             self._persist_layers()
         return layer
@@ -496,7 +497,10 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
             if (row := self._rows.get(layer.id)) is not None:
                 row.pending = self._progress_shown and layer.pending
 
-    def _rebuild_layer_rows(self) -> None:
+    def _rebuild_layer_rows(self, selected_id: int | None = None) -> None:
+        if selected_id not in {layer.id for layer in self.layers}:
+            selected_id = self.layers[0].id if self.layers else None
+
         while item := self.layers_layout.takeAt(0):
             if widget := item.widget():
                 widget.deleteLater()
@@ -505,17 +509,17 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
             self.button_group.removeButton(button)
 
         for layer in self.layers:
-            self.layers_layout.addWidget(self._create_layer_row(layer))
+            self.layers_layout.addWidget(self._create_layer_row(layer, selected_id))
         self._apply_row_pending()
 
-    def _create_layer_row(self, layer: OverlayLayer) -> LayerRow:
+    def _create_layer_row(self, layer: OverlayLayer, selected_id: int | None) -> LayerRow:
         remove_btn = self.make_tool_button(IconName.X_CIRCLE, "Remove layer", icon_states=self.DEFAULT_ICON_STATES)
         row = LayerRow(layer.color, remove_btn, self.layers_container, opacity_max=self.OPACITY_SLIDER_MAX)
         self._rows[layer.id] = row
 
-        row.select_radio.setChecked(layer.id == self.selected_id)
+        row.select_radio.setChecked(layer.id == selected_id)
         self.button_group.addButton(row.select_radio, layer.id)
-        row.select_radio.toggled.connect(partial(self._on_layer_selected, layer.id))
+        row.select_radio.toggled.connect(self._on_layer_selected)
 
         self._fill_source_combo(row.source_combo, layer.source)
         row.source_combo.currentIndexChanged.connect(partial(self._on_source_changed, layer.id))
@@ -614,8 +618,7 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         current = self.api.current_voutput
 
         layer = self._add_layer(current, self.DEFAULT_OPACITY, rect=None, persist=True, undrawn=True)
-        self.selected_id = layer.id
-        self._rebuild_layer_rows()
+        self._rebuild_layer_rows(layer.id)
 
         view = self.api.current_view
         self._push_rect(view, layer)
@@ -623,11 +626,10 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         self._schedule_render(self.api.current_frame)
         self._show_draw_hint()
 
-    @Slot(int, bool)
-    def _on_layer_selected(self, layer_id: int, checked: bool) -> None:
+    @Slot(bool)
+    def _on_layer_selected(self, checked: bool) -> None:
         if not checked:
             return
-        self.selected_id = layer_id
         self._update_editable(self.api.current_view)
 
     @Slot(int, int)
@@ -713,10 +715,7 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         view.clear_rect_selections(self, group=layer.group)
         view.remove_overlay_layer(self, layer_id, group=layer.group)
 
-        if self.selected_id == layer_id:
-            self.selected_id = self.layers[0].id if self.layers else None
-
         self._persist_layers()
-        self._rebuild_layer_rows()
+        self._rebuild_layer_rows(selected_id)
         self._update_editable(self.api.current_view)
         self._sync_pending_ui()
