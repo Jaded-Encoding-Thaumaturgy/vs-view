@@ -196,7 +196,7 @@ def main() -> None:
         print(f"\nplugins={plugins}")
         return
 
-    with open(output_file, "a") as f:
+    with open(output_file, "a", encoding="utf-8") as f:
         f.write(f"plugins={plugins}\n")
 
 
