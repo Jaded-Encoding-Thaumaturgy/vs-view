@@ -18,16 +18,8 @@ class LayerRow(QFrame):
     PROGRESS_WIDTH = 2
     ROW_CORNER_RADIUS = 4
 
-    def __init__(
-        self,
-        color: QColor,
-        remove_btn: QToolButton,
-        parent: QWidget | None = None,
-        *,
-        opacity_max: int = 100,
-    ) -> None:
+    def __init__(self, remove_btn: QToolButton, parent: QWidget | None = None, opacity_max: int = 100) -> None:
         super().__init__(parent)
-        self._color = color
         self._pending = False
         self._phase = 0.0
         self._sample_key: tuple[float, ...] | None = None
@@ -80,16 +72,6 @@ class LayerRow(QFrame):
                 self._phase = 0.0
             self.update()
 
-    @property
-    def color(self) -> QColor:
-        return self._color
-
-    @color.setter
-    def color(self, value: QColor) -> None:
-        if self._color != value:
-            self._color = value
-            self.update()
-
     @override
     def paintEvent(self, event: QPaintEvent) -> None:
         super().paintEvent(event)
@@ -104,14 +86,15 @@ class LayerRow(QFrame):
         segment = perimeter * self.PROGRESS_SEGMENT_FRACTION
 
         steps = max(2, math.ceil(segment / self.PROGRESS_SAMPLE_STEP))
-        pen = QPen(self._color, self.PROGRESS_WIDTH, c=Qt.PenCapStyle.FlatCap)
+        base_color = self.color_picker.color
+        pen = QPen(base_color, self.PROGRESS_WIDTH, c=Qt.PenCapStyle.FlatCap)
         with QPainter(self) as painter:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             painter.setBrush(Qt.BrushStyle.NoBrush)
             for k in range(steps):
                 p0 = self._point_at(lengths, points, (start + segment * k / steps) % perimeter)
                 p1 = self._point_at(lengths, points, (start + segment * (k + 1) / steps) % perimeter)
-                color = QColor(self._color)
+                color = QColor(base_color)
                 color.setAlphaF(self._fade_alpha((k + 0.5) / steps))
                 pen.setColor(color)
                 painter.setPen(pen)

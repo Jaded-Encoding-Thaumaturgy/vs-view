@@ -82,7 +82,6 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         self._layer_counter = 0
         self._pending_frame: int | None = None
         self._pending_tasks = set[UnifiedFuture[None]]()
-        self._render_scheduled = False
         self._hdr_active = False
         self._rows = dict[int, LayerRow]()
         self._progress_shown = False
@@ -339,15 +338,15 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
     def _schedule_render(self, n: int) -> None:
         if not self.enable_btn.isChecked() or self._hdr_active or not self.isVisible():
             return
+        already_scheduled = self._pending_frame is not None
         self._pending_frame = n
-        if not self._render_scheduled:
-            self._render_scheduled = True
+        if not already_scheduled:
             QTimer.singleShot(0, self._render_pending)
 
     def _render_pending(self) -> None:
-        self._render_scheduled = False
         if (n := self._pending_frame) is None:
             return
+        self._pending_frame = None
 
         def on_success(layer: OverlayLayer, frame: vs.VideoFrame) -> QImage:
             with frame:
@@ -373,7 +372,6 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
                 self._push_overlay_now(layer)
             self._sync_pending_ui()
 
-        self._pending_frame = None
         for layer in self.layers:
             # Nothing to draw until the user draws the layer's region
             if layer.rect.isEmpty() or (packed := self._packed_source(layer.source)) is None:
@@ -517,7 +515,7 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
 
     def _create_layer_row(self, layer: OverlayLayer, selected_id: int | None) -> LayerRow:
         remove_btn = self.make_tool_button(IconName.X_CIRCLE, "Remove layer", icon_states=self.DEFAULT_ICON_STATES)
-        row = LayerRow(layer.color, remove_btn, self.layers_container, opacity_max=self.OPACITY_SLIDER_MAX)
+        row = LayerRow(remove_btn, self.layers_container, opacity_max=self.OPACITY_SLIDER_MAX)
         self._rows[layer.id] = row
 
         row.select_radio.setChecked(layer.id == selected_id)
@@ -694,7 +692,7 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
 
         layer.color = color
         if (row := self._rows.get(layer_id)) is not None:
-            row.color = color
+            row.update()
 
         if layer_id == self.layers[-1].id:
             self._color_gen.continue_from(color)
