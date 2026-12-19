@@ -85,27 +85,27 @@ def packrgb[V: (vs.VideoNode, vs.VideoFrame)](
             blank = clip.std.BlankClip(width=width, height=height, format=out_format, keep=True)
 
             if alpha is True:
-                alpha = clip.std.PropToClip("_Alpha")  # pyrefly: ignore[bad-assignment]
-                clip = clip.std.RemoveFrameProps("_Alpha")  # pyrefly: ignore[bad-assignment]
+                alpha = clip.std.PropToClip("_Alpha")  # type: ignore[pyrefly:bad-assignment,ty:invalid-assignment]
+                clip = clip.std.RemoveFrameProps("_Alpha")  # type: ignore[pyrefly:bad-assignment,ty:invalid-assignment]
 
             if alpha:
-                _check_alpha(clip, alpha)  # pyrefly: ignore[bad-argument-type]
+                _check_alpha(clip, alpha)  # type: ignore[pyrefly:bad-argument-type,ty:invalid-argument-type]
 
-            return blank.std.ModifyFrame(clip if not alpha else [clip, alpha], pack_fn)  # pyrefly: ignore[no-matching-overload]
+            return blank.std.ModifyFrame(clip if not alpha else [clip, alpha], pack_fn)  # type: ignore[pyrefly:no-matching-overload,ty:no-matching-overload]
 
         case vs.VideoFrame(), vs.VideoFrame() | True | None:
             if alpha is True:
-                alpha = clip.props["_Alpha"]  # pyrefly: ignore[bad-assignment]
+                alpha = clip.props["_Alpha"]  # type: ignore[pyrefly:bad-assignment,ty:invalid-assignment]
 
             if alpha:
-                _check_alpha(clip, alpha)  # pyrefly: ignore[bad-argument-type]
+                _check_alpha(clip, alpha)  # type: ignore[pyrefly:bad-argument-type,ty:invalid-argument-type]
 
-            out_frame = pack_fn(n=0, f=[clip, alpha] if alpha else clip)  # pyrefly: ignore[bad-argument-type]
+            out_frame = pack_fn(n=0, f=[clip, alpha] if alpha else clip)  # type: ignore[pyrefly:bad-argument-type,ty:invalid-argument-type]
 
             if alpha:
                 out_frame.props.pop("_Alpha", None)
 
-            return out_frame  # pyrefly: ignore[bad-return]
+            return out_frame  # type: ignore[pyrefly:bad-return,ty:invalid-explicit-return]
 
         case _:
             raise TypeError("Mismatched types for clip and alpha")

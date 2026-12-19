@@ -81,7 +81,7 @@ class CycloptsGroupError(CycloptsError):
         self.exceptions = tuple(exceptions)
 
     @override
-    def __rich__(self) -> RenderableType:  # pyrefly: ignore[bad-override]
+    def __rich__(self) -> RenderableType:  # type: ignore[pyrefly:bad-override,ty:incompatible-method-override]
         from rich.text import Text
         from rich.tree import Tree
 

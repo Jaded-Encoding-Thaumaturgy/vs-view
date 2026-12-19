@@ -1787,7 +1787,7 @@ class VideoNode(RawNode):
 # </attribute/VideoNode_bound/hysteresis>
 # <attribute/VideoNode_bound/mvu>
     mvu: Final[_mvu._VideoNode_bound.Plugin]
-    """MVUtensils v10"""
+    """MVUtensils v11"""
 # </attribute/VideoNode_bound/mvu>
 # <attribute/VideoNode_bound/noise>
     noise: Final[_noise._VideoNode_bound.Plugin]
@@ -2045,7 +2045,7 @@ class Core:
 # </attribute/Core_bound/lsmas>
 # <attribute/Core_bound/mvu>
     mvu: Final[_mvu._Core_bound.Plugin]
-    """MVUtensils v10"""
+    """MVUtensils v11"""
 # </attribute/Core_bound/mvu>
 # <attribute/Core_bound/noise>
     noise: Final[_noise._Core_bound.Plugin]

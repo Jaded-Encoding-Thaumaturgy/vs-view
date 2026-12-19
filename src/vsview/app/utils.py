@@ -378,7 +378,7 @@ def check_leaks(stage: Literal["before", "after"], *, before: ProcessMemorySnaps
 
 
 class LRUCache[K, V](UserDict[K, V]):
-    data: OrderedDict[K, V]  # pyrefly: ignore[bad-override-mutable-attribute]
+    data: OrderedDict[K, V]  # type: ignore[pyrefly:bad-override-mutable-attribute,ty:incompatible-mutable-override]
 
     def __init__(self, cache_size: int = 10) -> None:
         super().__init__()

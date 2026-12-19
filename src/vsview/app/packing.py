@@ -216,7 +216,7 @@ class Packer:
             width //= 4
 
         # QImage supports Buffer inputs
-        img = SafeImage(  # pyrefly: ignore[no-matching-overload]
+        img = SafeImage(  # type: ignore[pyrefly:no-matching-overload,ty:no-matching-overload]
             get_plane_buffer(frame, 0),
             width,
             frame.height,

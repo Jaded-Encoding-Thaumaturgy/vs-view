@@ -205,7 +205,7 @@ def set_output(
         raise CustomValueError("The index sequence must not be empty", func)
 
     while len(indices) < len(nodes):
-        indices.append(indices[-1] + 1)
+        indices.append(indices[-1] + 1)  # ty: ignore[unsupported-operator]
 
     script_module = sys.modules.get("__vsview__")
     file = getattr(script_module, "__file__", None) if script_module else None
@@ -221,10 +221,10 @@ def set_output(
 
         match n:
             case vs.VideoNode():
-                n.set_output(i, alpha if alpha is not True else None)
+                n.set_output(i, alpha if alpha is not True else None)  # ty: ignore[invalid-argument-type]
                 title = "Clip"
             case vs.AudioNode():
-                n.set_output(i)
+                n.set_output(i)  # ty: ignore[invalid-argument-type]
                 title = "Audio"
             case _:
                 assert_never(n)
@@ -244,7 +244,7 @@ def set_output(
 
         if file:
             if isinstance(n, vs.VideoNode):
-                _output_metadata[file][i] = VideoMetadata(
+                _output_metadata[file][i] = VideoMetadata(  # ty: ignore[invalid-assignment]
                     effective_name or f"{title} {i}",
                     tuple(float(f) for f in (framedurs or [])),
                     alpha is True or None,
@@ -252,7 +252,9 @@ def set_output(
                     kwargs.copy(),
                 )
             elif isinstance(n, vs.AudioNode):
-                _output_metadata[file][i] = AudioMetadata(effective_name or f"{title} {i}", downmix, kwargs.copy())
+                _output_metadata[file][i] = AudioMetadata(  # ty: ignore[invalid-assignment]
+                    effective_name or f"{title} {i}", downmix, kwargs.copy()
+                )
 
 
 @overload
@@ -328,7 +330,7 @@ def catch_output[**P, N: OutputNode](
             else:
                 effective_name = name
 
-            set_output(  # pyrefly: ignore[no-matching-overload]
+            set_output(  # type: ignore[pyrefly:no-matching-overload,ty:no-matching-overload]
                 result,
                 index,
                 effective_name,
