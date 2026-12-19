@@ -41,6 +41,7 @@ from ...types import Frame
 from ...vsenv import run_in_background, run_in_loop, unset_environment
 from ...vsenv.loop import TaskInfo
 from ..cache.job import JobState
+from ..garbage import collect_garbage
 from ..outputs import AudioOutput, OutputsManager, VideoOutput
 from ..plugins._controller import PluginWorkspaceController
 from ..plugins.api import WidgetPluginBase
@@ -547,7 +548,7 @@ class LoaderWorkspace[T](BaseWorkspace):
 
                 # We waited for running tasks so this method can't raise an error.
                 self.release_environment()
-                self.loop.from_thread(gc.collect).result()
+                collect_garbage()
 
                 if getenv_bool("VSVIEW_DEBUG"):
                     logger.debug("Memory after environment cleanup: %s", ProcessMemorySnapshot())

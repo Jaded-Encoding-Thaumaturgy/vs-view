@@ -493,8 +493,12 @@ class MainWindow(QMainWindow):
         with QSignalBlocker(self.settings_manager.signals):
             self.settings_manager.save_global()
 
-        with check_leaks.ctx():
-            QTimer.singleShot(0, gc.collect)
+        def gccollect() -> None:
+            # Run only if VSVIEW_DEBUG is set
+            with check_leaks.ctx():
+                gc.collect()
+
+        QTimer.singleShot(0, gccollect)
 
         return True
 
