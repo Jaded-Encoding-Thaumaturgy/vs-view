@@ -336,8 +336,8 @@ class TabManager(QWidget, IconReloadMixin):
                 else:
                     tabs.tabBar().show()
 
-    @Slot(QImage, object, float)
-    @Slot(QPixmap, object, float)
+    @Slot(QImage, float)
+    @Slot(QPixmap, float)
     @run_in_loop(return_future=False)
     def update_current_view(self, image: QImage | QPixmap, sar: float | None = None) -> None:
         """Update the view with a new rendered frame."""
