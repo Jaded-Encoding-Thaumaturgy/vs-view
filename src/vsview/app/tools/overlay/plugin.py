@@ -209,6 +209,9 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
 
         self._rebuild_layer_rows()
 
+        if self.layers:
+            self._color_gen.continue_from(self.layers[-1].color)
+
         if self.enabled:
             self._apply_to_view()
 
@@ -688,9 +691,14 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         layer = next((layer for layer in self.layers if layer.id == layer_id), None)
         if layer is None or not color.isValid():
             return
+
         layer.color = color
         if (row := self._rows.get(layer_id)) is not None:
             row.color = color
+
+        if layer_id == self.layers[-1].id:
+            self._color_gen.continue_from(color)
+
         self._persist_layers()
         self._push_rect(self.api.current_view, layer)
 
@@ -707,6 +715,10 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
     def _on_remove_layer(self, layer_id: int, checked: bool = False) -> None:
         if (layer := next((layer for layer in self.layers if layer.id == layer_id), None)) is None:
             return
+
+        selected_id = self.selected_id
+        if layer_id == self.layers[-1].id and len(self.layers) >= 2:
+            self._color_gen.continue_from(self.layers[-2].color)
 
         self.layers.remove(layer)
         self._rows.pop(layer_id, None)
