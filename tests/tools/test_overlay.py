@@ -65,6 +65,7 @@ def _saved_layers(plugin: OverlayPlugin) -> list[LayerSettings]:
 
 def _enable(plugin: OverlayPlugin) -> None:
     plugin.enable_btn.setChecked(True)
+    plugin.edit_btn.setChecked(True)
 
 
 def test_overlay_is_disabled_by_default_and_ignores_frame_changes(
@@ -244,6 +245,27 @@ def test_add_and_remove_layer(qtbot: QtBot, plugin_controller: HarnessPluginCont
     assert view_proxy.testing.rect_selections(plugin, first.group) == {}
     assert view_proxy.testing.overlay_layers(plugin, first.group) == {}
     assert plugin.selected_id == second.id
+
+
+def test_removing_the_last_layer_disarms_the_view_and_the_toggle(
+    qtbot: QtBot, plugin_controller: HarnessPluginController
+) -> None:
+    plugin = plugin_controller.create_plugin(OverlayPlugin)
+    plugin.show()
+    view_proxy = plugin_controller.current_view_proxy
+
+    _enable(plugin)
+    layer = plugin.layers[0]
+    assert view_proxy.testing.editable_selection == (plugin, layer.group, layer.id)
+
+    qtbot.mouseClick(_row(plugin, 0).remove_btn, Qt.MouseButton.LeftButton)
+
+    assert plugin.layers == []
+    assert plugin.enable_btn.isChecked() is False
+    assert plugin.settings.local_.enabled is False
+    assert view_proxy.testing.editable_selection is None
+    assert not view_proxy.testing.has_rect_selections(plugin)
+    assert _saved_layers(plugin) == []
 
 
 def test_row_selection_and_removal_update_the_editable_layer(

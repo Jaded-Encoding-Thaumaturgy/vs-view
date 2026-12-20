@@ -48,8 +48,8 @@ class GlobalSettings(BaseModel):
             text="Show overlays when a workspace loads",
             tooltip="Re-apply the saved layers automatically after a workspace load or reload",
         ),
-    ] = True
-    layers: list[LayerSettings] = Field(default_factory=lambda: [LayerSettings()])
+    ] = False
+    layers: list[LayerSettings] = Field(default_factory=list)
 
 
 class LocalSettings(LocalSettingsModel):

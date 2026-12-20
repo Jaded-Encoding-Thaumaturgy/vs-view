@@ -122,7 +122,7 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
             "Toggle editing of the layer regions in the view",
             self,
             checkable=True,
-            checked=True,
+            checked=False,
             icon_size=self.ICON_SIZE,
             icon_states=self.DEFAULT_ICON_STATES,
         )
@@ -200,18 +200,15 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
                 undrawn=not saved.drawn,
             )
 
-        if not self.layers:
-            self._add_layer(current, self.DEFAULT_OPACITY, rect=None, persist=False)
-
         with QSignalBlocker(self.enable_btn):
-            self.enable_btn.setChecked(self.enabled)
+            self.enable_btn.setChecked(self.enabled and bool(self.layers))
 
         self._rebuild_layer_rows()
 
         if self.layers:
             self._color_gen.continue_from(self.layers[-1].color)
 
-        if self.enabled:
+        if self.enable_btn.isChecked() and self._is_shown:
             self._apply_to_view()
 
     @override
@@ -232,7 +229,7 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         self.setEnabled(True)
 
         self._refresh_combos()
-        if self.enabled:
+        if self.enable_btn.isChecked():
             self._apply_to_view()
 
         super().on_current_voutput_changed(voutput, tab_index)
@@ -255,6 +252,10 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
 
     def layer_row(self, layer_id: int) -> LayerRow | None:
         return self._rows.get(layer_id)
+
+    @property
+    def _is_shown(self) -> bool:
+        return not self.visibleRegion().isEmpty()
 
     # View application
     def _apply_to_view(self) -> None:
@@ -284,7 +285,7 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
             self._persist_layers()
 
     def _is_layer_editable(self, layer: OverlayLayer) -> bool:
-        return layer.id == self.selected_id and self.edit_btn.isChecked()
+        return self.enable_btn.isChecked() and layer.id == self.selected_id and self.edit_btn.isChecked()
 
     def _push_rect(self, view: GraphicsViewProxy, layer: OverlayLayer) -> None:
         if layer.rect.isEmpty() and not layer.undrawn:
@@ -306,7 +307,7 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         )
 
     def _push_overlay_now(self, layer: OverlayLayer) -> None:
-        if layer.image is not None and not layer.rect.isEmpty():
+        if layer.image is not None and not layer.rect.isEmpty() and self._is_shown:
             self.api.current_view.set_overlay_layer(
                 self,
                 layer.id,
@@ -329,6 +330,7 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         view.clear_overlay_layers(self)
         view.clear_rect_selections(self)
         for layer in self.layers:
+            layer.request_gen += 1
             layer.pending = False
             view.set_rect_selection_editable(self, layer.id, False, group=layer.group)
         self._sync_pending_ui()
@@ -336,7 +338,7 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
     # Frame pipeline
     @run_in_loop(return_future=False)
     def _schedule_render(self, n: int) -> None:
-        if not self.enable_btn.isChecked() or self._hdr_active or not self.isVisible():
+        if not self.enable_btn.isChecked() or self._hdr_active or not self._is_shown:
             return
         already_scheduled = self._pending_frame is not None
         self._pending_frame = n
@@ -347,6 +349,9 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         if (n := self._pending_frame) is None:
             return
         self._pending_frame = None
+
+        if not self._is_shown:
+            return
 
         def on_success(layer: OverlayLayer, frame: vs.VideoFrame) -> QImage:
             with frame:
@@ -722,6 +727,7 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         self._rows.pop(layer_id, None)
 
         view = self.api.current_view
+        view.set_rect_selection_editable(self, layer_id, False, group=layer.group)
         view.clear_rect_selections(self, group=layer.group)
         view.remove_overlay_layer(self, layer_id, group=layer.group)
 
@@ -729,3 +735,7 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         self._rebuild_layer_rows(selected_id)
         self._update_editable(self.api.current_view)
         self._sync_pending_ui()
+
+        if not self.layers:
+            self.enable_btn.setChecked(False)
+            self.edit_btn.setChecked(False)
