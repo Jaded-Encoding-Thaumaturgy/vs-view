@@ -369,7 +369,7 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
             )
 
         def on_rendered(layer: OverlayLayer, gen: int, image: QImage | None) -> None:
-            if layer not in self.layers or gen != layer.request_gen:
+            if gen != layer.request_gen or not any(current is layer for current in self.layers):
                 return
             layer.pending = False
             if image is None:
@@ -381,7 +381,10 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
 
         for layer in self.layers:
             # Nothing to draw until the user draws the layer's region
-            if layer.rect.isEmpty() or (packed := self._packed_source(layer.source)) is None:
+            if layer.rect.isEmpty():
+                continue
+            if (packed := self._packed_source(layer.source)) is None:
+                self._remove_overlay_now(layer)
                 continue
 
             layer.request_gen += 1
@@ -660,6 +663,7 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         layer.source = source
         layer.image = None
         layer.request_gen += 1
+        self._remove_overlay_now(layer)
         self._persist_layers()
         self._schedule_render(self.api.current_frame)
 
