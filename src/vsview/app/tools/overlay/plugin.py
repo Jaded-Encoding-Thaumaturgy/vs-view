@@ -422,6 +422,16 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         return packed
 
     # Layer management
+    def _ensure_enabled(self) -> None:
+        if not self.enable_btn.isChecked():
+            self.enable_btn.setChecked(True)
+
+    def _default_layer_source(self) -> VideoOutputProxy:
+        current = self.api.current_voutput
+        used = {layer.source.vs_index for layer in self.layers}
+        candidates = [voutput for voutput in self.api.voutputs if voutput is not current]
+        return next((v for v in candidates if v.vs_index not in used), candidates[0] if candidates else current)
+
     def _add_layer(
         self,
         source: VideoOutputProxy,
@@ -532,6 +542,7 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         row.select_radio.setChecked(layer.id == selected_id)
         self.button_group.addButton(row.select_radio, layer.id)
         row.select_radio.toggled.connect(self._on_layer_selected)
+        row.selectRequested.connect(partial(row.select_radio.setChecked, True))
 
         self._fill_source_combo(row.source_combo, layer.source)
         row.source_combo.currentIndexChanged.connect(partial(self._on_source_changed, layer.id))
@@ -540,7 +551,8 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
             row.blend_mode_combo.setCurrentIndex(list(BlendMode).index(layer.blend_mode))
         row.blend_mode_combo.currentIndexChanged.connect(partial(self._on_blend_mode_changed, layer.id))
 
-        row.width_spin.setValue(layer.width)
+        with QSignalBlocker(row.width_spin):
+            row.width_spin.setValue(layer.width)
         row.width_spin.valueChanged.connect(partial(self._on_width_changed, layer.id))
 
         row.opacity_slider.setValue(round(layer.opacity * self.OPACITY_SLIDER_MAX))
@@ -599,9 +611,15 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         if checked:
             created = False
             if not self.layers:
-                current = self.api.current_voutput
-                self._add_layer(current, self.DEFAULT_OPACITY, rect=None, persist=True, undrawn=True)
+                self._add_layer(
+                    self._default_layer_source(),
+                    self.DEFAULT_OPACITY,
+                    rect=None,
+                    persist=True,
+                    undrawn=True,
+                )
                 self._rebuild_layer_rows()
+                self.edit_btn.setChecked(True)
                 created = True
             self._apply_to_view()
             if created:
@@ -611,33 +629,44 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
 
     @Slot(bool)
     def _on_edit_toggled(self, checked: bool) -> None:
+        if checked:
+            self._ensure_enabled()
         self._update_editable(self.api.current_view)
 
     @Slot()
     def _on_clear_rects(self) -> None:
+        had_layers = bool(self.layers)
+        self._ensure_enabled()
+        if not had_layers:
+            return
+
         view = self.api.current_view
-        full = self._full_frame_rect(view)
 
         for layer in self.layers:
-            layer.rect = QRect(full)
-            layer.undrawn = False
+            layer.rect = QRect()
+            layer.undrawn = True
+            self._remove_overlay_now(layer)
             self._push_rect(view, layer)
-            self._push_overlay_now(layer)
         self._persist_layers()
-
-        if any(layer.image is None for layer in self.layers):
-            self._schedule_render(self.api.current_frame)
 
     @Slot()
     def _on_add_layer(self) -> None:
-        current = self.api.current_voutput
+        had_layers = bool(self.layers)
+        self._ensure_enabled()
+        if not had_layers and self.layers:
+            return
 
-        layer = self._add_layer(current, self.DEFAULT_OPACITY, rect=None, persist=True, undrawn=True)
+        layer = self._add_layer(
+            self._default_layer_source(),
+            self.DEFAULT_OPACITY,
+            rect=None,
+            persist=True,
+            undrawn=True,
+        )
         self.layers_layout.addWidget(self._create_layer_row(layer, layer.id))
 
-        view = self.api.current_view
-        self._push_rect(view, layer)
-        self._update_editable(view)
+        self.edit_btn.setChecked(True)
+        self._push_rect(self.api.current_view, layer)
         self._schedule_render(self.api.current_frame)
         self._show_draw_hint()
 
@@ -726,9 +755,11 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
 
     @Slot(int, bool)
     def _on_remove_layer(self, layer_id: int, checked: bool = False) -> None:
-        if (layer := next((layer for layer in self.layers if layer.id == layer_id), None)) is None:
+        index = next((i for i, layer in enumerate(self.layers) if layer.id == layer_id), None)
+        if index is None:
             return
 
+        layer = self.layers[index]
         selected_id = self.selected_id
         if layer_id == self.layers[-1].id and len(self.layers) >= 2:
             self._color_gen.continue_from(self.layers[-2].color)
@@ -742,6 +773,8 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         view.remove_overlay_layer(self, layer_id, group=layer.group)
 
         self._persist_layers()
+        if selected_id == layer_id and self.layers:
+            selected_id = self.layers[min(index, len(self.layers) - 1)].id
         self._rebuild_layer_rows(selected_id)
         self._update_editable(self.api.current_view)
         self._sync_pending_ui()

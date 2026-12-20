@@ -57,7 +57,7 @@ First-party plugins are official components integrated directly into the **VSVie
 
     [:lucide-move-right: Explore Frame Strip](#frame-strip)
 
-- :lucide-copy: **Overlay**
+- :lucide-layers: **Overlay**
 
     ---
 
@@ -325,9 +325,9 @@ for wipe, region, or blend comparisons.
 
 ### How to Use
 
-1.  Click the **Copy** icon to turn overlays on. If there are no layers yet, one is created with the current output and no region yet.
-2.  Pick another output in the layer's **source dropdown**.
-3.  With the layer's radio button selected and editing on (**Frame Corners**), drag in the viewport to draw the layer's region, then drag its handles to adjust the compared region.
+1.  Click the **Check-Circle** icon to turn overlays on. If there are no layers yet, one is created and region editing is armed for it.
+2.  Drag in the viewport to draw the layer's region, then drag its handles to adjust it.
+3.  Pick a different output in the layer's **source dropdown**.
 4.  Use the layer's **opacity slider** to blend and its **blend mode dropdown** to change how it composites. The **color** swatch and **px** box change the rectangle outline.
 
 In **Settings** -> **Plugin - Overlay** you can choose whether overlays are shown when a workspace loads. The layers themselves are configured in the dock and saved automatically.

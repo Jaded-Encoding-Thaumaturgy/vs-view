@@ -102,7 +102,7 @@ def test_enable_creates_an_undrawn_layer_ready_to_draw(
     assert not view_proxy.testing.has_overlay_layers(plugin)
     assert view_proxy.testing.editable_selection == (plugin, group, layer.id)
     assert len(plugin.layers) == 1
-    assert layer.source.vs_index == 0
+    assert layer.source.vs_index == 1
     assert layer.undrawn
     assert not _saved_layers(plugin)[0].drawn
     assert _saved_layers(plugin)[0].rect is None
@@ -247,6 +247,29 @@ def test_add_and_remove_layer(qtbot: QtBot, plugin_controller: HarnessPluginCont
     assert plugin.selected_id == second.id
 
 
+def test_toolbar_actions_turn_overlays_on(qtbot: QtBot, plugin_controller: HarnessPluginController) -> None:
+    plugin = plugin_controller.create_plugin(OverlayPlugin)
+    plugin.show()
+
+    assert plugin.enable_btn.isChecked() is False
+
+    # Turning the overlays on creates the first layer, so + must not add a second one
+    qtbot.mouseClick(plugin.add_btn, Qt.MouseButton.LeftButton)
+
+    assert plugin.enable_btn.isChecked()
+    assert plugin.edit_btn.isChecked()
+    assert len(plugin.layers) == 1
+
+    plugin.enable_btn.setChecked(False)
+    plugin.edit_btn.setChecked(False)
+
+    # Resetting the regions implies turning the overlays back on
+    qtbot.mouseClick(plugin.clear_btn, Qt.MouseButton.LeftButton)
+
+    assert plugin.enable_btn.isChecked()
+    assert len(plugin.layers) == 1
+
+
 def test_removing_the_last_layer_disarms_the_view_and_the_toggle(
     qtbot: QtBot, plugin_controller: HarnessPluginController
 ) -> None:
@@ -294,6 +317,26 @@ def test_row_selection_and_removal_update_the_editable_layer(
 
     assert plugin.selected_id == second.id
     assert view_proxy.testing.editable_selection == (plugin, second.group, second.id)
+
+
+def test_removing_a_middle_layer_selects_its_neighbour(
+    qtbot: QtBot, plugin_controller: HarnessPluginController
+) -> None:
+    plugin = plugin_controller.create_plugin(OverlayPlugin)
+    plugin.show()
+
+    _enable(plugin)
+    qtbot.mouseClick(plugin.add_btn, Qt.MouseButton.LeftButton)
+    qtbot.mouseClick(plugin.add_btn, Qt.MouseButton.LeftButton)
+    _first, second, third = plugin.layers
+
+    _row(plugin, 1).select_radio.setChecked(True)
+    assert plugin.selected_id == second.id
+
+    qtbot.mouseClick(_row(plugin, 1).remove_btn, Qt.MouseButton.LeftButton)
+
+    # The layer that took the removed one's place is selected, not the first layer
+    assert plugin.selected_id == third.id
 
 
 def test_opacity_slider_updates_overlay_and_settings(qtbot: QtBot, plugin_controller: HarnessPluginController) -> None:
@@ -470,9 +513,7 @@ def test_edit_toggle_disables_editing_but_keeps_the_displayed_rects(
     assert view_proxy.testing.editable_selection == (plugin, group, layer.id)
 
 
-def test_clear_button_resets_layer_rects_to_the_full_frame(
-    qtbot: QtBot, plugin_controller: HarnessPluginController
-) -> None:
+def test_clear_button_clears_layer_rects(qtbot: QtBot, plugin_controller: HarnessPluginController) -> None:
     plugin = plugin_controller.create_plugin(OverlayPlugin)
     plugin.show()
     view_proxy = plugin_controller.current_view_proxy
@@ -485,16 +526,18 @@ def test_clear_button_resets_layer_rects_to_the_full_frame(
         plugin, QRect(8, 8, 24, 24), group=group, rect_id=layer.id, editable=True, finished=True, from_user=True
     )
     assert layer.rect == QRect(8, 8, 24, 24)
+    qtbot.waitUntil(lambda: layer.id in view_proxy.testing.overlay_layers(plugin, group), timeout=2000)
 
     qtbot.mouseClick(plugin.clear_btn, Qt.MouseButton.LeftButton)
 
-    assert layer.rect == QRect(0, 0, 64, 64)
-    assert not layer.undrawn
-    assert view_proxy.testing.rect_selections(plugin, group) == {layer.id: QRect(0, 0, 64, 64)}
-    qtbot.waitUntil(lambda: layer.id in view_proxy.testing.overlay_layers(plugin, group), timeout=2000)
-    assert view_proxy.testing.overlay_layers(plugin, group)[layer.id][1] == QRect(0, 0, 64, 64)
-    assert _saved_layers(plugin)[0].rect == Rect(0, 0, 64, 64)
-    assert _saved_layers(plugin)[0].drawn
+    assert layer.rect == QRect()
+    assert layer.undrawn
+    assert view_proxy.testing.rect_selections(plugin, group) == {}
+    assert layer.id not in view_proxy.testing.overlay_layers(plugin, group)
+
+    assert view_proxy.testing.editable_selection == (plugin, group, layer.id)
+    assert _saved_layers(plugin)[0].rect is None
+    assert not _saved_layers(plugin)[0].drawn
 
 
 def test_hdr_output_disables_the_tool_and_clears_the_view(

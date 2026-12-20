@@ -2,8 +2,8 @@ import math
 from bisect import bisect_right
 from typing import override
 
-from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QPainter, QPaintEvent, QPen
+from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QMouseEvent, QPainter, QPaintEvent, QPen
 from PySide6.QtWidgets import QComboBox, QFrame, QHBoxLayout, QRadioButton, QSlider, QSpinBox, QToolButton, QWidget
 
 from vsview.app.settings.widgets import ColorPickerInput
@@ -17,6 +17,8 @@ class LayerRow(QFrame):
     PROGRESS_SAMPLE_STEP = 3.0
     PROGRESS_WIDTH = 2
     ROW_CORNER_RADIUS = 4
+
+    selectRequested = Signal()
 
     def __init__(self, remove_btn: QToolButton, parent: QWidget | None = None, opacity_max: int = 100) -> None:
         super().__init__(parent)
@@ -60,6 +62,12 @@ class LayerRow(QFrame):
         layout.addWidget(self.color_picker)
         layout.addWidget(self.remove_btn)
 
+        self.source_combo.activated.connect(lambda _: self.selectRequested.emit())
+        self.blend_mode_combo.activated.connect(lambda _: self.selectRequested.emit())
+        self.width_spin.valueChanged.connect(lambda _: self.selectRequested.emit())
+        self.opacity_slider.sliderPressed.connect(self.selectRequested)
+        self.color_picker.swatch.clicked.connect(self.selectRequested)
+
     @property
     def pending(self) -> bool:
         return self._pending
@@ -71,6 +79,12 @@ class LayerRow(QFrame):
             if not value:
                 self._phase = 0.0
             self.update()
+
+    @override
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.selectRequested.emit()
+        super().mousePressEvent(event)
 
     @override
     def paintEvent(self, event: QPaintEvent) -> None:
