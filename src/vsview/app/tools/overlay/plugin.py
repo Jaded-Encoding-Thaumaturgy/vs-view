@@ -80,7 +80,7 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         self._packed = dict[VideoOutputProxy, vs.VideoNode]()
         self._layer_counter = 0
         self._pending_frame: int | None = None
-        self._pending_tasks = set[UnifiedFuture[None]]()
+        self._pending_tasks = set[UnifiedFuture[QImage | None]]()
         self._hdr_active = False
         self._rows = dict[int, LayerRow]()
         self._progress_shown = False
@@ -391,9 +391,10 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
             render = partial(on_rendered, layer, gen)
 
             with self.api.vs_context():
-                fut = vsengine.video.frame(packed, n).then(success, error).map(render, on_loop=True)
-                self._pending_tasks.add(fut)
-                fut.add_done_callback(lambda _, f=fut: self._pending_tasks.discard(f))
+                fetched = vsengine.video.frame(packed, n).then(success, error)
+                fetched.map(render, on_loop=True)
+                self._pending_tasks.add(fetched)
+                fetched.add_done_callback(lambda _, f=fetched: self._pending_tasks.discard(f))
 
         self._sync_pending_ui()
 
@@ -478,10 +479,12 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         self._pending_tasks.clear()
         self._debounce_timer.stop()
         self._progress_timer.stop()
+        self._pending_frame = None
         self.layers.clear()
         self._packed.clear()
         with suppress(NoCurrentViewError):
             self._clear_view()
+
         wait(tasks, timeout=10)
 
     # UI
