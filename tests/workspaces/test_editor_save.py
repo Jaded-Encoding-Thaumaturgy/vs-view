@@ -198,7 +198,7 @@ class TestSaveRequest:
             send_from_js(editor_workspace, JsToPyCommand.SAVE_REQUESTED, snapshot(uri, "mine\n", 7))
 
         assert script.read_bytes() == b"mine\n"
-        assert tab_saved(uri, uri, 7) in dispatch.call_args_list
+        qtbot.waitUntil(lambda: tab_saved(uri, uri, 7) in dispatch.call_args_list, timeout=2000)
 
 
 class TestSaveScript:
@@ -214,7 +214,8 @@ class TestSaveScript:
         assert saved_path == resolved
         assert blocker.args == ["Saved"]
         assert script.read_bytes() == b"x = 1\n"
-        assert tab_saved(resolved.as_uri(), resolved.as_uri()) in dispatch.call_args_list
+        uri = resolved.as_uri()
+        qtbot.waitUntil(lambda: tab_saved(uri, uri) in dispatch.call_args_list, timeout=2000)
 
     def test_failure_reports_error_status(
         self, editor_workspace: EditorWorkspace, dispatch: MagicMock, qtbot: QtBot, tmp_path: Path
