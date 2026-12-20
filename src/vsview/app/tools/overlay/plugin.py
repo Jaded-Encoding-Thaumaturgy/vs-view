@@ -624,6 +624,9 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
             self._push_overlay_now(layer)
         self._persist_layers()
 
+        if any(layer.image is None for layer in self.layers):
+            self._schedule_render(self.api.current_frame)
+
     @Slot()
     def _on_add_layer(self) -> None:
         current = self.api.current_voutput
