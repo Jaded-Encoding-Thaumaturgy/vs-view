@@ -59,7 +59,6 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
     identifier = "jet_vsview_overlay"
     display_name = "Overlay"
     default_visible_as_dock = True
-    default_visible_as_panel = False
 
     RENDER_CACHE_SIZE = 8
 
