@@ -34,7 +34,7 @@ logger = getLogger(__name__)
 
 @dataclass(slots=True)
 class OverlayLayer:
-    """Runtime state of one compare layer. `rect` is in base-image pixel coordinates."""
+    """Runtime state of one overlay layer. `rect` is in base-image pixel coordinates."""
 
     GROUP_PREFIX: ClassVar[str] = "layer"
 
@@ -59,8 +59,6 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
     identifier = "jet_vsview_overlay"
     display_name = "Overlay"
     default_visible_as_dock = True
-
-    RENDER_CACHE_SIZE = 8
 
     OPACITY_SLIDER_MAX = 100
     DEFAULT_OPACITY = 1.0
@@ -99,7 +97,7 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
 
         self.add_btn = self.make_tool_button(
             IconName.PLUS,
-            "Add compare layer",
+            "Add overlay layer",
             self,
             icon_size=self.ICON_SIZE,
             icon_states=self.DEFAULT_ICON_STATES,
@@ -107,8 +105,8 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         self.add_btn.clicked.connect(self._on_add_layer)
 
         self.enable_btn = self.make_tool_button(
-            IconName.COPY,
-            "Toggle compare overlays",
+            IconName.CHECK_CIRCLE,
+            "Toggle overlays",
             self,
             checkable=True,
             icon_size=self.ICON_SIZE,
@@ -129,7 +127,7 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
 
         self.clear_btn = self.make_tool_button(
             IconName.X_CIRCLE,
-            "Reset all layer regions to the full frame",
+            "Clear all layer regions",
             self,
             icon_size=self.ICON_SIZE,
             icon_states=self.DEFAULT_ICON_STATES,
@@ -361,7 +359,7 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
 
         def on_error(layer: OverlayLayer, error: BaseException) -> None:
             self.api.notify(
-                f"Failed to render compare layer {layer.id}",
+                f"Failed to render overlay layer {layer.id}",
                 "error",
                 "Overlay",
                 f"{self.identifier}.on_frame_error",
