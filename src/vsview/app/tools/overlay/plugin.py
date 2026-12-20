@@ -287,6 +287,8 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         return self.enable_btn.isChecked() and layer.id == self.selected_id and self.edit_btn.isChecked()
 
     def _push_rect(self, view: GraphicsViewProxy, layer: OverlayLayer) -> None:
+        if not self.enable_btn.isChecked():
+            return
         if layer.rect.isEmpty() and not layer.undrawn:
             layer.rect = self._full_frame_rect(view)
             if not layer.rect.isEmpty():
@@ -306,16 +308,17 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         )
 
     def _push_overlay_now(self, layer: OverlayLayer) -> None:
-        if layer.image is not None and not layer.rect.isEmpty() and self._is_shown:
-            self.api.current_view.set_overlay_layer(
-                self,
-                layer.id,
-                layer.image,
-                layer.rect,
-                layer.opacity,
-                layer.blend_mode.composition_mode,
-                layer.group,
-            )
+        if layer.image is None or layer.rect.isEmpty() or not self.enable_btn.isChecked() or not self._is_shown:
+            return
+        self.api.current_view.set_overlay_layer(
+            self,
+            layer.id,
+            layer.image,
+            layer.rect,
+            layer.opacity,
+            layer.blend_mode.composition_mode,
+            layer.group,
+        )
 
     def _remove_overlay_now(self, layer: OverlayLayer) -> None:
         self.api.current_view.remove_overlay_layer(self, layer.id, group=layer.group)
