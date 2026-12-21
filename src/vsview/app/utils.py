@@ -457,7 +457,9 @@ class VideoFramesCache(LRUCache[int, vs.VideoFrame]):
         super().__init__(cache_size)
 
         self.clip: vs.VideoNode | None = clip
-        vs.register_on_destroy(self.clear)
+
+        self_ref = weakref.ref(self)
+        vs.register_on_destroy(lambda: cache.clear() if (cache := self_ref()) is not None else None)
 
     @override
     def __setitem__(self, key: int, item: vs.VideoFrame) -> None:
