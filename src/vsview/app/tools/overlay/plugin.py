@@ -890,4 +890,5 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         if not self.layers:
             self.enable_btn.setChecked(False)
             self.edit_btn.setChecked(False)
-        self._refresh_playback_if_synced()
+        else:
+            self._refresh_playback_if_synced()
