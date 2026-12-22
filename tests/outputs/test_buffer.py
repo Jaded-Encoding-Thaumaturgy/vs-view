@@ -115,6 +115,53 @@ def test_frame_buffer_register_plugin_node(video_output: VideoOutput, env: Manag
     assert isinstance(plugin_frames["test_plugin"], vs.VideoFrame)
 
 
+def test_frame_buffer_register_plugin_node_allow_shorter(video_output: VideoOutput, env: ManagedEnvironment) -> None:
+    fb = FrameBuffer(video_output, env)
+    with env.use():
+        short_node = env.core.std.BlankClip(format=vs.RGB24, width=64, height=64, length=3)
+
+    fb.register_plugin_node("short_plugin", short_node, allow_shorter=True)
+    fb.allocate(range(5))
+    fb.wait_for_first_frame()
+
+    seen: dict[int, bool] = {}
+    while (result := fb.get_next_frame()) is not None:
+        n, main_frame, plugin_frames = result
+        seen[n] = "short_plugin" in plugin_frames
+        for pf in plugin_frames.values():
+            pf.close()
+        main_frame.close()
+
+    assert seen == {1: True, 2: True, 3: False, 4: False}
+
+    # Starting past the shorter clip's end still succeeds cleanly.
+    fb_past = FrameBuffer(video_output, env)
+    fb_past.register_plugin_node("short_plugin", short_node, allow_shorter=True)
+    fb_past.allocate(range(4, 7))
+    fb_past.wait_for_first_frame()
+
+    result = fb_past.get_next_frame()
+    assert result is not None
+    n, main_frame, plugin_frames = result
+    assert n == 5
+    assert plugin_frames == {}
+    main_frame.close()
+
+
+def test_frame_buffer_register_plugin_node_strict_fails_out_of_range(
+    video_output: VideoOutput, env: ManagedEnvironment
+) -> None:
+    fb = FrameBuffer(video_output, env)
+    with env.use():
+        short_node = env.core.std.BlankClip(format=vs.RGB24, width=64, height=64, length=2)
+
+    fb.register_plugin_node("strict_plugin", short_node)
+    fb.allocate(range(3, 6))
+
+    with pytest.raises(vs.Error, match=r"Invalid frame number"):
+        fb.wait_for_first_frame()
+
+
 def test_frame_buffer_allocate_normal_range(video_output: VideoOutput, env: ManagedEnvironment) -> None:
     fb = FrameBuffer(video_output, env)
 

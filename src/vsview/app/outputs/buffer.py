@@ -23,6 +23,11 @@ if TYPE_CHECKING:
 logger = getLogger(__name__)
 
 
+class _PluginNode(NamedTuple):
+    node: vs.VideoNode
+    allow_shorter: bool = False
+
+
 class FrameBundle(NamedTuple):
     n: int
     main_future: Future[vs.VideoFrame]
@@ -61,12 +66,12 @@ class FrameBuffer:
         self._bundles = deque[FrameBundle]()
         self._play_frames: Generator[int] | None = None
         self._invalidated = False
-        self._plugin_nodes = dict[str, vs.VideoNode]()
+        self._plugin_nodes = dict[str, _PluginNode]()
         self._lock = Lock()
 
-    def register_plugin_node(self, identifier: str, node: vs.VideoNode) -> None:
-        self._plugin_nodes[identifier] = node
-        logger.debug("Registered plugin node: %s", identifier)
+    def register_plugin_node(self, identifier: str, node: vs.VideoNode, *, allow_shorter: bool = False) -> None:
+        self._plugin_nodes[identifier] = _PluginNode(node, allow_shorter)
+        logger.debug("Registered plugin node: %s (allow_shorter=%s)", identifier, allow_shorter)
 
     def allocate(self, play_range: range, loop: bool = False) -> None:
         logger.debug(
@@ -196,8 +201,10 @@ class FrameBuffer:
         with self.env.use():
             main_future = self.video_output.prepared_clip.get_frame_async(n)
 
-            for identifier, node in self._plugin_nodes.items():
-                plugin_futures[identifier] = node.get_frame_async(n)
+            for identifier, plugin_node in self._plugin_nodes.items():
+                if plugin_node.allow_shorter and n >= plugin_node.node.num_frames:
+                    continue
+                plugin_futures[identifier] = plugin_node.node.get_frame_async(n)
 
         return FrameBundle(n, main_future, plugin_futures)
 
