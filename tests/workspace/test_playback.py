@@ -22,6 +22,7 @@ from vsview.app.outputs import AudioBuffer, FrameBuffer
 from vsview.app.outputs.audio import AudioOutput
 from vsview.app.outputs.video import VideoMetadata, VideoOutput
 from vsview.app.packing import Packer
+from vsview.app.plugins.api import PlaybackProxy
 from vsview.app.plugins.manager import PluginManager
 from vsview.app.settings.models import ZoneSettings
 from vsview.app.views.timeline import TimelineControlBar
@@ -1179,3 +1180,32 @@ def test_play_stop_play_while_the_first_start_is_buffering_starts_playback_once(
 
     assert statuses.count("Playing...") == 1
     assert manager.state.is_playing is True
+
+
+def test_playback_proxy_refresh_nodes_restarts_only_when_playing(
+    playback_manager_setup: PlaybackManagerSetup,
+    use_voutput: Callable[[VideoOutput], VideoOutput],
+    create_test_video_output: Callable[[int], VideoOutput],
+    qtbot: QtBot,
+    mocker: MockerFixture,
+) -> None:
+    manager, _, plugin_controller, _, _, _ = playback_manager_setup
+    use_voutput(create_test_video_output(30))
+    proxy = PlaybackProxy(manager)
+
+    register_spy = mocker.spy(plugin_controller, "register_plugin_nodes_to_buffer")
+
+    # Paused: refresh_nodes is a no-op.
+    proxy.refresh_nodes()
+    assert register_spy.call_count == 0
+    assert manager.state.is_playing is False
+
+    # Playing: refresh_nodes restarts playback and re-registers plugin nodes.
+    manager.toggle_playback()
+    qtbot.waitUntil(lambda: register_spy.call_count == 1 and manager.state.is_playing, timeout=5000)
+
+    proxy.refresh_nodes()
+    qtbot.waitUntil(lambda: register_spy.call_count == 2 and manager.state.is_playing, timeout=5000)
+
+    manager.stop()
+    qtbot.waitUntil(lambda: not manager.state.is_playing and manager.is_idle, timeout=5000)

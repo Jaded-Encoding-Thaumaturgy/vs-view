@@ -69,6 +69,7 @@ class PluginWorkspaceController(QObject):
         self.__cursor_reset_connected = False
         self.__missed_while_hidden: QObjectSet[WidgetPluginBase[Any, Any]] = QObjectSet()
         self.__missed_refresh: QObjectSet[WidgetPluginBase[Any, Any]] = QObjectSet()
+        self.__playback_node_keys: dict[int, dict[str, str]] = {}
 
         SettingsManager.signals.connect_global_weak(self._on_global_settings_changed)
         SettingsManager.signals.connect_local_weak(self._on_local_settings_changed)
@@ -281,6 +282,8 @@ class PluginWorkspaceController(QObject):
                     self.init_view(view, plugin, refresh)
 
     def register_plugin_nodes_to_buffer(self, buffer: FrameBuffer) -> None:
+        self.__playback_node_keys.clear()
+
         for plugin in self.__workspace.plugins:
             if not self._is_truly_visible(plugin):
                 continue
@@ -288,6 +291,12 @@ class PluginWorkspaceController(QObject):
             for view in self._visible_views(plugin):
                 if view.current_tab in view.outputs:
                     buffer.register_plugin_node(f"{plugin.identifier}:{id(view)}", view.outputs[view.current_tab])
+
+            if nodes := self._collect_playback_nodes(plugin):
+                key_map = {key: f"{plugin.identifier}:{id(plugin)}:{key}" for key in nodes}
+                self.__playback_node_keys[id(plugin)] = key_map
+                for key, node in nodes.items():
+                    buffer.register_plugin_node(key_map[key], node, allow_shorter=True)
 
     def update_subscribers(self) -> None:
         from .api import WidgetPluginBase
@@ -401,8 +410,17 @@ class PluginWorkspaceController(QObject):
             if not self._is_truly_visible(plugin):
                 continue
 
-            with self._isolated("on_current_frame_changed", plugin.identifier):
-                plugin.on_current_frame_changed(n)
+            if plugin_frames is not None and (key_map := self.__playback_node_keys.get(id(plugin))) is not None:
+                scoped = {
+                    user_key: plugin_frames[buf_key]
+                    for user_key, buf_key in key_map.items()
+                    if buf_key in plugin_frames
+                }
+                with self._isolated("on_playback_frame", plugin.identifier):
+                    plugin.on_playback_frame(n, scoped)
+            else:
+                with self._isolated("on_current_frame_changed", plugin.identifier):
+                    plugin.on_current_frame_changed(n)
 
             for view in self._visible_views(plugin):
                 if view.current_tab == -1 or view.current_tab not in view.outputs:
@@ -433,6 +451,7 @@ class PluginWorkspaceController(QObject):
 
     @run_in_loop(return_future=False)
     def on_playback_stopped(self) -> None:
+        self.__playback_node_keys.clear()
         for plugin in self.__workspace.plugins:
             if self._is_truly_visible(plugin):
                 with self._isolated("on_playback_stopped", plugin.identifier):
@@ -551,6 +570,12 @@ class PluginWorkspaceController(QObject):
             widget = parent
 
         return True
+
+    @run_in_loop(return_future=False)
+    def _collect_playback_nodes(self, plugin: WidgetPluginBase[Any, Any]) -> dict[str, vs.VideoNode]:
+        with self._isolated("get_playback_nodes", plugin.identifier):
+            return dict(plugin.get_playback_nodes())
+        return {}
 
     @run_in_loop(return_future=False)
     def _visible_views(self, plugin: WidgetPluginBase[Any, Any]) -> list[PluginGraphicsView]:

@@ -387,6 +387,7 @@ class HarnessPlaybackProxy:
         self.fps = Fraction(24, 1)
         self.testing = HarnessTesting(self, ["_state"])
         self._state = _HarnessPlaybackState()
+        self.refresh_nodes_count = 0
 
     def seek(self, frame_or_time: int | timedelta, /) -> bool:
         if self._harness is None:
@@ -397,6 +398,10 @@ class HarnessPlaybackProxy:
             frame = frame_or_time
         self._harness.set_current_frame(int(frame))
         return True
+
+    def refresh_nodes(self) -> None:
+        if self._state.is_playing:
+            self.refresh_nodes_count += 1
 
 
 class HarnessPluginController(QObject):

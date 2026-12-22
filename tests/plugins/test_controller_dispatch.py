@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any, override
 
 import pytest
@@ -350,3 +350,79 @@ def test_each_visible_plugin_view_gets_its_own_frames_from_the_buffer(
             frame.close()
         buffer.invalidate()
         buffer.clear()
+
+
+class PlaybackNodesPlugin(RecordingPlugin):
+    identifier = "playback_nodes_plugin"
+
+    def __init__(self, parent: QWidget | None, api: PluginAPI, nodes: dict[str, vs.VideoNode]) -> None:
+        super().__init__(parent, api)
+        self._nodes = nodes
+        self.playback_frames = list[tuple[int, set[str]]]()
+
+    @override
+    def get_playback_nodes(self) -> Mapping[str, vs.VideoNode]:
+        return self._nodes
+
+    @override
+    def on_playback_frame(self, n: int, frames: Mapping[str, vs.VideoFrame]) -> None:
+        self.playback_frames.append((n, set(frames)))
+
+
+@pytest.mark.vpy("no-core")
+def test_plugin_playback_nodes_dispatch_on_playback_frame_instead_of_frame_changed(
+    controller: PluginWorkspaceController,
+    workspace: MockQObject,
+    qtbot: QtBot,
+    env: ManagedEnvironment,
+    create_test_video_output: Callable[[int], VideoOutput],
+) -> None:
+    with env.use():
+        long_node = env.core.std.BlankClip(width=16, height=16, length=10)
+        short_node = env.core.std.BlankClip(width=16, height=16, length=3)
+
+    synced = PlaybackNodesPlugin(None, controller.api, {"long": long_node, "short": short_node})
+    hidden = PlaybackNodesPlugin(None, controller.api, {"hidden": long_node})
+    plain = RecordingPlugin(None, controller.api)
+    for w in (synced, hidden, plain):
+        qtbot.addWidget(w)
+
+    synced.show()
+    plain.show()
+    qtbot.waitExposed(synced)
+    qtbot.waitExposed(plain)
+    workspace.plugins = [synced, hidden, plain]
+
+    with env.use():
+        buffer = FrameBuffer(create_test_video_output(10), env)
+
+    controller.register_plugin_nodes_to_buffer(buffer)
+    buffer.allocate(range(5))
+
+    try:
+        while (result := buffer.get_next_frame()) is not None:
+            n, main_frame, plugin_frames = result
+            try:
+                controller.on_current_frame_changed(n, plugin_frames)
+            finally:
+                main_frame.close()
+                for frame in plugin_frames.values():
+                    frame.close()
+    finally:
+        buffer.invalidate()
+        buffer.clear()
+
+    assert synced.playback_frames == [
+        (1, {"long", "short"}),
+        (2, {"long", "short"}),
+        (3, {"long"}),
+        (4, {"long"}),
+    ]
+    assert synced.events == []
+    assert hidden.playback_frames == []
+    assert plain.events == ["frame 1", "frame 2", "frame 3", "frame 4"]
+
+    # After playback stops, normal seeks go back to on_current_frame_changed.
+    controller.on_playback_stopped()
+    controller.on_current_frame_changed(0, None)
+    assert synced.events == ["stopped", "frame 0"]

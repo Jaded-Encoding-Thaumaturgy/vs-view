@@ -5,7 +5,7 @@ Plugin API for VSView.
 from __future__ import annotations
 
 import sys
-from collections.abc import Callable, Generator, Hashable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Generator, Hashable, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import Future
 from contextlib import contextmanager
 from datetime import timedelta
@@ -481,6 +481,15 @@ class PlaybackProxy(_PlaybackProxy):
             return False
 
         return self.__playback_manager.request_frame(frame)
+
+    def refresh_nodes(self) -> None:
+        """
+        Restart active playback so the frame buffer re-queries `WidgetPluginBase.get_playback_nodes`.
+
+        Does nothing if playback is not currently active.
+        """
+        if self.__playback_manager.state.is_playing:
+            self.__playback_manager._restart_playback()
 
 
 class PluginSecrets(_PluginSecrets):
@@ -1136,6 +1145,34 @@ class WidgetPluginBase(_PluginBase[TGlobalSettings, TLocalSettings], QWidget, me
         Called when playback stops.
 
         Execution Thread: **Main**.
+        """
+
+    def get_playback_nodes(self) -> Mapping[str, vs.VideoNode]:
+        """
+        Return VapourSynth video nodes to prefetch in `FrameBuffer` alongside the main clip during playback.
+
+        Keys are plugin-local identifiers passed back in `on_playback_frame`.
+        Returned nodes may be shorter than the main clip.
+        Frames at or past a node's `num_frames` are omitted from the `frames` mapping passed to `on_playback_frame`.
+
+        Execution Thread: **Main**.
+        """
+        return {}
+
+    def on_playback_frame(self, n: int, frames: Mapping[str, vs.VideoFrame]) -> None:
+        """
+        Called during playback instead of `on_current_frame_changed` when `get_playback_nodes`
+        returned one or more nodes for the current playback session.
+
+        Execution Thread: **Background**.
+
+        Any UI updates MUST use the `@run_in_loop` decorator.
+        All `VideoFrame` instances in `frames` are closed immediately after this method returns.
+
+        Args:
+            n: Frame number.
+            frames: Prefetched frames keyed by the identifiers returned from `get_playback_nodes`.
+                Keys whose node is shorter than `n + 1` or failed to render are omitted.
         """
 
     def on_view_context_menu(self, event: QContextMenuEvent) -> None:
