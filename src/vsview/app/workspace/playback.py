@@ -672,10 +672,10 @@ class PlaybackManager(QObject):
                 try:
                     image = voutput.packer.frame_to_qimage(frame)
 
+                    self._controller.on_current_frame_changed(frame_n, plugin_frames)
+
                     self.frameRendered.emit(image, self._get_sar_from_props(frame_n))
                     self.timelineCursorChanged.emit(frame_n)
-
-                    self._controller.on_current_frame_changed(frame_n, plugin_frames)
                 finally:
                     for frame_to_close in plugin_frames.values():
                         frame_to_close.close()
