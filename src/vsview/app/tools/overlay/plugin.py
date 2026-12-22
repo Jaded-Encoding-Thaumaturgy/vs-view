@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from contextlib import suppress
 from dataclasses import dataclass
 from functools import partial
@@ -77,6 +78,7 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         self.layers = list[OverlayLayer]()
         self._color_gen = ColorGenerator()
         self._packed = dict[VideoOutputProxy, vs.VideoNode | None]()
+        self._playback_sources = dict[str, VideoOutputProxy]()
         self._layer_counter = 0
         self._pending_tasks = set[UnifiedFuture[QImage | None]]()
         self._hdr_active = False
@@ -125,6 +127,17 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         )
         self.edit_btn.toggled.connect(self._on_edit_toggled)
 
+        self.sync_btn = self.make_tool_button(
+            IconName.LINK,
+            "Synchronize overlay rendering with playback (may slow down playback)",
+            self,
+            checkable=True,
+            checked=False,
+            icon_size=self.ICON_SIZE,
+            icon_states=self.DEFAULT_ICON_STATES,
+        )
+        self.sync_btn.toggled.connect(self._on_sync_toggled)
+
         self.clear_btn = self.make_tool_button(
             IconName.X_CIRCLE,
             "Clear all layer regions",
@@ -137,6 +150,7 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         top_bar.addWidget(self.add_btn)
         top_bar.addWidget(self.enable_btn)
         top_bar.addWidget(self.edit_btn)
+        top_bar.addWidget(self.sync_btn)
         top_bar.addWidget(self.clear_btn)
         top_bar.addStretch()
         self.main_layout.addLayout(top_bar)
@@ -163,6 +177,10 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         return fallback(self.settings.local_.enabled, self.settings.global_.enabled)
 
     @property
+    def sync_playback(self) -> bool:
+        return fallback(self.settings.local_.sync_playback, self.settings.global_.sync_playback)
+
+    @property
     def saved_layers(self) -> list[LayerSettings]:
         return fallback(self.settings.local_.layers, self.settings.global_.layers)
 
@@ -172,6 +190,7 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
     def on_workspace_loaded(self) -> None:
         # Settings sync
         self._packed.clear()
+        self._playback_sources.clear()
         self.layers.clear()
         self._layer_counter = 0
 
@@ -195,6 +214,8 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
 
         with QSignalBlocker(self.enable_btn):
             self.enable_btn.setChecked(self.enabled and bool(self.layers))
+        with QSignalBlocker(self.sync_btn):
+            self.sync_btn.setChecked(self.sync_playback)
 
         self._rebuild_layer_rows()
 
@@ -227,10 +248,50 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
             self._apply_to_view()
         else:
             self._clear_views()
+        self._refresh_playback_if_synced()
 
     @override
     def on_current_frame_changed(self, n: int) -> None:
         self._render_frame(n)
+
+    @override
+    def get_playback_nodes(self) -> dict[str, vs.VideoNode]:
+        self._playback_sources.clear()
+        if (
+            not Shiboken.isValid(self)
+            or not self.enable_btn.isChecked()
+            or not self.sync_btn.isChecked()
+            or self._hdr_active
+            or not self._is_shown
+        ):
+            return {}
+
+        nodes = dict[str, vs.VideoNode]()
+        for layer in self.layers:
+            if layer.rect.isEmpty():
+                continue
+            key = str(layer.source.vs_index)
+            if key in nodes:
+                continue
+            if (packed := self._packed_source(layer.source)) is not None:
+                nodes[key] = packed
+                self._playback_sources[key] = layer.source
+        return nodes
+
+    @override
+    def on_playback_frame(self, n: int, frames: Mapping[str, vs.VideoFrame]) -> None:
+        images = dict[str, QImage]()
+        for key, frame in frames.items():
+            if (source := self._playback_sources.get(key)) is not None:
+                images[key] = source.packer_sdr.frame_to_qimage(frame)
+        self._apply_playback_images(images)
+
+    @override
+    @run_in_loop(return_future=False)
+    def on_playback_stopped(self) -> None:
+        self._playback_sources.clear()
+        if not self.sync_btn.isChecked():
+            self._render_frame(self.api.current_frame)
 
     @override
     def on_view_rect_selection_changed(self, group: str, rect: QRect) -> None:
@@ -243,6 +304,7 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
     @override
     def on_hide(self) -> None:
         self._clear_views()
+        self._refresh_playback_if_synced()
 
     def layer_row(self, layer_id: int) -> LayerRow | None:
         return self._rows.get(layer_id)
@@ -279,6 +341,8 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
                 self._render_frame(self.api.current_frame)
         if persist:
             self._persist_layers()
+            if was_undrawn != layer.undrawn:
+                self._refresh_playback_if_synced()
 
     def _is_layer_editable(self, layer: OverlayLayer) -> bool:
         return self.enable_btn.isChecked() and layer.id == self.selected_id and self.edit_btn.isChecked()
@@ -409,6 +473,29 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
 
         self._sync_pending_ui()
 
+    @run_in_loop(return_future=False)
+    def _apply_playback_images(self, images: dict[str, QImage]) -> None:
+        if not Shiboken.isValid(self) or not self.enable_btn.isChecked() or self._hdr_active or not self._is_shown:
+            return
+
+        for layer in self.layers:
+            if layer.rect.isEmpty():
+                continue
+            layer.request_gen += 1
+            layer.pending = False
+            if (image := images.get(str(layer.source.vs_index))) is not None:
+                layer.image = QPixmap.fromImage(image)
+                self._push_overlay_now(layer)
+            else:
+                layer.image = None
+                self._remove_overlay_now(layer)
+
+        self._sync_pending_ui()
+
+    def _refresh_playback_if_synced(self) -> None:
+        if self.api.is_playing and self.sync_btn.isChecked():
+            self.api.playback.refresh_nodes()
+
     def _packed_source(self, voutput: VideoOutputProxy) -> vs.VideoNode | None:
         if voutput in self._packed:
             return self._packed[voutput]
@@ -504,6 +591,7 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         if not Shiboken.isValid(self):
             self.layers.clear()
             self._packed.clear()
+            self._playback_sources.clear()
             return tasks
         self._debounce_timer.stop()
         self._progress_timer.stop()
@@ -511,6 +599,7 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
             self._clear_views()
         self.layers.clear()
         self._packed.clear()
+        self._playback_sources.clear()
         self._rebuild_layer_rows()
         return tasks
 
@@ -639,12 +728,19 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
                 self._show_draw_hint()
         else:
             self._clear_views()
+        self._refresh_playback_if_synced()
 
     @Slot(bool)
     def _on_edit_toggled(self, checked: bool) -> None:
         if checked:
             self._ensure_enabled()
         self._update_editable(self.api.current_view)
+
+    @Slot(bool)
+    def _on_sync_toggled(self, checked: bool) -> None:
+        self.update_local_settings(sync_playback=checked)
+        if self.api.is_playing:
+            self.api.playback.refresh_nodes()
 
     @Slot()
     def _on_clear_rects(self) -> None:
@@ -663,6 +759,7 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
             layer.undrawn = True
             self._push_rect(view, layer)
         self._persist_layers()
+        self._refresh_playback_if_synced()
 
     @Slot()
     def _on_add_layer(self) -> None:
@@ -707,6 +804,7 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         self._remove_overlay_now(layer)
         self._persist_layers()
         self._render_frame(self.api.current_frame)
+        self._refresh_playback_if_synced()
 
     def _on_blend_mode_changed(self, layer_id: int, index: int) -> None:
         layer = next((layer for layer in self.layers if layer.id == layer_id), None)
@@ -791,3 +889,4 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         if not self.layers:
             self.enable_btn.setChecked(False)
             self.edit_btn.setChecked(False)
+        self._refresh_playback_if_synced()

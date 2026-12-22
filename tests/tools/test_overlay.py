@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
@@ -750,3 +751,169 @@ def test_layer_row_pending_paint_handles_tiny_size(qtbot: QtBot) -> None:
         row.grab()
 
     assert exceptions == []
+
+
+def test_get_playback_nodes_deduplicates_active_layers_and_respects_state(
+    qtbot: QtBot, plugin_controller: HarnessPluginController
+) -> None:
+    plugin = plugin_controller.create_plugin(OverlayPlugin)
+    plugin.show()
+    view_proxy = plugin_controller.current_view_proxy
+
+    # Disabled / unsynced -> no nodes
+    assert plugin.get_playback_nodes() == {}
+
+    _enable(plugin)
+    layer0 = plugin.layers[0]
+    # Undrawn layer + sync off -> no nodes
+    assert plugin.get_playback_nodes() == {}
+
+    view_proxy.add_rect_selection(
+        plugin, QRect(0, 0, 32, 32), group=layer0.group, rect_id=layer0.id, editable=True, finished=True, from_user=True
+    )
+    # Still sync off -> no nodes
+    assert plugin.get_playback_nodes() == {}
+
+    # Turn sync on -> layer0's source (vs_index 1) is returned
+    qtbot.mouseClick(plugin.sync_btn, Qt.MouseButton.LeftButton)
+    nodes = plugin.get_playback_nodes()
+    assert list(nodes) == ["1"]
+
+    # Adding a second drawn layer using the same source deduplicates by vs_index
+    qtbot.mouseClick(plugin.add_btn, Qt.MouseButton.LeftButton)
+    layer1 = plugin.layers[1]
+    combo1 = _row(plugin, 1).source_combo
+    combo1.setCurrentIndex(combo1.findData(1))
+    view_proxy.add_rect_selection(
+        plugin, QRect(8, 8, 16, 16), group=layer1.group, rect_id=layer1.id, editable=True, finished=True, from_user=True
+    )
+    assert list(plugin.get_playback_nodes()) == ["1"]
+
+    # Hidden -> no nodes
+    plugin.hide()
+    assert plugin.get_playback_nodes() == {}
+
+
+def test_on_playback_frame_updates_layers_and_hides_out_of_range_sources(
+    qtbot: QtBot, plugin_controller: HarnessPluginController
+) -> None:
+    assert plugin_controller.env is not None
+    plugin = plugin_controller.create_plugin(OverlayPlugin)
+    plugin.show()
+    view_proxy = plugin_controller.current_view_proxy
+
+    _enable(plugin)
+    layer = plugin.layers[0]
+    view_proxy.add_rect_selection(
+        plugin, QRect(0, 0, 32, 32), group=layer.group, rect_id=layer.id, editable=True, finished=True, from_user=True
+    )
+    qtbot.waitUntil(lambda: layer.id in view_proxy.testing.overlay_layers(plugin, layer.group), timeout=2000)
+
+    qtbot.mouseClick(plugin.sync_btn, Qt.MouseButton.LeftButton)
+    nodes = plugin.get_playback_nodes()
+    assert list(nodes) == ["1"]
+
+    with plugin_controller.env.use(), nodes["1"].get_frame(5) as frame:
+        plugin.on_playback_frame(5, {"1": frame})
+
+    assert layer.id in view_proxy.testing.overlay_layers(plugin, layer.group)
+    pixmap, rect, opacity, _blend = view_proxy.testing.overlay_layers(plugin, layer.group)[layer.id]
+    assert not pixmap.isNull()
+    assert rect == QRect(0, 0, 32, 32)
+    assert opacity == pytest.approx(1.0)
+
+    # Missing key (shorter clip past its end) removes the overlay cleanly
+    plugin.on_playback_frame(20, {})
+    assert view_proxy.testing.overlay_layers(plugin, layer.group) == {}
+
+
+def test_mid_playback_changes_refresh_playback_nodes(qtbot: QtBot, plugin_controller: HarnessPluginController) -> None:
+    plugin = plugin_controller.create_plugin(OverlayPlugin)
+    plugin.show()
+    view_proxy = plugin_controller.current_view_proxy
+    playback = plugin_controller.playback_proxy
+
+    _enable(plugin)
+    layer = plugin.layers[0]
+    view_proxy.add_rect_selection(
+        plugin, QRect(0, 0, 32, 32), group=layer.group, rect_id=layer.id, editable=True, finished=True, from_user=True
+    )
+    qtbot.waitUntil(lambda: layer.id in view_proxy.testing.overlay_layers(plugin, layer.group), timeout=2000)
+
+    # While paused, toggling sync does not trigger a playback refresh
+    qtbot.mouseClick(plugin.sync_btn, Qt.MouseButton.LeftButton)
+    assert playback.refresh_nodes_count == 0
+
+    # While playing, changing source or toggling sync refreshes playback nodes
+    playback.testing._state.is_playing = True
+    combo = _row(plugin, 0).source_combo
+    combo.setCurrentIndex(combo.findData(0))
+    assert playback.refresh_nodes_count == 1
+
+    qtbot.mouseClick(plugin.sync_btn, Qt.MouseButton.LeftButton)
+    assert playback.refresh_nodes_count == 2
+
+    # With sync off, changing source while playing does not restart playback
+    combo.setCurrentIndex(combo.findData(1))
+    assert playback.refresh_nodes_count == 2
+
+
+def test_async_playback_keeps_pending_render_alive_and_refreshes_on_stop(
+    qtbot: QtBot,
+    plugin_controller: HarnessPluginController,
+    create_test_video_output: Callable[[int], VideoOutput],
+) -> None:
+    assert plugin_controller.env is not None
+    gate = threading.Event()
+    requested = list[int]()
+
+    with plugin_controller.env.use():
+        slow = create_test_video_output(20)
+        base = slow.source_clip
+
+        def gated_select(n: int) -> vs.VideoNode:
+            requested.append(n)
+            if n == 1:
+                gate.wait(5)
+            return base
+
+        gated = base.std.FrameEval(gated_select)
+        slow.vs_index = 2
+        slow.vs_name = "Slow Clip"
+        slow.vs_output = vs.VideoOutputTuple(gated, None, 2)
+        slow.source_clip = gated
+        slow.prepared_clip = slow.packer.pack_clip(gated, None)
+
+    plugin_controller.set_current_voutput(slow, tab_index=2)
+    plugin_controller.set_current_voutput(plugin_controller.voutputs[1], tab_index=0)
+
+    plugin = plugin_controller.create_plugin(OverlayPlugin)
+    plugin.show()
+    view_proxy = plugin_controller.current_view_proxy
+
+    _enable(plugin)
+    layer = plugin.layers[0]
+    combo = _row(plugin, 0).source_combo
+    combo.setCurrentIndex(combo.findData(2))
+    view_proxy.add_rect_selection(
+        plugin, QRect(0, 0, 32, 32), group=layer.group, rect_id=layer.id, editable=True, finished=True, from_user=True
+    )
+    qtbot.waitUntil(lambda: layer.id in view_proxy.testing.overlay_layers(plugin, layer.group), timeout=2000)
+    requested.clear()
+
+    # During async playback, a second frame arriving while frame 1 is in flight does not drop frame 1
+    plugin_controller.playback_proxy.testing._state.is_playing = True
+    plugin_controller.set_current_frame(1)
+    qtbot.waitUntil(lambda: 1 in requested, timeout=2000)
+
+    plugin_controller.set_current_frame(2)
+    assert 2 not in requested
+
+    gate.set()
+    qtbot.waitUntil(lambda: not layer.pending, timeout=2000)
+    assert layer.id in view_proxy.testing.overlay_layers(plugin, layer.group)
+
+    # Stopping playback renders the exact paused frame (2)
+    plugin_controller.playback_proxy.testing._state.is_playing = False
+    plugin.on_playback_stopped()
+    qtbot.waitUntil(lambda: 2 in requested and not layer.pending, timeout=2000)

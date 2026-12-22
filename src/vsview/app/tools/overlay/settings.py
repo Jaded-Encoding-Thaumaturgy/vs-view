@@ -49,9 +49,18 @@ class GlobalSettings(BaseModel):
             tooltip="Re-apply the saved layers automatically after a workspace load or reload",
         ),
     ] = False
+    sync_playback: Annotated[
+        bool,
+        Checkbox(
+            label="Sync playback",
+            text="Synchronize overlay rendering with video playback",
+            tooltip="Prefetch overlay frames alongside video playback for frame-accurate sync (may slow down playback)",
+        ),
+    ] = False
     layers: list[LayerSettings] = Field(default_factory=list)
 
 
 class LocalSettings(LocalSettingsModel):
     enabled: bool | None = None
+    sync_playback: bool | None = None
     layers: list[LayerSettings] | None = None
