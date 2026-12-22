@@ -374,6 +374,7 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
                 self._push_overlay_now(layer)
             self._sync_pending_ui()
 
+        is_playing = self.api.is_playing
         for layer in self.layers:
             # Nothing to draw until the user draws the layer's region
             if layer.rect.isEmpty():
@@ -383,6 +384,8 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
                 layer.pending = False
                 layer.image = None
                 self._remove_overlay_now(layer)
+                continue
+            if is_playing and layer.pending:
                 continue
 
             layer.request_gen += 1
