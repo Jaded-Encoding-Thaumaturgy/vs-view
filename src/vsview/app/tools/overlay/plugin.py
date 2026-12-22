@@ -341,7 +341,8 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
                 self._render_frame(self.api.current_frame)
         if persist:
             self._persist_layers()
-            if was_undrawn != layer.undrawn:
+            active_keys = {str(item.source.vs_index) for item in self.layers if not item.rect.isEmpty()}
+            if active_keys != self._playback_sources.keys():
                 self._refresh_playback_if_synced()
 
     def _is_layer_editable(self, layer: OverlayLayer) -> bool:
