@@ -308,6 +308,7 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
     def _push_overlay_now(self, layer: OverlayLayer) -> None:
         if layer.image is None or layer.rect.isEmpty() or not self.enable_btn.isChecked() or not self._is_shown:
             return
+        z_order = next((i for i, item in enumerate(self.layers) if item is layer), 0)
         self.api.current_view.set_overlay_layer(
             self,
             layer.id,
@@ -316,6 +317,7 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
             layer.opacity,
             layer.blend_mode.composition_mode,
             layer.group,
+            z_order=z_order,
         )
 
     def _remove_overlay_now(self, layer: OverlayLayer) -> None:

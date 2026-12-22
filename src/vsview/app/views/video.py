@@ -197,6 +197,7 @@ class OverlayLayer:
     rect: QRect = field(hash=False, compare=False)
     opacity: float = field(hash=False, compare=False)
     blend_mode: CompMode = field(default=CompMode.CompositionMode_SourceOver, hash=False, compare=False)
+    z_order: int = field(default=0, hash=False, compare=False)
 
 
 class OverlayLayerItem(QGraphicsPixmapItem):
@@ -996,6 +997,7 @@ class BaseGraphicsView(QGraphicsView):
         rect: QRect,
         opacity: float = 1.0,
         blend_mode: CompMode = CompMode.CompositionMode_SourceOver,
+        z_order: int = 0,
     ) -> None:
         """
         Add (or replace) an overlay layer drawn on top of the current frame.
@@ -1012,6 +1014,8 @@ class BaseGraphicsView(QGraphicsView):
                 An empty rect removes the layer instead.
             opacity: The layer opacity, clamped to [0, 1].
             blend_mode: The composition mode used to blend the layer with the content below it.
+            z_order: Stacking order of the layer. Higher values are painted on top; equal values
+                keep their insertion order.
         """
         normalized = self._normalize_rect_selection(rect)
 
@@ -1026,6 +1030,7 @@ class BaseGraphicsView(QGraphicsView):
             normalized,
             clamp(opacity, 0.0, 1.0),
             blend_mode,
+            z_order,
         )
         self._sync_overlay_layers()
 
@@ -1160,49 +1165,52 @@ class BaseGraphicsView(QGraphicsView):
                 if (keyid := _KeyId(identifier, layer_id)) not in self._overlay_layer_items:
                     self._overlay_layer_items[keyid] = OverlayLayerItem(self.pixmap_item)
 
-        total = sum(len(group) for group in self._overlay_layers.values())
-        index = 0
+        ordered = sorted(
+            (
+                (identifier, group, layer_id, layer)
+                for identifier, group in self._overlay_layers.items()
+                for layer_id, layer in group.items()
+            ),
+            key=lambda entry: entry[3].z_order,
+        )
+        total = len(ordered)
 
-        for identifier, group in self._overlay_layers.items():
-            for layer_id, layer in group.items():
-                item = self._overlay_layer_items[_KeyId(identifier, layer_id)]
-                pixmap = layer.pixmap
+        for index, (identifier, group, layer_id, layer) in enumerate(ordered):
+            item = self._overlay_layer_items[_KeyId(identifier, layer_id)]
+            pixmap = layer.pixmap
 
-                if base.isNull() or pixmap.isNull():
-                    item.setVisible(False)
-                    index += 1
-                    continue
+            if base.isNull() or pixmap.isNull():
+                item.setVisible(False)
+                continue
 
-                rect = self._normalize_rect_selection(layer.rect)
-                if layer.rect != rect:
-                    layer = replace(layer, rect=rect)
-                    group[layer_id] = layer
+            rect = self._normalize_rect_selection(layer.rect)
+            if layer.rect != rect:
+                layer = replace(layer, rect=rect)
+                group[layer_id] = layer
 
-                if rect.isEmpty():
-                    item.setVisible(False)
-                    index += 1
-                    continue
+            if rect.isEmpty():
+                item.setVisible(False)
+                continue
 
-                item.setPixmap(pixmap)
-                scale_x = base.width() / pixmap.width()
-                scale_y = base.height() / pixmap.height()
-                item.setTransform(QTransform.fromScale(scale_x, scale_y))
+            item.setPixmap(pixmap)
+            scale_x = base.width() / pixmap.width()
+            scale_y = base.height() / pixmap.height()
+            item.setTransform(QTransform.fromScale(scale_x, scale_y))
 
-                clip = QRectF(
-                    rect.x() / dpr_x / scale_x,
-                    rect.y() / dpr_y / scale_y,
-                    rect.width() / dpr_x / scale_x,
-                    rect.height() / dpr_y / scale_y,
-                )
-                clip_path = QPainterPath()
-                clip_path.addRect(clip)
-                item.set_clip_path(clip_path)
+            clip = QRectF(
+                rect.x() / dpr_x / scale_x,
+                rect.y() / dpr_y / scale_y,
+                rect.width() / dpr_x / scale_x,
+                rect.height() / dpr_y / scale_y,
+            )
+            clip_path = QPainterPath()
+            clip_path.addRect(clip)
+            item.set_clip_path(clip_path)
 
-                item.setOpacity(layer.opacity)
-                item.set_composition_mode(layer.blend_mode)
-                item.setZValue(0.5 if total <= 1 else 0.5 + 0.49 * index / (total - 1))
-                item.setVisible(not self._hdr_enabled)
-                index += 1
+            item.setOpacity(layer.opacity)
+            item.set_composition_mode(layer.blend_mode)
+            item.setZValue(0.5 if total <= 1 else 0.5 + 0.49 * index / (total - 1))
+            item.setVisible(not self._hdr_enabled)
 
     def _default_selection_id(self, identifier: str, norm_rect: QRect) -> Hashable:
         return complex_hash.hash(identifier, norm_rect.x(), norm_rect.y(), norm_rect.width(), norm_rect.height())

@@ -211,6 +211,7 @@ class GraphicsViewProxy(_GraphicsViewProxy):
         opacity: float = 1.0,
         blend_mode: CompMode = CompMode.CompositionMode_SourceOver,
         group: str = "",
+        z_order: int = 0,
     ) -> None:
         """
         Add (or replace) an overlay layer of the given plugin on the current view,
@@ -227,10 +228,12 @@ class GraphicsViewProxy(_GraphicsViewProxy):
             opacity: The layer opacity, clamped to [0, 1].
             blend_mode: The composition mode used to blend the layer with the content below it.
             group: An optional sub-group name within the plugin's namespace.
+            z_order: Stacking order of the layer. Higher values are painted on top; equal values
+                keep their insertion order.
         """
         key = _get_controller(plugin.api).plugin_keys.key(plugin, group)
         pixmap = image if isinstance(image, QPixmap) else QPixmap.fromImage(image)
-        self.__view.set_overlay_layer(key, layer_id, pixmap, rect, opacity, blend_mode)
+        self.__view.set_overlay_layer(key, layer_id, pixmap, rect, opacity, blend_mode, z_order)
 
     def remove_overlay_layer(self, plugin: _PluginLike, layer_id: Hashable, group: str = "") -> None:
         """

@@ -104,9 +104,11 @@ class HarnessGraphicsViewProxy:
                 "_rect_selection_styles",
                 "_editable_selection",
                 "_overlay_layers",
+                "_overlay_layer_z_orders",
                 "rect_selections",
                 "rect_selection_styles",
                 "overlay_layers",
+                "overlay_layer_z_orders",
                 "has_rect_selections",
                 "has_overlay_layers",
                 "editable_selection",
@@ -116,6 +118,7 @@ class HarnessGraphicsViewProxy:
         self._rect_selections: dict[str, dict[Hashable, QRect]] = {}
         self._rect_selection_styles: dict[str, dict[Hashable, tuple[QColor | None, int | None, bool]]] = {}
         self._overlay_layers: dict[str, dict[Hashable, tuple[QPixmap, QRect, float, CompMode]]] = {}
+        self._overlay_layer_z_orders: dict[str, dict[Hashable, int]] = {}
         self._editable_selection: tuple[str, Hashable] | None = None
         self._harness = harness
         self._cursor_pos = QPointF(0.0, 0.0)
@@ -161,6 +164,10 @@ class HarnessGraphicsViewProxy:
     ) -> dict[Hashable, tuple[QPixmap, QRect, float, CompMode]]:
         """The plugin's overlay layers for the group, keyed by layer id."""
         return self._overlay_layers.get(self._key(plugin, group), {})
+
+    def overlay_layer_z_orders(self, plugin: _PluginLike, group: str = "") -> dict[Hashable, int]:
+        """The stacking z_order of the plugin's overlay layers for the group, keyed by layer id."""
+        return self._overlay_layer_z_orders.get(self._key(plugin, group), {})
 
     def has_rect_selections(self, plugin: _PluginLike) -> bool:
         """Whether the plugin has any rect selection registered in any group."""
@@ -262,6 +269,7 @@ class HarnessGraphicsViewProxy:
         opacity: float = 1.0,
         blend_mode: CompMode = CompMode.CompositionMode_SourceOver,
         group: str = "",
+        z_order: int = 0,
     ) -> None:
         key = self._key(plugin, group)
         pixmap = image if isinstance(image, QPixmap) else QPixmap.fromImage(image)
@@ -269,6 +277,7 @@ class HarnessGraphicsViewProxy:
             self._remove_overlay(key, layer_id)
             return
         self._overlay_layers.setdefault(key, {})[layer_id] = (pixmap, QRect(rect), clamp(opacity, 0.0, 1.0), blend_mode)
+        self._overlay_layer_z_orders.setdefault(key, {})[layer_id] = z_order
 
     def remove_overlay_layer(self, plugin: _PluginLike, layer_id: Hashable, group: str = "") -> None:
         self._remove_overlay(self._key(plugin, group), layer_id)
@@ -281,10 +290,17 @@ class HarnessGraphicsViewProxy:
             keys = [k for k in self._overlay_layers if k == prefix or k.startswith(f"{prefix}.")]
         for key in keys:
             self._overlay_layers.pop(key, None)
+            self._overlay_layer_z_orders.pop(key, None)
 
     def _remove_overlay(self, key: str, layer_id: Hashable) -> None:
         if (group := self._overlay_layers.get(key)) is not None and group.pop(layer_id, None) is not None and not group:
             self._overlay_layers.pop(key, None)
+        if (
+            (z_orders := self._overlay_layer_z_orders.get(key)) is not None
+            and z_orders.pop(layer_id, None) is not None
+            and not z_orders
+        ):
+            self._overlay_layer_z_orders.pop(key, None)
 
     def _notify(self, key: str, rect: QRect, *, finished: bool, from_user: bool) -> None:
         if self._harness is None:

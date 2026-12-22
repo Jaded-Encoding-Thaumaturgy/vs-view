@@ -318,3 +318,21 @@ def test_overlay_layer_blend_mode_does_not_leak_into_other_layers(qtbot: QtBot) 
     image = _render_scene(view)
     # blue as-is proves the difference mode of the layer below didn't leak into this one
     assert_color_approx(_pixel(image, 50, 40), (0, 0, 255))
+
+
+def test_overlay_layer_z_order_controls_stacking_regardless_of_insertion_order(qtbot: QtBot) -> None:
+    view = _make_view(qtbot)
+    red = _solid_pixmap(100, 80, Qt.GlobalColor.red)
+    blue = _solid_pixmap(100, 80, Qt.GlobalColor.blue)
+
+    # Inserted first with a higher z_order, so red must render above blue even though blue is added later
+    view.set_overlay_layer("top", "l1", red, QRect(0, 0, 100, 80), 1.0, z_order=10)
+    view.set_overlay_layer("bottom", "l0", blue, QRect(0, 0, 100, 80), 1.0, z_order=1)
+
+    image = _render_scene(view)
+    assert_color_approx(_pixel(image, 50, 40), (255, 0, 0))
+
+    # Updating z_order re-orders the stack without needing to remove and re-add
+    view.set_overlay_layer("bottom", "l0", blue, QRect(0, 0, 100, 80), 1.0, z_order=20)
+    image = _render_scene(view)
+    assert_color_approx(_pixel(image, 50, 40), (0, 0, 255))
