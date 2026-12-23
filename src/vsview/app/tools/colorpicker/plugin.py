@@ -39,12 +39,9 @@ from vsview.api import (
     WidgetPluginBase,
     run_in_loop,
 )
-from vsview.app.utils import cache_clip
 from vsview.assets.utils import get_monospace_font
 
 from .utils import get_chroma_offsets, scale_value_to_float
-
-type CachedVideoNode = vs.VideoNode
 
 logger = getLogger(__name__)
 
@@ -118,7 +115,6 @@ class ColorPickerPlugin(WidgetPluginBase[GlobalSettings], IconReloadMixin):
         IconReloadMixin.__init__(self)
 
         self.tracking = TrackingState.INACTIVE
-        self.outputs = dict[VideoOutputProxy, CachedVideoNode]()
 
         self.current_num_planes = 0
         self.current_rgb_cols = 3  # Track RGB columns (3 for RGB, 4 for RGBA)
@@ -136,7 +132,6 @@ class ColorPickerPlugin(WidgetPluginBase[GlobalSettings], IconReloadMixin):
 
         self.setup_ui()
         self.api.globalSettingsChanged.connect(self._on_global_settings_changed)
-        self.api.register_on_destroy(self.outputs.clear)
         self.api.register_on_destroy(lambda: self.eyedropper_btn.setChecked(False))
 
     def setup_ui(self) -> None:
@@ -242,18 +237,13 @@ class ColorPickerPlugin(WidgetPluginBase[GlobalSettings], IconReloadMixin):
             logger.warning("The ColorPicker tool isn't available on HDR outputs.")
         else:
             self.setEnabled(True)
-        if voutput not in self.outputs:
-            with self.api.vs_context():
-                self.outputs[voutput] = cache_clip(voutput.vs_output.clip, 10)
 
         if self.tracking == TrackingState.ACTIVE and not self.api.is_playing:
             self._refresh_tracking()
 
     @override
     def on_frame_displayed(self, n: int) -> None:
-        if (voutput := self.api.current_voutput) not in self.outputs:
-            self.on_current_voutput_changed(voutput, self.api.current_video_index)
-        elif self.tracking == TrackingState.ACTIVE:
+        if self.tracking == TrackingState.ACTIVE:
             self._refresh_tracking()
 
     @override
@@ -333,12 +323,9 @@ class ColorPickerPlugin(WidgetPluginBase[GlobalSettings], IconReloadMixin):
 
     @run_in_loop
     def update_labels(self, local_pos: QPoint | None = None) -> None:
-        if not self.outputs or self.api.current_voutput not in self.outputs:
-            return
-
         with (
             self.api.vs_context(),
-            self.outputs[self.api.current_voutput].get_frame(self.api.current_frame) as vsframe,
+            self.api.current_voutput.vs_output.clip.get_frame(self.api.current_frame) as vsframe,
         ):
             self.update_format_strings(vsframe)
 
@@ -527,7 +514,7 @@ class ColorPickerPlugin(WidgetPluginBase[GlobalSettings], IconReloadMixin):
     @Slot()
     def _on_global_settings_changed(self) -> None:
         self.src_norm_fmt = f"{{:.{self.settings.global_.decimals_nb}f}}"
-        if self.tracking == TrackingState.ACTIVE and self.outputs:
+        if self.tracking == TrackingState.ACTIVE:
             self.update_labels()
 
     def _on_copy_btn_clicked(
