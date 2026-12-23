@@ -640,7 +640,7 @@ class QObjectSet[T: QObject](MutableSet[T]):
     def __init__(self) -> None:
         self._data = weakref.WeakSet[T]()
         self._cleanup = weakref.WeakKeyDictionary[T, Callable[..., None]]()
-        self._lock = threading.RLock()
+        self._lock = threading.Lock()
 
     @override
     def __contains__(self, value: object) -> bool:
@@ -676,27 +676,39 @@ class QObjectSet[T: QObject](MutableSet[T]):
 
             def cleanup(*_: object) -> None:
                 with self._lock:
-                    if obj := ref():
+                    if (obj := ref()) is not None and self._cleanup.get(obj) is cleanup:
                         self._data.discard(obj)
                         self._cleanup.pop(obj, None)
 
             self._data.add(value)
             self._cleanup[value] = cleanup
+
+        if Shiboken.isValid(value):
             value.destroyed.connect(cleanup)
+        else:
+            cleanup()
 
     @override
     def discard(self, value: T) -> None:
         with self._lock:
             self._data.discard(value)
-            if (cleanup := self._cleanup.pop(value, None)) is not None and Shiboken.isValid(value):
-                with suppress(RuntimeError, TypeError):
-                    value.destroyed.disconnect(cleanup)
+            cleanup = self._cleanup.pop(value, None)
+
+        if cleanup is not None and Shiboken.isValid(value):
+            with suppress(RuntimeError, TypeError):
+                value.destroyed.disconnect(cleanup)
 
     @override
     def clear(self) -> None:
         with self._lock:
-            for value in list(self._data):
-                self.discard(value)
+            cleanups = list(self._cleanup.items())
+            self._data.clear()
+            self._cleanup.clear()
+
+        for value, cleanup in cleanups:
+            if Shiboken.isValid(value):
+                with suppress(RuntimeError, TypeError):
+                    value.destroyed.disconnect(cleanup)
 
 
 class QObjectCounter[T: QObject](Container[T], Sized):
@@ -709,7 +721,7 @@ class QObjectCounter[T: QObject](Container[T], Sized):
     def __init__(self) -> None:
         self._counts = weakref.WeakKeyDictionary[T, int]()
         self._cleanup = weakref.WeakKeyDictionary[T, Callable[..., None]]()
-        self._lock = threading.RLock()
+        self._lock = threading.Lock()
 
     @override
     def __contains__(self, value: object) -> bool:
@@ -739,17 +751,23 @@ class QObjectCounter[T: QObject](Container[T], Sized):
 
             def cleanup(*_: object) -> None:
                 with self._lock:
-                    if obj := ref():
+                    if (obj := ref()) is not None and self._cleanup.get(obj) is cleanup:
                         self._counts.pop(obj, None)
                         self._cleanup.pop(obj, None)
 
             self._counts[value] = 1
             self._cleanup[value] = cleanup
-            value.destroyed.connect(cleanup)
 
-            return 1
+        if Shiboken.isValid(value):
+            value.destroyed.connect(cleanup)
+        else:
+            cleanup()
+
+        return 1
 
     def discard(self, value: T) -> int:
+        cleanup: Callable[..., None] | None = None
+
         with self._lock:
             count = self._counts.get(value)
 
@@ -758,15 +776,17 @@ class QObjectCounter[T: QObject](Container[T], Sized):
 
             if count <= 1:
                 self._counts.pop(value, None)
-                if (cleanup := self._cleanup.pop(value, None)) is not None and Shiboken.isValid(value):
-                    with suppress(RuntimeError, TypeError):
-                        value.destroyed.disconnect(cleanup)
-                return 0
+                cleanup = self._cleanup.pop(value, None)
+                remaining = 0
+            else:
+                remaining = count - 1
+                self._counts[value] = remaining
 
-            count -= 1
-            self._counts[value] = count
+        if cleanup is not None and Shiboken.isValid(value):
+            with suppress(RuntimeError, TypeError):
+                value.destroyed.disconnect(cleanup)
 
-            return count
+        return remaining
 
 
 class WorkTracker(AbstractContextManager[None]):
