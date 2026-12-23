@@ -1,4 +1,3 @@
-from concurrent.futures import wait
 from contextlib import suppress
 from dataclasses import dataclass
 from functools import partial
@@ -206,6 +205,7 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
             self._apply_to_view()
 
     @override
+    @run_in_loop(return_future=False)
     def on_workspace_destroy(self) -> None:
         self._on_destroy()
 
@@ -495,17 +495,21 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
             for layer in self.layers
         ]
 
-    def _on_destroy(self) -> None:
+    def _on_destroy(self) -> set[UnifiedFuture[QImage | None]]:
         tasks = self._pending_tasks.copy()
         self._pending_tasks.clear()
+        if not Shiboken.isValid(self):
+            self.layers.clear()
+            self._packed.clear()
+            return tasks
         self._debounce_timer.stop()
         self._progress_timer.stop()
-        self.layers.clear()
-        self._packed.clear()
         with suppress(NoCurrentViewError):
             self._clear_views()
-
-        wait(tasks, timeout=10)
+        self.layers.clear()
+        self._packed.clear()
+        self._rebuild_layer_rows()
+        return tasks
 
     # UI
     def _sync_pending_ui(self) -> None:
@@ -684,7 +688,6 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
             return
         self._update_editable(self.api.current_view)
 
-    @Slot(int, int)
     def _on_source_changed(self, layer_id: int, index: int) -> None:
         layer = next((layer for layer in self.layers if layer.id == layer_id), None)
         row = self._rows.get(layer_id)
@@ -702,7 +705,6 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         self._persist_layers()
         self._render_frame(self.api.current_frame)
 
-    @Slot(int, int)
     def _on_blend_mode_changed(self, layer_id: int, index: int) -> None:
         layer = next((layer for layer in self.layers if layer.id == layer_id), None)
         row = self._rows.get(layer_id)
@@ -720,7 +722,6 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         self._persist_layers()
         self._push_overlay_now(layer)
 
-    @Slot(int, int)
     def _on_opacity_changed(self, layer_id: int, value: int) -> None:
         if (layer := next((layer for layer in self.layers if layer.id == layer_id), None)) is None:
             return
@@ -736,7 +737,6 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         self._persist_layers()
         self._push_overlay_now(layer)
 
-    @Slot(int, QColor)
     def _on_color_changed(self, layer_id: int, color: QColor) -> None:
         layer = next((layer for layer in self.layers if layer.id == layer_id), None)
         if layer is None or not color.isValid():
@@ -752,7 +752,6 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         self._persist_layers()
         self._push_rect(self.api.current_view, layer)
 
-    @Slot(int, int)
     def _on_width_changed(self, layer_id: int, value: int) -> None:
         layer = next((layer for layer in self.layers if layer.id == layer_id), None)
         if layer is None:
@@ -761,7 +760,6 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         self._persist_layers()
         self._push_rect(self.api.current_view, layer)
 
-    @Slot(int, bool)
     def _on_remove_layer(self, layer_id: int, checked: bool = False) -> None:
         index = next((i for i, layer in enumerate(self.layers) if layer.id == layer_id), None)
         if index is None:

@@ -336,3 +336,18 @@ def test_overlay_layer_z_order_controls_stacking_regardless_of_insertion_order(q
     view.set_overlay_layer("bottom", "l0", blue, QRect(0, 0, 100, 80), 1.0, z_order=20)
     image = _render_scene(view)
     assert_color_approx(_pixel(image, 50, 40), (0, 0, 255))
+
+
+def test_adding_empty_editable_selection_clears_previous_selection_handles(qtbot: QtBot) -> None:
+    view = _make_view(qtbot)
+    view.add_rect_selection(
+        "g0", QRect(20, 20, 40, 30), color="#00FF00", width=2, rect_id=0, editable=True, shade=False
+    )
+    before = _render_scene(view)
+
+    # Switching editable focus to a new, still-empty selection must repaint the overlay to drop old handles
+    view.add_rect_selection("g1", QRect(), color="#FF0000", width=2, rect_id=1, editable=True, shade=False)
+    after = _render_scene(view)
+
+    assert view.editable_rect_selection == ("g1", 1)
+    assert before != after

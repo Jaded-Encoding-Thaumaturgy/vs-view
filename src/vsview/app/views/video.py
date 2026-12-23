@@ -920,14 +920,19 @@ class BaseGraphicsView(QGraphicsView):
         sel_id = rect_id if rect_id is not None else self._default_selection_id(identifier, nrect)
         keyid = _KeyId(identifier, sel_id)
 
-        if editable:
+        editable_changed = False
+        if editable and self._editable_selection != keyid:
             self._editable_selection = keyid
+            editable_changed = True
 
         if nrect.isEmpty():
             if self._remove_selection(*keyid):
                 self._after_selection_mutated(
                     identifier, QRect(), emit_changed=True, emit_finished=finished, from_user=False
                 )
+            elif editable_changed:
+                self._update_rect_selection_overlay()
+                self._update_rect_selection_cursor()
         else:
             color_value = QColor(color) if color is not None else None
             width_value = max(width, 0) if width is not None else None

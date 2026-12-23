@@ -65,7 +65,7 @@ class LayerRow(QFrame):
         self.source_combo.activated.connect(lambda _: self.selectRequested.emit())
         self.blend_mode_combo.activated.connect(lambda _: self.selectRequested.emit())
         self.width_spin.valueChanged.connect(lambda _: self.selectRequested.emit())
-        self.opacity_slider.sliderPressed.connect(self.selectRequested)
+        self.opacity_slider.actionTriggered.connect(lambda _: self.selectRequested.emit())
         self.color_picker.swatch.clicked.connect(self.selectRequested)
 
     @property
@@ -93,9 +93,12 @@ class LayerRow(QFrame):
             return
 
         rect = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        if rect.width() <= 0 or rect.height() <= 0:
+            return
         radius = min(self.ROW_CORNER_RADIUS, rect.width() / 2, rect.height() / 2)
         lengths, points = self._perimeter_samples(rect, radius)
-        perimeter = lengths[-1]
+        if (perimeter := lengths[-1]) <= 0:
+            return
         start = self._phase * perimeter
         segment = perimeter * self.PROGRESS_SEGMENT_FRACTION
 

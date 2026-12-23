@@ -7,7 +7,7 @@ import pytest
 import vapoursynth as vs
 from PySide6.QtCore import QRect, Qt
 from PySide6.QtGui import QPainter
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QToolButton
 from pytestqt.qtbot import QtBot
 
 from vsview.app.packing import Packer
@@ -632,9 +632,7 @@ def test_disabling_after_switching_tabs_clears_previous_tab(
     assert not tab0_view.testing.has_rect_selections(plugin)
 
 
-def test_hiding_and_layer_removal_clear_all_tabs(
-    qtbot: QtBot, plugin_controller: HarnessPluginController
-) -> None:
+def test_hiding_and_layer_removal_clear_all_tabs(qtbot: QtBot, plugin_controller: HarnessPluginController) -> None:
     plugin = plugin_controller.create_plugin(OverlayPlugin)
     plugin.show()
     tab0_view = plugin_controller.current_view_proxy
@@ -717,3 +715,38 @@ def test_shorter_overlay_clip_hides_cleanly_out_of_bounds_without_errors(
     plugin_controller.set_current_frame(5)
     qtbot.waitUntil(lambda: layer.id in view_proxy.testing.overlay_layers(plugin, group), timeout=2000)
     assert notifications == []
+
+
+def test_destroy_disarms_editable_selection_and_clears_rows(
+    qtbot: QtBot, plugin_controller: HarnessPluginController
+) -> None:
+    plugin = plugin_controller.create_plugin(OverlayPlugin)
+    plugin.show()
+    view_proxy = plugin_controller.current_view_proxy
+
+    _enable(plugin)
+    layer = plugin.layers[0]
+    layer_id = layer.id
+    assert view_proxy.testing.editable_selection == (plugin, layer.group, layer_id)
+    assert plugin.layer_row(layer_id) is not None
+
+    plugin_controller.destroy()
+
+    assert plugin.layers == []
+    assert plugin.layer_row(layer_id) is None
+    assert view_proxy.testing.editable_selection is None
+    assert not view_proxy.testing.has_overlay_layers(plugin)
+    assert not view_proxy.testing.has_rect_selections(plugin)
+
+
+def test_layer_row_pending_paint_handles_tiny_size(qtbot: QtBot) -> None:
+    row = LayerRow(QToolButton())
+    qtbot.addWidget(row)
+    row.pending = True
+    row.resize(2, 2)
+    row.show()
+
+    with qtbot.captureExceptions() as exceptions:
+        row.grab()
+
+    assert exceptions == []
