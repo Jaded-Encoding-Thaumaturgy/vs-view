@@ -232,7 +232,6 @@ class BaseGenericFileWorkspace[PathLikeT: PathLike](LoaderWorkspace[PathLikeT]):
         remaining_time = self._stop_autosave()
         return super().reload_content().add_loop_callback(lambda f: self._start_autosave(f, remaining_time))
 
-    @run_in_loop(return_future=False)
     @override
     def clear_failed_load(self, *, loaded_only: bool = False) -> bool:
         # A refused failure must not stop the autosave of content that is still loaded.
@@ -240,7 +239,6 @@ class BaseGenericFileWorkspace[PathLikeT: PathLike](LoaderWorkspace[PathLikeT]):
             self._autosave_timer.stop()
         return failed
 
-    @run_in_loop(return_future=False)
     @override
     def load_plugins(self) -> None:
         if not self.plugins_loaded:
@@ -296,18 +294,15 @@ class BaseGenericFileWorkspace[PathLikeT: PathLike](LoaderWorkspace[PathLikeT]):
         self.local_settings.playback.uncapped = uncapped
 
     @requires_content
-    @run_in_loop(return_future=False)
     def _sync_sync_container(self, *_: Any) -> None:
         self.tab_manager.sync_playhead_btn.set_state(state=self.local_settings.synchronization.sync_playhead)
         self.tab_manager.sync_zoom_btn.setChecked(self.local_settings.synchronization.sync_zoom)
         self.tab_manager.sync_scroll_btn.setChecked(self.local_settings.synchronization.sync_scroll)
         self.tab_manager.autofit_btn.setChecked(self.local_settings.synchronization.autofit_all_views)
 
-    @run_in_loop(return_future=False)
     def _sync_timeline_mode(self) -> None:
         self.tbar.timeline.mode = self.local_settings.timeline.mode
 
-    @run_in_loop(return_future=False)
     def _sync_audio_controls(self) -> None:
         self.tbar.playback_container.volume = self.local_settings.playback.current_volume
         self.tbar.playback_container.is_muted = self.local_settings.playback.muted

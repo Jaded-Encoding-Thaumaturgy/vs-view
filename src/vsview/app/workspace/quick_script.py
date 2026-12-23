@@ -25,7 +25,7 @@ from PySide6.QtWidgets import QDockWidget, QFileDialog, QHBoxLayout, QPlainTextE
 from vsengine.futures import UnifiedFuture
 
 from ...assets import IconName
-from ...vsenv import run_in_background, run_in_loop
+from ...vsenv import run_in_background
 from ..icon import IconReloadMixin
 from ..settings import ActionID, SettingsManager, ShortcutManager
 from ..utils import atomic_write
@@ -480,14 +480,12 @@ class QuickScriptWorkspace(VSEngineWorkspace[CodeContent]):
 
         return super().reload_content()
 
-    @run_in_loop(return_future=False)
     @override
     def set_loaded_page(self) -> None:
         self.content_area.setVisible(True)
         self.tbar.setVisible(True)
         self.stack.setCurrentWidget(self.loaded_page)
 
-    @run_in_loop(return_future=False)
     @override
     def set_error_page(self) -> None:
         self.content_area.setVisible(False)

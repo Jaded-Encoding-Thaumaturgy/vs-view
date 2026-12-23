@@ -39,7 +39,7 @@ from ...api.info import Context
 from ...api.scening import ScriptScene
 from ...env import getenv_bool
 from ...types import Frame
-from ...vsenv import TaskLane, assert_main_thread, assert_not_main_thread, run_in_loop, unset_environment
+from ...vsenv import TaskLane, assert_main_thread, assert_not_main_thread, unset_environment
 from ...vsenv.loop import TaskInfo
 from ..cache.job import JobState
 from ..outputs import AudioMetadata, AudioOutput, OutputsManager, VideoMetadata, VideoOutput
@@ -442,6 +442,7 @@ class LoaderWorkspace[T](BaseWorkspace):
     def loader(self) -> None: ...
 
     def init_load(self, frame: int | None = None, time: float | None = None, tab_index: int | None = None) -> None:
+        assert_main_thread("LoaderWorkspace.init_load")
         from ..plugins.manager import PluginManager
 
         self.render_cache.set_ranges({})
@@ -825,8 +826,8 @@ class LoaderWorkspace[T](BaseWorkspace):
         generation.check()
         self.plugin_controller.on_workspace_loaded()
 
-        @run_in_loop(return_future=False)
         def on_complete(f: Future[int]) -> None:
+            assert_main_thread("LoaderWorkspace._commit_outputs.on_complete")
             run.ui.close()
 
             if not generation.is_current():
@@ -969,7 +970,6 @@ class LoaderWorkspace[T](BaseWorkspace):
         screenshot.setVisible(False)
         screenshot.deleteLater()
 
-    @run_in_loop(return_future=False)
     def clear_failed_load(self, *, loaded_only: bool = False) -> bool:
         """
         Mark the workspace as failed, release its environment and show the error page.
@@ -982,6 +982,7 @@ class LoaderWorkspace[T](BaseWorkspace):
             True when the workspace moved to the failed phase.
             False when it has already failed, is closing, or holds no loaded content while `loaded_only` is set.
         """
+        assert_main_thread("LoaderWorkspace.clear_failed_load")
         if not self.lifecycle.fail(loaded_only=loaded_only):
             logger.debug("Workspace is %s, skipping clear_failed_load...", self.lifecycle.phase.name.lower())
             return False
@@ -1002,8 +1003,8 @@ class LoaderWorkspace[T](BaseWorkspace):
 
         return True
 
-    @run_in_loop
     def init_timeline(self) -> None:
+        assert_main_thread("LoaderWorkspace.init_timeline")
         if not (voutput := self.outputs_manager.current_voutput):
             logger.debug("No voutput available")
             return
@@ -1027,8 +1028,8 @@ class LoaderWorkspace[T](BaseWorkspace):
         self.playback.state.fps_history = deque(maxlen=clamp(fps_history_size, 1, total_frames))
 
     @Slot(int)
-    @run_in_loop
     def update_timeline_cursor(self, n: int) -> None:
+        assert_main_thread("LoaderWorkspace.update_timeline_cursor")
         if self.playback.has_pending_frame:
             return
 
@@ -1055,22 +1056,22 @@ class LoaderWorkspace[T](BaseWorkspace):
         with QSignalBlocker(self.tbar.playback_container.time_edit):
             self.tbar.playback_container.time_edit.setTime(voutput.frame_to_time(frame).to_qtime())
 
-    @run_in_loop(return_future=False)
     def set_loaded_page(self) -> None:
+        assert_main_thread("LoaderWorkspace.set_loaded_page")
         self.stack.setCurrentWidget(self.loaded_page)
         self.content_area.setFocus()
 
-    @run_in_loop(return_future=False)
     def set_loading_page(self) -> None:
+        assert_main_thread("LoaderWorkspace.set_loading_page")
         logger.debug("Switching to loading page")
         self.stack.setCurrentWidget(self.loading_page)
 
-    @run_in_loop(return_future=False)
     def set_empty_page(self) -> None:
+        assert_main_thread("LoaderWorkspace.set_empty_page")
         self.stack.setCurrentWidget(self.empty_page)
 
-    @run_in_loop(return_future=False)
     def set_error_page(self) -> None:
+        assert_main_thread("LoaderWorkspace.set_error_page")
         self.stack.setCurrentWidget(self.error_page)
 
     def calculate_target_frame(self, state: PlayHeadToolButton.State | None = None) -> int:
@@ -1154,7 +1155,6 @@ class LoaderWorkspace[T](BaseWorkspace):
             return None
 
     @Slot(int)
-    @run_in_loop(return_future=False)
     def _on_tab_changed(
         self,
         index: int,
@@ -1163,6 +1163,7 @@ class LoaderWorkspace[T](BaseWorkspace):
         refresh_plugins: bool = False,
         check_busy: bool = True,
     ) -> bool:
+        assert_main_thread("LoaderWorkspace._on_tab_changed")
         self.plugin_controller.reset_viewport_cursor()
         self.playback.stop()
         self.playback.invalidate_renders()
@@ -1326,8 +1327,8 @@ class LoaderWorkspace[T](BaseWorkspace):
         self.statusLoadingFinished.emit(f"Copied time {timestamp}")
         logger.info("Copied time %s to clipboard", timestamp)
 
-    @run_in_loop(return_future=False)
     def load_plugins(self) -> None:
+        assert_main_thread("LoaderWorkspace.load_plugins")
         # Plugins built during the teardown would never receive on_workspace_destroy.
         if not self.plugins_loaded and not self.lifecycle.closing:
             tabs = self.plugin_splitter.plugin_tabs

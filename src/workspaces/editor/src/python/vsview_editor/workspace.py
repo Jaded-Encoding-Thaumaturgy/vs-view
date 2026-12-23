@@ -36,7 +36,6 @@ from vsview.api import (
     PluginAPI,
     PluginSettings,
     run_in_background,
-    run_in_loop,
 )
 from vsview.api.workspace import PluginWorkspace
 from vsview.app.plugins.manager import PluginManager
@@ -936,7 +935,6 @@ class EditorWorkspace(
         self._pending_reload_code = code
         return super().reload_content()
 
-    @run_in_loop(return_future=False)
     @override
     def set_loaded_page(self) -> None:
         self.content_area.setVisible(True)
@@ -946,7 +944,6 @@ class EditorWorkspace(
             self._initial_docks_resized = True
             QTimer.singleShot(0, self._restore_dock_sizes)
 
-    @run_in_loop(return_future=False)
     @override
     def set_error_page(self) -> None:
         self.content_area.setVisible(False)
