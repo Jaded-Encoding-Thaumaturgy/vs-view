@@ -13,7 +13,7 @@ from PySide6.QtGui import QIcon, QImage, QMouseEvent, QPixmap
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QToolButton, QVBoxLayout, QWidget
 
 from ...assets import IconName
-from ...vsenv import run_in_loop
+from ...vsenv import assert_main_thread
 from ..icon import IconReloadMixin
 from ..settings import ActionID, SettingsManager, ShortcutManager
 from ..views import GraphicsView
@@ -249,8 +249,8 @@ class TabManager(QWidget, IconReloadMixin):
         self.tabs.deleteLater()
         return super().deleteLater()
 
-    @run_in_loop(return_future=False)
     def create_tabs(self, video_outputs: Sequence[VideoOutput], enabled: bool = True) -> TabViewWidget:
+        assert_main_thread("TabManager.create_tabs")
         new_tabs = TabViewWidget(self)
 
         for voutput in video_outputs:
@@ -293,8 +293,8 @@ class TabManager(QWidget, IconReloadMixin):
 
         return new_tabs
 
-    @run_in_loop(return_future=False)
     def swap_tabs(self, new_tabs: TabViewWidget, tab_index: int) -> None:
+        assert_main_thread("TabManager.swap_tabs")
         old_tabs = self.tabs
 
         new_tabs.setCornerWidget(self.sync_container, Qt.Corner.TopRightCorner)
@@ -338,9 +338,9 @@ class TabManager(QWidget, IconReloadMixin):
 
     @Slot(QImage, float)
     @Slot(QPixmap, float)
-    @run_in_loop(return_future=False)
     def update_current_view(self, image: QImage | QPixmap, sar: float | None = None) -> None:
         """Update the view with a new rendered frame."""
+        assert_main_thread("TabManager.update_current_view")
 
         if self.tabs.currentIndex() == -1:
             return
