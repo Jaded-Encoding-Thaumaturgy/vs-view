@@ -5,7 +5,8 @@ Plugin API for VSView.
 from __future__ import annotations
 
 import sys
-from collections.abc import Callable, Generator, Hashable, Iterator, Sequence
+from collections.abc import Callable, Generator, Hashable, Iterable, Iterator, Sequence
+from concurrent.futures import Future
 from contextlib import contextmanager
 from datetime import timedelta
 from logging import getLogger
@@ -788,11 +789,15 @@ class PluginAPI(QObject):
         """
         return _get_controller(self).get_local_storage(plugin)
 
-    def register_on_destroy(self, cb: Callable[[], Any]) -> CallbackHandle:
+    def register_on_destroy(self, cb: Callable[[], Future[Any] | Iterable[Future[Any]] | Any]) -> CallbackHandle:
         """
         Register a persistent callback to clean up resources
         whenever the workspace releases its VapourSynth environment
         (before reload, after a failed load, or on destroy).
+
+        The callback runs on the GUI thread inside the environment.
+        If it returns a `Future` or an iterable of `Future`s,
+        the workspace awaits them off the GUI thread before disposing the environment.
 
         Duplicate registrations are ignored, and bound `QObject` methods auto-unregister
         when the object is destroyed.

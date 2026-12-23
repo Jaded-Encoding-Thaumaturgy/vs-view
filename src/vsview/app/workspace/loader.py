@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import enum
 import gc
 import re
 from abc import abstractmethod
 from collections import deque
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import Future, wait
 from contextlib import ExitStack, suppress
 from functools import partial
@@ -356,6 +357,7 @@ class LoaderWorkspace[T](BaseWorkspace):
         else:
             with env.use():
                 done, _ = wait(self.loop.from_thread(keep_environment(cb)) for cb in self._release_callbacks.snapshot())
+            pending_futures = list[Future[Any]]()
             for f in done:
                 if (exc := f.exception()) is not None:
                     self._notify(
@@ -364,6 +366,13 @@ class LoaderWorkspace[T](BaseWorkspace):
                         title="Workspace",
                         exc_info=exc,
                     )
+                elif (result := f.result()) is not None:
+                    if isinstance(result, Future):
+                        pending_futures.append(result)
+                    elif isinstance(result, Iterable) and not isinstance(result, (str, bytes, enum.Flag)):
+                        pending_futures.extend(item for item in result if isinstance(item, Future))
+            if pending_futures:
+                wait(pending_futures, timeout=self.task_timeout_ms / 1000)
 
         if content := getattr(self, "content", None):
             output_metadata.pop(str(content), None)
@@ -377,11 +386,14 @@ class LoaderWorkspace[T](BaseWorkspace):
         with env.use():
             self._unload_callbacks.run_callbacks(self, take_all=True, reverse=True)
 
-    def register_on_release(self, cb: Callable[[], Any]) -> CallbackHandle:
+    def register_on_release(self, cb: Callable[[], Future[Any] | Iterable[Future[Any] | Any]]) -> CallbackHandle:
         """
         Register a callback run each time this workspace releases its environment,
         before each reload, after a failed load and when it closes,
         on the GUI thread inside the environment, in FIFO order.
+
+        If the callback returns a `Future` or an iterable of `Future`s,
+        they are awaited on the releasing background thread before the environment is disposed.
 
         Toolpanels and tooldocks use this through the controller and API.
         """
