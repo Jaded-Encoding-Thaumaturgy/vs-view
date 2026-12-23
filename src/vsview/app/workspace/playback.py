@@ -4,6 +4,7 @@ from collections import deque
 from collections.abc import Callable, Iterable
 from concurrent.futures import Future, wait
 from logging import getLogger
+from threading import Lock
 from time import perf_counter_ns
 from typing import TYPE_CHECKING, Any
 
@@ -59,9 +60,6 @@ class PlaybackState(QObject):
 
         video_timer: Timer for video frame scheduling.
         audio_timer: Timer for audio frame scheduling.
-
-        _cleanup_future: Pending buffer cleanup future.
-        _audio_cleanup_future: Pending audio buffer cleanup future.
     """
 
     def __init__(self, parent: QObject | None = None) -> None:
@@ -89,8 +87,8 @@ class PlaybackState(QObject):
         self.video_timer = QTimer(self, timerType=Qt.TimerType.PreciseTimer, singleShot=True)
         self.audio_timer = QTimer(self, timerType=Qt.TimerType.PreciseTimer, singleShot=True)
 
-        self._cleanup_future: Future[None] | None = None
-        self._audio_cleanup_future: Future[None] | None = None
+        self._cleanup_lock = Lock()
+        self._cleanup_futures = list[Future[None]]()
 
     def reset(self) -> None:
         self.last_fps_update_ns = 0
@@ -106,11 +104,11 @@ class PlaybackState(QObject):
         self.audio_timer.stop()
 
         if self.buffer:
-            self._cleanup_future = self.buffer.invalidate()
+            self.track_cleanup(self.buffer.invalidate())
             self.buffer = None
 
         if self.audio_buffer:
-            self._audio_cleanup_future = self.audio_buffer.invalidate()
+            self.track_cleanup(self.audio_buffer.invalidate())
             self.audio_buffer = None
 
     def reset_audio(self) -> None:
@@ -121,28 +119,25 @@ class PlaybackState(QObject):
         self.audio_timer.stop()
 
         if self.audio_buffer:
-            self._audio_cleanup_future = self.audio_buffer.invalidate()
+            self.track_cleanup(self.audio_buffer.invalidate())
             self.audio_buffer = None
 
+    def track_cleanup(self, future: Future[None]) -> None:
+        with self._cleanup_lock:
+            self._cleanup_futures.append(future)
+
     def wait_for_cleanup(self, timeout: float | None = None, stall_cb: Callable[[], None] | None = None) -> None:
-        futures = list[Future[None]]()
+        with self._cleanup_lock:
+            futures = self._cleanup_futures
+            self._cleanup_futures = []
 
-        if self._cleanup_future:
-            futures.append(self._cleanup_future)
-        if self._audio_cleanup_future:
-            futures.append(self._audio_cleanup_future)
+        if futures:
+            if timeout is not None and stall_cb:
+                _, undone = wait(futures, timeout=timeout)
+                if undone:
+                    stall_cb()
 
-        try:
-            if futures:
-                if timeout is not None and stall_cb:
-                    _, undone = wait(futures, timeout=timeout)
-                    if undone:
-                        stall_cb()
-
-                wait(futures)
-        finally:
-            self._cleanup_future = None
-            self._audio_cleanup_future = None
+            wait(futures)
 
 
 class PlaybackManager(QObject):
@@ -683,7 +678,7 @@ class PlaybackManager(QObject):
 
                 self._schedule_or_continue()
             else:
-                if self.state.buffer is buffer and not buffer._invalidated:
+                if self.state.buffer is buffer and not buffer.is_invalidated:
                     self.stop()
 
     def _track_fps(self) -> None:
@@ -783,7 +778,7 @@ class PlaybackManager(QObject):
         buffer.allocate(play_range=play_range, loop=loop)
 
         if not self.state.is_playing:
-            buffer.invalidate()
+            self.state.track_cleanup(buffer.invalidate())
             return
 
         self.state.buffer = buffer
@@ -848,7 +843,7 @@ class PlaybackManager(QObject):
         audio_buffer.allocate(play_range=range(aoutput.playback_audio.num_frames), loop=loop)
 
         if not self.state.is_playing:
-            audio_buffer.invalidate()
+            self.state.track_cleanup(audio_buffer.invalidate())
             return
 
         self.state.audio_buffer = audio_buffer

@@ -1,13 +1,14 @@
 from __future__ import annotations
 
+from abc import ABC, abstractmethod
 from collections import deque
-from collections.abc import Callable, Generator, Iterable
+from collections.abc import Callable, Generator, Iterable, Sequence
 from concurrent.futures import Future, wait
 from functools import partial
 from itertools import cycle, islice
 from logging import getLogger
-from threading import Lock
-from typing import TYPE_CHECKING, NamedTuple
+from threading import Condition, Lock
+from typing import TYPE_CHECKING, Any, NamedTuple, override
 
 import vapoursynth as vs
 from vsengine import UnifiedFuture
@@ -44,75 +45,184 @@ def on_error(e: BaseException, msg: str) -> None:
     logger.debug("Full traceback:", exc_info=e)
 
 
-class FrameBuffer:
-    """Manages async pre-fetching of video frames during playback."""
+class _BaseBuffer[B, Ctx](ABC):
+    """Shared thread-safe prefetch buffer machinery for video and audio playback."""
 
-    __slots__ = (
-        "_bundles",
-        "_invalidated",
-        "_lock",
-        "_play_frames",
-        "_plugin_nodes",
-        "_size",
-        "env",
-        "video_output",
-    )
+    __slots__ = ("_abandoned", "_bundles", "_idle", "_in_flight", "_invalidated", "_play_frames", "_size", "env")
 
-    def __init__(self, video_output: VideoOutput, env: ManagedEnvironment) -> None:
-        self.video_output = video_output
+    def __init__(self, env: ManagedEnvironment, size: int) -> None:
         self.env = env
-
-        self._size = SettingsManager.global_settings.playback.buffer_size
-        self._bundles = deque[FrameBundle]()
+        self._size = size
+        self._bundles = deque[B]()
+        self._abandoned = list[B]()
         self._play_frames: Generator[int] | None = None
         self._invalidated = False
-        self._plugin_nodes = dict[str, _PluginNode]()
-        self._lock = Lock()
+        self._in_flight = 0
+        self._idle = Condition(Lock())
 
-    def register_plugin_node(self, identifier: str, node: vs.VideoNode, *, allow_shorter: bool = False) -> None:
-        self._plugin_nodes[identifier] = _PluginNode(node, allow_shorter)
-        logger.debug("Registered plugin node: %s (allow_shorter=%s)", identifier, allow_shorter)
+    @property
+    def is_invalidated(self) -> bool:
+        with self._idle:
+            return self._invalidated
 
     def allocate(self, play_range: range, loop: bool = False) -> None:
-        logger.debug(
-            "Allocating buffer: %s, buffering up to %d frames, %d plugins",
-            play_range,
-            self._size,
-            len(self._plugin_nodes),
-        )
-
-        with self._lock:
+        with self._idle:
+            if self._invalidated:
+                return
             self._play_frames = self._create_play_frames(play_range, loop)
 
-            for _ in range(self._size):
-                if self._invalidated:
-                    break
-
-                if (next_frame := next(self._play_frames, None)) is None:
-                    break
-
-                self._bundles.appendleft(self._request_bundle(next_frame))
+        for _ in range(self._size):
+            if not self._prefetch_one():
+                break
 
     def wait_for_first_frame(self, timeout: float | None = None, stall_cb: Callable[[], None] | None = None) -> None:
-        with self._lock:
+        with self._idle:
             if self._invalidated or not self._bundles:
                 return
+            first = self._bundles[-1]
 
-            first_frame = self._bundles[-1]
-
-        # Wait for both main frame and all registered plugin frames
-        _, undone = wait([first_frame.main_future, *first_frame.plugin_futures.values()], timeout)
+        futures = self._bundle_futures(first)
+        _, undone = wait(futures, timeout)
 
         if undone and stall_cb:
             stall_cb()
 
-        for f in [first_frame.main_future, *first_frame.plugin_futures.values()]:
+        for f in futures:
             f.result()
 
     def invalidate(self) -> Future[None]:
-        with self._lock:
+        with self._idle:
             self._invalidated = True
         return self.clear()
+
+    @abstractmethod
+    def clear(self) -> Future[None]: ...
+
+    @abstractmethod
+    def _create_play_frames(self, play_range: Iterable[int], loop: bool) -> Generator[int]: ...
+
+    @abstractmethod
+    def _snapshot_request_context(self) -> Ctx: ...
+
+    @abstractmethod
+    def _request_bundle(self, n: int, ctx: Ctx) -> B: ...
+
+    @abstractmethod
+    def _bundle_futures(self, bundle: B) -> Sequence[Future[Any]]: ...
+
+    @abstractmethod
+    def _cleanup_pending_for(self, bundle: B) -> Iterable[UnifiedFuture[None]]: ...
+
+    def _is_ready(self, bundle: B) -> bool:
+        return True
+
+    def _pop_and_refill(self, *, require_ready: bool = False) -> B | None:
+        prefetch: tuple[int, Ctx] | None = None
+
+        with self._idle:
+            if self._invalidated or not self._bundles:
+                return None
+
+            if require_ready and not self._is_ready(self._bundles[-1]):
+                return None
+
+            bundle = self._bundles.pop()
+
+            if self._play_frames is not None and (next_frame := next(self._play_frames, None)) is not None:
+                prefetch = next_frame, self._snapshot_request_context()
+                self._in_flight += 1
+
+        if prefetch is not None:
+            self._complete_prefetch(*prefetch)
+
+        return bundle
+
+    def _prefetch_one(self) -> bool:
+        with self._idle:
+            if self._invalidated or self._play_frames is None:
+                return False
+
+            if (next_frame := next(self._play_frames, None)) is None:
+                return False
+
+            req_ctx = self._snapshot_request_context()
+            self._in_flight += 1
+
+        return self._complete_prefetch(next_frame, req_ctx)
+
+    def _complete_prefetch(self, n: int, ctx: Ctx) -> bool:
+        bundle: B | None = None
+        try:
+            bundle = self._request_bundle(n, ctx)
+        finally:
+            with self._idle:
+                stored = False
+                if bundle is not None:
+                    if self._invalidated:
+                        self._abandoned.append(bundle)
+                    else:
+                        self._bundles.appendleft(bundle)
+                        stored = True
+                self._in_flight -= 1
+                self._idle.notify_all()
+        return stored
+
+    def _clear_sync(self, label: str) -> None:
+        with self._idle:
+            if self._play_frames is not None:
+                self._play_frames.close()
+                self._play_frames = None
+
+            self._idle.wait_for(lambda: self._in_flight == 0)
+
+            bundles = [*self._bundles, *self._abandoned]
+            self._bundles.clear()
+            self._abandoned.clear()
+
+        pending = list[UnifiedFuture[None]]()
+        for b in bundles:
+            pending.extend(self._cleanup_pending_for(b))
+
+        _, undone = wait(pending, timeout=10.0)
+
+        if undone:
+            logger.warning(
+                "%s cleanup timed out after 10 seconds: %s of %s frame(s) remain pending",
+                label,
+                len(undone),
+                len(pending),
+            )
+
+        del bundles
+        logger.debug("%s cleared", label)
+
+
+class FrameBuffer(_BaseBuffer[FrameBundle, tuple[tuple[str, _PluginNode], ...]]):
+    __slots__ = ("_plugin_nodes", "video_output")
+
+    def __init__(self, video_output: VideoOutput, env: ManagedEnvironment) -> None:
+        super().__init__(env, SettingsManager.global_settings.playback.buffer_size)
+        self.video_output = video_output
+        self._plugin_nodes = dict[str, _PluginNode]()
+
+    @override
+    def allocate(self, play_range: range, loop: bool = False) -> None:
+        with self._idle:
+            plugin_count = len(self._plugin_nodes)
+        logger.debug(
+            "Allocating buffer: %s, buffering up to %d frames, %d plugins",
+            play_range,
+            self._size,
+            plugin_count,
+        )
+        super().allocate(play_range, loop)
+
+    def register_plugin_node(self, identifier: str, node: vs.VideoNode, *, allow_shorter: bool = False) -> None:
+        with self._idle:
+            if self._invalidated:
+                return
+            self._plugin_nodes[identifier] = _PluginNode(node, allow_shorter)
+        logger.debug("Registered plugin node: %s (allow_shorter=%s)", identifier, allow_shorter)
 
     def get_next_frame(self) -> tuple[int, vs.VideoFrame, dict[str, vs.VideoFrame]] | None:
         """
@@ -120,14 +230,8 @@ class FrameBuffer:
 
         Returns None if the buffer is empty.
         """
-        with self._lock:
-            if self._invalidated or not self._bundles:
-                return None
-
-            bundle = self._bundles.pop()
-
-            if self._play_frames is not None and (next_frame := next(self._play_frames, None)) is not None:
-                self._bundles.appendleft(self._request_bundle(next_frame))
+        if (bundle := self._pop_and_refill()) is None:
+            return None
 
         try:
             main_frame = bundle.main_future.result()
@@ -159,111 +263,63 @@ class FrameBuffer:
     @run_in_background(name="ClearBuffer")
     def clear(self) -> None:
         """Clear all buffered frames and trigger garbage collection."""
-        with self._lock:
+        with self._idle:
             self._plugin_nodes.clear()
+        self._clear_sync("Frame")
 
-            if self._play_frames is not None:
-                self._play_frames.close()
-                self._play_frames = None
+    def _create_play_frames(self, play_range: Iterable[int], loop: bool) -> Generator[int]:
+        play_range = cycle(play_range) if loop else play_range
+        # Skip the first frame (already displayed).
+        # If loop=True, the cycle above will display the first frame
+        yield from islice(play_range, 1, None)
 
-            bundles = list(self._bundles)
-            self._bundles.clear()
+    def _snapshot_request_context(self) -> tuple[tuple[str, _PluginNode], ...]:
+        return tuple(self._plugin_nodes.items())
 
-        pending = list[UnifiedFuture[None]]()
-
-        for b in bundles:
-            fail_get = partial(on_error, msg=f"Failed to get main frame {b.n} for cleanup")
-            fail_close = partial(on_error, msg=f"Failed to close frame {b.n} during cleanup")
-            f = UnifiedFuture.from_future(b.main_future).then(lambda frame: frame.close(), fail_get).catch(fail_close)
-            pending.append(f)
-
-            for ns, pf in b.plugin_futures.items():
-                fail_get = partial(on_error, msg=f"Failed to get plugin frame {ns}:{b.n} for cleanup")
-                fail_close = partial(on_error, msg=f"Failed to close frame {ns}:{b.n} during cleanup")
-                f = UnifiedFuture.from_future(pf).then(lambda frame: frame.close(), fail_get).catch(fail_close)
-                pending.append(f)
-
-        _, undone = wait(pending, timeout=10.0)
-
-        if undone:
-            logger.warning(
-                "Frame cleanup timed out after 10 seconds: %s of %s frame(s) remain pending",
-                len(undone),
-                len(pending),
-            )
-
-        del bundles
-        logger.debug("Buffer cleared")
-
-    def _request_bundle(self, n: int) -> FrameBundle:
+    def _request_bundle(self, n: int, ctx: tuple[tuple[str, _PluginNode], ...]) -> FrameBundle:
         plugin_futures = dict[str, Future[vs.VideoFrame]]()
 
         with self.env.use():
             main_future = self.video_output.prepared_clip.get_frame_async(n)
 
-            for identifier, plugin_node in self._plugin_nodes.items():
+            for identifier, plugin_node in ctx:
                 if plugin_node.allow_shorter and n >= plugin_node.node.num_frames:
                     continue
                 plugin_futures[identifier] = plugin_node.node.get_frame_async(n)
 
         return FrameBundle(n, main_future, plugin_futures)
 
-    @staticmethod
-    def _create_play_frames(play_range: Iterable[int], loop: bool) -> Generator[int]:
-        play_range = cycle(play_range) if loop else play_range
-        # Skip the first frame (already displayed).
-        # If loop=True, the cycle above will display the first frame
-        yield from islice(play_range, 1, None)
+    def _bundle_futures(self, bundle: FrameBundle) -> Sequence[Future[Any]]:
+        return [bundle.main_future, *bundle.plugin_futures.values()]
+
+    def _cleanup_pending_for(self, bundle: FrameBundle) -> Iterable[UnifiedFuture[None]]:
+        fail_get = partial(on_error, msg=f"Failed to get main frame {bundle.n} for cleanup")
+        fail_close = partial(on_error, msg=f"Failed to close frame {bundle.n} during cleanup")
+        # fmt: off
+        yield (
+            UnifiedFuture.from_future(bundle.main_future)
+            .then(lambda frame: frame.close(), fail_get)
+            .catch(fail_close)
+        )
+        # fmt: on
+
+        for ns, pf in bundle.plugin_futures.items():
+            fail_get = partial(on_error, msg=f"Failed to get plugin frame {ns}:{bundle.n} for cleanup")
+            fail_close = partial(on_error, msg=f"Failed to close frame {ns}:{bundle.n} during cleanup")
+            yield UnifiedFuture.from_future(pf).then(lambda frame: frame.close(), fail_get).catch(fail_close)
 
 
-class AudioBuffer:
-    """Manages async pre-fetching of audio frames during playback."""
-
-    __slots__ = ("_bundles", "_invalidated", "_lock", "_play_frames", "_size", "audio_output", "env")
+class AudioBuffer(_BaseBuffer[AudioBundle, None]):
+    __slots__ = ("audio_output",)
 
     def __init__(self, audio_output: AudioOutput, env: ManagedEnvironment) -> None:
+        super().__init__(env, SettingsManager.global_settings.playback.audio_buffer_size)
         self.audio_output = audio_output
-        self.env = env
 
-        self._size = SettingsManager.global_settings.playback.audio_buffer_size
-        self._bundles = deque[AudioBundle]()
-        self._play_frames: Generator[int] | None = None
-        self._invalidated = False
-        self._lock = Lock()
-
+    @override
     def allocate(self, play_range: range, loop: bool = False) -> None:
         logger.debug("Allocating audio buffer: %s, buffering up to %d frames", play_range, self._size)
-
-        with self._lock:
-            self._play_frames = self._create_play_frames(play_range, loop)
-
-            for _ in range(self._size):
-                if self._invalidated:
-                    break
-
-                if (next_frame := next(self._play_frames, None)) is None:
-                    break
-
-                self._bundles.appendleft(self._request_bundle(next_frame))
-
-    def wait_for_first_frame(self, timeout: float | None = None, stall_cb: Callable[[], None] | None = None) -> None:
-        with self._lock:
-            if self._invalidated or not self._bundles:
-                return
-
-            first_frame = self._bundles[-1]
-
-        _, undone = wait([first_frame.future], timeout)
-
-        if undone and stall_cb:
-            stall_cb()
-
-        first_frame.future.result()
-
-    def invalidate(self) -> Future[None]:
-        with self._lock:
-            self._invalidated = True
-        return self.clear()
+        super().allocate(play_range, loop)
 
     def get_next_frame(self) -> tuple[int, vs.AudioFrame] | None:
         """
@@ -271,14 +327,8 @@ class AudioBuffer:
 
         Returns None if the buffer is empty or the next frame is not ready.
         """
-        with self._lock:
-            if self._invalidated or not self._bundles or not self._bundles[-1].future.done():
-                return None
-
-            bundle = self._bundles.pop()
-
-            if self._play_frames is not None and (next_frame := next(self._play_frames, None)) is not None:
-                self._bundles.appendleft(self._request_bundle(next_frame))
+        if (bundle := self._pop_and_refill(require_ready=True)) is None:
+            return None
 
         try:
             return bundle.n, bundle.future.result()
@@ -289,42 +339,29 @@ class AudioBuffer:
     @run_in_background(name="ClearAudioBuffer")
     def clear(self) -> None:
         """Clear all buffered frames and trigger garbage collection."""
-        with self._lock:
-            if self._play_frames is not None:
-                self._play_frames.close()
-                self._play_frames = None
+        self._clear_sync("Audio")
 
-            bundles = list(self._bundles)
-            self._bundles.clear()
+    def _create_play_frames(self, play_range: Iterable[int], loop: bool) -> Generator[int]:
+        play_range = cycle(play_range) if loop else play_range
+        # Do NOT skip the first frame
+        yield from play_range
 
-        pending = list[UnifiedFuture[None]]()
+    def _snapshot_request_context(self) -> None:
+        return None
 
-        for b in bundles:
-            fail_get = partial(on_error, msg=f"Failed to get audio frame {b.n} for cleanup")
-            fail_close = partial(on_error, msg=f"Failed to close audio frame {b.n} during cleanup")
-            f = UnifiedFuture.from_future(b.future).then(lambda frame: frame.close(), fail_get).catch(fail_close)
-            pending.append(f)
-
-        _, undone = wait(pending, timeout=10.0)
-
-        if undone:
-            logger.warning(
-                "Audio cleanup timed out after 10 seconds: %s of %s frame(s) remain pending",
-                len(undone),
-                len(pending),
-            )
-
-        del bundles
-        logger.debug("Audio buffer cleared")
-
-    def _request_bundle(self, n: int) -> AudioBundle:
+    def _request_bundle(self, n: int, ctx: None) -> AudioBundle:
         with self.env.use():
             future = self.audio_output.playback_audio.get_frame_async(n)
         return AudioBundle(n, future)
 
-    @staticmethod
-    def _create_play_frames(play_range: Iterable[int], loop: bool) -> Generator[int]:
-        play_range = cycle(play_range) if loop else play_range
+    def _bundle_futures(self, bundle: AudioBundle) -> Sequence[Future[Any]]:
+        return (bundle.future,)
 
-        # Do NOT skip the first frame
-        yield from play_range
+    def _cleanup_pending_for(self, bundle: AudioBundle) -> Iterable[UnifiedFuture[None]]:
+        fail_get = partial(on_error, msg=f"Failed to get audio frame {bundle.n} for cleanup")
+        fail_close = partial(on_error, msg=f"Failed to close audio frame {bundle.n} during cleanup")
+        yield UnifiedFuture.from_future(bundle.future).then(lambda frame: frame.close(), fail_get).catch(fail_close)
+
+    @override
+    def _is_ready(self, bundle: AudioBundle) -> bool:
+        return bundle.future.done()
