@@ -1,6 +1,7 @@
 from collections.abc import Callable, Sequence
 from concurrent.futures import Future, wait
 from logging import getLogger
+from threading import Lock
 from typing import Any, ClassVar, final, override
 
 from jetpytools import CustomTypeError
@@ -46,6 +47,7 @@ class BaseWorkspace(QMainWindow):
         self.lifecycle = WorkspaceLifecycle()
         self._env: ManagedEnvironment | None = None
         self._destroy_callbacks = CallbackRegistry()
+        self._disposals_lock = Lock()
         self._pending_disposals = set[UnifiedFuture[None]]()
 
     @property
@@ -238,7 +240,8 @@ class BaseWorkspace(QMainWindow):
             A future that is done once the environment is disposed.
             It is already done when the environment was disposed at once or there was none.
         """
-        pending_disposals = [f for f in self._pending_disposals if not f.done()]
+        with self._disposals_lock:
+            pending_disposals = [f for f in self._pending_disposals if not f.done()]
 
         if (target := self._take_environment()) is None:
             if not pending_disposals:
@@ -263,8 +266,14 @@ class BaseWorkspace(QMainWindow):
         # Disposing a script waits on the lock its still-running body holds, so it must not block the GUI thread.
         logger.debug("Disposing the environment after %d running task(s) end", len(wait_targets))
         fut = self.loop.to_thread_named("ReleaseEnvironment", dispose)
-        self._pending_disposals.add(fut)
-        fut.add_done_callback(self._pending_disposals.discard)
+
+        def discard_disposal(_: object) -> None:
+            with self._disposals_lock:
+                self._pending_disposals.discard(fut)
+
+        with self._disposals_lock:
+            self._pending_disposals.add(fut)
+        fut.add_done_callback(discard_disposal)
         return fut
 
     def _take_environment(self) -> ManagedEnvironment | Script[ManagedEnvironment] | None:
