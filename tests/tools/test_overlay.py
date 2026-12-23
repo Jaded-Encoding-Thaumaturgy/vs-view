@@ -65,8 +65,7 @@ def _saved_layers(plugin: OverlayPlugin) -> list[LayerSettings]:
 
 
 def _enable(plugin: OverlayPlugin) -> None:
-    plugin.enable_btn.setChecked(True)
-    plugin.edit_btn.setChecked(True)
+    plugin.add_btn.click()
 
 
 def test_overlay_is_disabled_by_default_and_ignores_frame_changes(
@@ -77,6 +76,11 @@ def test_overlay_is_disabled_by_default_and_ignores_frame_changes(
 
     view_proxy = plugin_controller.current_view_proxy
     assert plugin.enable_btn.isChecked() is False
+    assert plugin.add_btn.isEnabled() is True
+    assert plugin.sync_btn.isEnabled() is True
+    assert plugin.enable_btn.isEnabled() is False
+    assert plugin.edit_btn.isEnabled() is False
+    assert plugin.clear_btn.isEnabled() is False
     assert not view_proxy.testing.has_overlay_layers(plugin)
     assert not view_proxy.testing.has_rect_selections(plugin)
 
@@ -86,9 +90,7 @@ def test_overlay_is_disabled_by_default_and_ignores_frame_changes(
     assert not view_proxy.testing.has_rect_selections(plugin)
 
 
-def test_enable_creates_an_undrawn_layer_ready_to_draw(
-    qtbot: QtBot, plugin_controller: HarnessPluginController
-) -> None:
+def test_add_creates_an_undrawn_layer_ready_to_draw(qtbot: QtBot, plugin_controller: HarnessPluginController) -> None:
     plugin = plugin_controller.create_plugin(OverlayPlugin)
     plugin.show()
     view_proxy = plugin_controller.current_view_proxy
@@ -248,15 +250,31 @@ def test_add_and_remove_layer(qtbot: QtBot, plugin_controller: HarnessPluginCont
     assert plugin.selected_id == second.id
 
 
-def test_toolbar_actions_turn_overlays_on(qtbot: QtBot, plugin_controller: HarnessPluginController) -> None:
+def test_only_add_creates_first_layer_and_toolbar_actions_turn_overlays_on(
+    qtbot: QtBot, plugin_controller: HarnessPluginController
+) -> None:
     plugin = plugin_controller.create_plugin(OverlayPlugin)
     plugin.show()
 
     assert plugin.enable_btn.isChecked() is False
+    assert plugin.enable_btn.isEnabled() is False
+    assert plugin.edit_btn.isEnabled() is False
+    assert plugin.clear_btn.isEnabled() is False
 
-    # Turning the overlays on creates the first layer, so + must not add a second one
+    # None of the other buttons create a layer when there are no layers
+    qtbot.mouseClick(plugin.enable_btn, Qt.MouseButton.LeftButton)
+    qtbot.mouseClick(plugin.edit_btn, Qt.MouseButton.LeftButton)
+    qtbot.mouseClick(plugin.clear_btn, Qt.MouseButton.LeftButton)
+    assert plugin.layers == []
+    assert plugin.enable_btn.isChecked() is False
+    assert plugin.edit_btn.isChecked() is False
+
+    # Only + creates the first layer, enabling the rest of the toolbar
     qtbot.mouseClick(plugin.add_btn, Qt.MouseButton.LeftButton)
 
+    assert plugin.enable_btn.isEnabled()
+    assert plugin.edit_btn.isEnabled()
+    assert plugin.clear_btn.isEnabled()
     assert plugin.enable_btn.isChecked()
     assert plugin.edit_btn.isChecked()
     assert len(plugin.layers) == 1
@@ -264,8 +282,14 @@ def test_toolbar_actions_turn_overlays_on(qtbot: QtBot, plugin_controller: Harne
     plugin.enable_btn.setChecked(False)
     plugin.edit_btn.setChecked(False)
 
-    # Resetting the regions implies turning the overlays back on
+    # Clearing regions while disabled keeps overlays off
     qtbot.mouseClick(plugin.clear_btn, Qt.MouseButton.LeftButton)
+
+    assert plugin.enable_btn.isChecked() is False
+    assert len(plugin.layers) == 1
+
+    # Toggling edit mode turns overlays back on without adding a layer
+    qtbot.mouseClick(plugin.edit_btn, Qt.MouseButton.LeftButton)
 
     assert plugin.enable_btn.isChecked()
     assert len(plugin.layers) == 1
@@ -286,6 +310,9 @@ def test_removing_the_last_layer_disarms_the_view_and_the_toggle(
 
     assert plugin.layers == []
     assert plugin.enable_btn.isChecked() is False
+    assert plugin.enable_btn.isEnabled() is False
+    assert plugin.edit_btn.isEnabled() is False
+    assert plugin.clear_btn.isEnabled() is False
     assert plugin.settings.local_.enabled is False
     assert view_proxy.testing.editable_selection is None
     assert not view_proxy.testing.has_rect_selections(plugin)

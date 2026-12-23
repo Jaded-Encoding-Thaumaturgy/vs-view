@@ -163,6 +163,7 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         self.main_layout.addStretch()
 
         self.button_group = QButtonGroup(self, exclusive=True)
+        self._sync_toolbar_state()
 
         self.api.register_on_destroy(self._on_destroy)
 
@@ -520,9 +521,6 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         return packed
 
     # Layer management
-    def _ensure_enabled(self) -> None:
-        if not self.enable_btn.isChecked():
-            self.enable_btn.setChecked(True)
 
     def _default_layer_source(self) -> VideoOutputProxy:
         current = self.api.current_voutput
@@ -605,6 +603,12 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         return tasks
 
     # UI
+    def _sync_toolbar_state(self) -> None:
+        has_layers = bool(self.layers)
+        self.enable_btn.setEnabled(has_layers)
+        self.edit_btn.setEnabled(has_layers)
+        self.clear_btn.setEnabled(has_layers)
+
     def _sync_pending_ui(self) -> None:
         if any(layer.pending for layer in self.layers):
             if self._progress_shown:
@@ -635,6 +639,7 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
 
         for layer in self.layers:
             self.layers_layout.addWidget(self._create_layer_row(layer, selected_id))
+        self._sync_toolbar_state()
         self._apply_row_pending()
 
     def _create_layer_row(self, layer: OverlayLayer, selected_id: int | None) -> LayerRow:
@@ -712,21 +717,7 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         self.update_local_settings(enabled=checked)
 
         if checked:
-            created = False
-            if not self.layers:
-                self._add_layer(
-                    self._default_layer_source(),
-                    self.DEFAULT_OPACITY,
-                    rect=None,
-                    persist=True,
-                    undrawn=True,
-                )
-                self._rebuild_layer_rows()
-                self.edit_btn.setChecked(True)
-                created = True
             self._apply_to_view()
-            if created:
-                self._show_draw_hint()
         else:
             self._clear_views()
         self._refresh_playback_if_synced()
@@ -734,7 +725,7 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
     @Slot(bool)
     def _on_edit_toggled(self, checked: bool) -> None:
         if checked:
-            self._ensure_enabled()
+            self.enable_btn.setChecked(True)
         self._update_editable(self.api.current_view)
 
     @Slot(bool)
@@ -745,9 +736,7 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
 
     @Slot()
     def _on_clear_rects(self) -> None:
-        had_layers = bool(self.layers)
-        self._ensure_enabled()
-        if not had_layers:
+        if not self.layers:
             return
 
         for view in self.api.views:
@@ -764,11 +753,6 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
 
     @Slot()
     def _on_add_layer(self) -> None:
-        had_layers = bool(self.layers)
-        self._ensure_enabled()
-        if not had_layers and self.layers:
-            return
-
         layer = self._add_layer(
             self._default_layer_source(),
             self.DEFAULT_OPACITY,
@@ -776,11 +760,15 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
             persist=True,
             undrawn=True,
         )
+        self._sync_toolbar_state()
         self.layers_layout.addWidget(self._create_layer_row(layer, layer.id))
 
+        was_enabled = self.enable_btn.isChecked()
+        self.enable_btn.setChecked(True)
         self.edit_btn.setChecked(True)
-        self._push_rect(self.api.current_view, layer)
-        self._render_frame(self.api.current_frame)
+        if was_enabled:
+            self._push_rect(self.api.current_view, layer)
+            self._render_frame(self.api.current_frame)
         self._show_draw_hint()
 
     @Slot(bool)
