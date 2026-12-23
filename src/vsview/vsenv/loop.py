@@ -8,6 +8,7 @@ from collections.abc import Callable, Coroutine, Generator, Sequence
 from concurrent.futures import CancelledError, Future, wait
 from contextlib import contextmanager
 from contextvars import ContextVar, copy_context
+from enum import Enum
 from functools import wraps
 from inspect import iscoroutinefunction
 from logging import DEBUG, getLogger
@@ -15,7 +16,7 @@ from typing import Any, Literal, NamedTuple, Protocol, overload, override
 
 import vsengine
 from jetpytools import MISSING, CustomTypeError, CustomValueError, clamp
-from PySide6.QtCore import QEventLoop, QObject, QRunnable, Qt, QThread, QThreadPool, Signal, Slot
+from PySide6.QtCore import QEventLoop, QObject, Qt, QThread, QThreadPool, Signal, Slot
 from PySide6.QtWidgets import QApplication
 from vsengine.futures import UnifiedFuture
 from vsengine.loops import Cancelled, EventLoop, get_loop
@@ -25,6 +26,14 @@ type _Func[**P, R] = Callable[P, R]
 
 _logger = getLogger(__name__)
 _current_task_future = ContextVar[UnifiedFuture[Any] | None]("_current_task_future", default=None)
+
+
+class TaskLane(Enum):
+    """Thread-pool lane separating leaf work, cleanup, and waiter tasks to avoid pool starvation."""
+
+    DEFAULT = "default"
+    CLEANUP = "cleanup"
+    WAITER = "waiter"
 
 
 class TaskInfo(NamedTuple):
@@ -54,6 +63,9 @@ class QtEventLoop(QObject, EventLoop):
         self._thread_futures = dict[int, UnifiedFuture[Any]]()
         self._pending = dict[int, tuple[Callable[[], None], UnifiedFuture[Any]]]()
         self._cancelled = False
+        default_threads = max(4, QThreadPool.globalInstance().maxThreadCount())
+        self._cleanup_pool = QThreadPool(self, maxThreadCount=default_threads)
+        self._waiter_pool = QThreadPool(self, maxThreadCount=default_threads)
         self._invoke.connect(self._on_invoke, Qt.ConnectionType.QueuedConnection)
 
     @override
@@ -141,6 +153,18 @@ class QtEventLoop(QObject, EventLoop):
         **kwargs: P.kwargs,
     ) -> UnifiedFuture[R]:
         """Run func in Qt's global thread pool with a custom thread name and owner for scoped waits."""
+        return self.to_thread_in_lane(TaskLane.DEFAULT, owner, name, func, *args, **kwargs)
+
+    def to_thread_in_lane[**P, R](
+        self,
+        lane: TaskLane,
+        owner: object,
+        name: str,
+        func: Callable[P, R],
+        *args: P.args,
+        **kwargs: P.kwargs,
+    ) -> UnifiedFuture[R]:
+        """Run func on the given thread-pool lane with a custom thread name and owner for scoped waits."""
         fut = UnifiedFuture[R]()
         info = TaskInfo(fut, name, owner)
 
@@ -180,8 +204,26 @@ class QtEventLoop(QObject, EventLoop):
                     self._active_tasks[name] -= 1
                     self._tracked_tasks.pop(fut, None)
 
-        _logger.log(DEBUG - 1, "QtEventLoop: Running task %r; owner %r; func %r", info.name, info.owner, func)
-        QThreadPool.globalInstance().start(QRunnable.create(wrapper))
+        _logger.log(
+            DEBUG - 1,
+            "QtEventLoop: Running task %r; owner %r; lane %s; func %r",
+            info.name,
+            info.owner,
+            lane.value,
+            func,
+        )
+        match lane:
+            case TaskLane.DEFAULT:
+                pool = QThreadPool.globalInstance()
+            case TaskLane.CLEANUP:
+                pool = self._cleanup_pool
+            case TaskLane.WAITER:
+                pool = self._waiter_pool
+        # Pass `wrapper` directly rather than `QRunnable.create(wrapper)`:
+        # `QRunnable.create` registers a Shiboken wrapper whose C++ object is auto-deleted off-thread
+        # without invalidating Shiboken's pointer map, causing pointer-reuse type corruption.
+        # self._pool_for(lane).start(wrapper)
+        pool.start(wrapper)
         return fut
 
     @override
@@ -293,6 +335,8 @@ class QtEventLoop(QObject, EventLoop):
 
             if owner is None:
                 QThreadPool.globalInstance().waitForDone(10)
+                self._cleanup_pool.waitForDone(10)
+                self._waiter_pool.waitForDone(10)
 
         if _logger.isEnabledFor(DEBUG):
             with self._tasks_lock:
@@ -531,16 +575,25 @@ def run_in_background[**P, R](func: _CoroutineFunc[P, R]) -> Callable[P, Unified
 @overload
 def run_in_background[**P, R](func: _Func[P, R]) -> Callable[P, UnifiedFuture[R]]: ...
 @overload
-def run_in_background(*, name: str | None = None, owner: object | None = None) -> _DecoratorFuture: ...
-def run_in_background(func: Any = None, *, name: str | None = None, owner: object | None = None) -> Any:
+def run_in_background(
+    *, name: str | None = None, owner: object | None = None, lane: TaskLane = TaskLane.DEFAULT
+) -> _DecoratorFuture: ...
+def run_in_background(
+    func: Any = None,
+    *,
+    name: str | None = None,
+    owner: object | None = None,
+    lane: TaskLane = TaskLane.DEFAULT,
+) -> Any:
     """
-    Executes the decorated function in a background thread (via QThreadPool)
+    Executes the decorated function in a background thread (via Qt thread pools)
     using the `QtEventLoop`'s `to_thread` logic.
 
     Args:
         func: The function to wrap (when used as `@run_in_background` without parens)
         name: Optional thread name for logging (when used as `@run_in_background(name="...")`)
         owner: Optional owner object (e.g. workspace) for scoped wait operations.
+        lane: Thread-pool lane (`TaskLane.DEFAULT`, `TaskLane.CLEANUP`, or `TaskLane.WAITER`).
 
     Returns:
         A future object representing the result of the execution.
@@ -565,9 +618,9 @@ def run_in_background(func: Any = None, *, name: str | None = None, owner: objec
             task_owner = owner if owner is not None else _detect_owner(args[0]) if args else None
 
             return (
-                loop.to_thread_scoped(task_owner, func_name, asyncio.run, fn(*args, **kwargs))
+                loop.to_thread_in_lane(lane, task_owner, func_name, asyncio.run, fn(*args, **kwargs))
                 if iscoroutinefunction(fn)
-                else loop.to_thread_scoped(task_owner, func_name, fn, *args, **kwargs)
+                else loop.to_thread_in_lane(lane, task_owner, func_name, fn, *args, **kwargs)
             )
 
         return wrapper

@@ -7,13 +7,14 @@ from concurrent.futures import CancelledError as ConcurrentCancelledError
 from contextvars import ContextVar
 
 import pytest
-from PySide6.QtCore import QThread, QThreadPool
+from PySide6.QtCore import QRunnable, QThread, QThreadPool
 from PySide6.QtWidgets import QApplication
 from pytestqt.qtbot import QtBot
+from shiboken6 import Shiboken
 from vsengine.futures import UnifiedFuture
 from vsengine.loops import Cancelled, set_loop
 
-from vsview.vsenv.loop import QtEventLoop, run_in_background, run_in_loop
+from vsview.vsenv.loop import QtEventLoop, TaskLane, run_in_background, run_in_loop
 
 pytestmark = [pytest.mark.integration, pytest.mark.qt, pytest.mark.vpy("no-core")]
 
@@ -564,3 +565,41 @@ def test_run_in_background_owner_detection(qt_loop: QtEventLoop) -> None:
     assert fut in qt_loop._tracked_tasks
     assert qt_loop._tracked_tasks[fut].owner is wk
     assert fut.result(timeout=2.0) == "done"
+
+
+def test_task_lanes_isolate_cleanup_and_waiter_from_saturated_default_pool(qt_loop: QtEventLoop) -> None:
+    pool = QThreadPool.globalInstance()
+    original_max = pool.maxThreadCount()
+    started = threading.Event()
+    release = threading.Event()
+
+    def occupy_default() -> None:
+        started.set()
+        release.wait(5.0)
+
+    blocker: UnifiedFuture[None] | None = None
+    try:
+        pool.setMaxThreadCount(1)
+        blocker = qt_loop.to_thread_in_lane(TaskLane.DEFAULT, None, "DefaultBlocker", occupy_default)
+        assert started.wait(2.0), "Default blocker did not start"
+
+        cleanup_fut = qt_loop.to_thread_in_lane(TaskLane.CLEANUP, None, "CleanupTask", lambda: "cleanup")
+        waiter_fut = qt_loop.to_thread_in_lane(TaskLane.WAITER, None, "WaiterTask", lambda: "waiter")
+
+        assert cleanup_fut.result(timeout=2.0) == "cleanup"
+        assert waiter_fut.result(timeout=2.0) == "waiter"
+    finally:
+        release.set()
+        pool.setMaxThreadCount(original_max)
+        if blocker is not None:
+            blocker.result(timeout=2.0)
+
+
+def test_to_thread_leaves_no_stale_qrunnable_shiboken_wrappers(qt_loop: QtEventLoop) -> None:
+    before = sum(isinstance(w, QRunnable) for w in Shiboken.getAllValidWrappers())
+    fut = qt_loop.to_thread(lambda: 42)
+    assert fut.result(timeout=2.0) == 42
+    qt_loop.wait_for_threads(timeout_ms=1000)
+    after = sum(isinstance(w, QRunnable) for w in Shiboken.getAllValidWrappers())
+
+    assert after == before

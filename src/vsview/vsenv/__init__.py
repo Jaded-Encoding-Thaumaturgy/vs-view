@@ -1,5 +1,6 @@
 from .loop import (
     QtEventLoop,
+    TaskLane,
     assert_main_thread,
     assert_not_main_thread,
     from_thread,
@@ -22,6 +23,7 @@ from .policy import (
 
 __all__ = [
     "QtEventLoop",
+    "TaskLane",
     "assert_main_thread",
     "assert_not_main_thread",
     "clear_environment",
