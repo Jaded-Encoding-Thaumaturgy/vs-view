@@ -14,7 +14,7 @@ from vsengine.policy import ManagedEnvironment
 from vsengine.vpy import Script
 
 from ...assets import IconName
-from ...vsenv import QtEventLoop, clear_environment, create_environment
+from ...vsenv import QtEventLoop, TaskLane, clear_environment, create_environment
 from ..plugins.exceptions import NoEnvironmentError
 from ..settings import SettingsManager
 from ..settings.models import GlobalSettings
@@ -252,7 +252,7 @@ class BaseWorkspace(QMainWindow):
             def wait_disposals() -> None:
                 wait(pending_disposals, timeout=timeout)
 
-            return self.loop.to_thread_named("ReleaseEnvironment", wait_disposals)
+            return self.loop.to_thread_in_lane(TaskLane.WAITER, None, "ReleaseEnvironment", wait_disposals)
 
         wait_targets = [*after, *pending_disposals]
 
@@ -273,7 +273,7 @@ class BaseWorkspace(QMainWindow):
 
         # Disposing a script waits on the lock its still-running body holds, so it must not block the GUI thread.
         logger.debug("Disposing the environment after %d running task(s) end", len(wait_targets))
-        fut = self.loop.to_thread_named("ReleaseEnvironment", dispose)
+        fut = self.loop.to_thread_in_lane(TaskLane.WAITER, None, "ReleaseEnvironment", dispose)
 
         def discard_disposal(_: object) -> None:
             with self._disposals_lock:

@@ -39,7 +39,7 @@ from ...api.info import Context
 from ...api.scening import ScriptScene
 from ...env import getenv_bool
 from ...types import Frame
-from ...vsenv import assert_main_thread, assert_not_main_thread, run_in_loop, unset_environment
+from ...vsenv import TaskLane, assert_main_thread, assert_not_main_thread, run_in_loop, unset_environment
 from ...vsenv.loop import TaskInfo
 from ..cache.job import JobState
 from ..outputs import AudioMetadata, AudioOutput, OutputsManager, VideoMetadata, VideoOutput
@@ -556,8 +556,10 @@ class LoaderWorkspace[T](BaseWorkspace):
         run: _LoadRun[T],
         fn: Callable[[], R],
         on_ok: Callable[[R], None],
+        *,
+        lane: TaskLane = TaskLane.DEFAULT,
     ) -> None:
-        fut = self.loop.to_thread_scoped(self, run.task_name, fn)
+        fut = self.loop.to_thread_in_lane(lane, self, run.task_name, fn)
         self._continue_on_main(run, fut, on_ok)
 
     def _continue_on_main[R](
@@ -639,6 +641,7 @@ class LoaderWorkspace[T](BaseWorkspace):
                     run,
                     self._wait_for_replacement_bg,
                     lambda still_running: self._commit_replacement(run, still_running),
+                    lane=TaskLane.WAITER,
                 )
                 return
 
@@ -723,7 +726,12 @@ class LoaderWorkspace[T](BaseWorkspace):
                 with suppress(Exception):
                     PluginManager.wait_for_loaded()
 
-            self._dispatch_bg(run, wait_plugins, lambda _: self._finish_init_and_load(run))
+            self._dispatch_bg(
+                run,
+                wait_plugins,
+                lambda _: self._finish_init_and_load(run),
+                lane=TaskLane.WAITER,
+            )
             return
 
         self._finish_init_and_load(run)
