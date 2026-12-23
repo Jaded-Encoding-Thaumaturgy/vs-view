@@ -595,3 +595,77 @@ def test_width_spin_updates_layer_view_and_settings(qtbot: QtBot, plugin_control
     assert layer.width == 7
     assert view_proxy.testing.rect_selection_styles(plugin, group)[layer.id][1] == 7
     assert _saved_layers(plugin)[0].width == 7
+
+
+def test_disabling_after_switching_tabs_clears_previous_tab(
+    qtbot: QtBot, plugin_controller: HarnessPluginController
+) -> None:
+    plugin = plugin_controller.create_plugin(OverlayPlugin)
+    plugin.show()
+    tab0_view = plugin_controller.current_view_proxy
+    second_voutput = plugin_controller.voutputs[0]
+    first_voutput = plugin_controller.voutputs[1]
+
+    _enable(plugin)
+    layer = plugin.layers[0]
+    group = layer.group
+    tab0_view.add_rect_selection(
+        plugin, QRect(0, 0, 32, 32), group=group, rect_id=layer.id, editable=True, finished=True, from_user=True
+    )
+    qtbot.waitUntil(lambda: layer.id in tab0_view.testing.overlay_layers(plugin, group), timeout=2000)
+
+    plugin_controller.set_current_voutput(second_voutput, tab_index=1)
+    tab1_view = plugin_controller.current_view_proxy
+    assert tab1_view is not tab0_view
+    qtbot.waitUntil(lambda: layer.id in tab1_view.testing.overlay_layers(plugin, group), timeout=2000)
+
+    plugin.enable_btn.setChecked(False)
+
+    assert not tab0_view.testing.has_overlay_layers(plugin)
+    assert not tab0_view.testing.has_rect_selections(plugin)
+    assert tab0_view.testing.editable_selection is None
+    assert not tab1_view.testing.has_overlay_layers(plugin)
+    assert not tab1_view.testing.has_rect_selections(plugin)
+
+    plugin_controller.set_current_voutput(first_voutput, tab_index=0)
+    assert not tab0_view.testing.has_overlay_layers(plugin)
+    assert not tab0_view.testing.has_rect_selections(plugin)
+
+
+def test_hiding_and_layer_removal_clear_all_tabs(
+    qtbot: QtBot, plugin_controller: HarnessPluginController
+) -> None:
+    plugin = plugin_controller.create_plugin(OverlayPlugin)
+    plugin.show()
+    tab0_view = plugin_controller.current_view_proxy
+    second_voutput = plugin_controller.voutputs[0]
+
+    _enable(plugin)
+    layer = plugin.layers[0]
+    group = layer.group
+    tab0_view.add_rect_selection(
+        plugin, QRect(0, 0, 32, 32), group=group, rect_id=layer.id, editable=True, finished=True, from_user=True
+    )
+    qtbot.waitUntil(lambda: layer.id in tab0_view.testing.overlay_layers(plugin, group), timeout=2000)
+
+    plugin_controller.set_current_voutput(second_voutput, tab_index=1)
+    tab1_view = plugin_controller.current_view_proxy
+    qtbot.waitUntil(lambda: layer.id in tab1_view.testing.overlay_layers(plugin, group), timeout=2000)
+
+    plugin.on_hide()
+    assert not tab0_view.testing.has_overlay_layers(plugin)
+    assert not tab0_view.testing.has_rect_selections(plugin)
+    assert not tab1_view.testing.has_overlay_layers(plugin)
+    assert not tab1_view.testing.has_rect_selections(plugin)
+
+    # Re-apply on both tabs, then remove the layer from tab 1
+    plugin_controller.set_current_voutput(plugin_controller.voutputs[1], tab_index=0)
+    qtbot.waitUntil(lambda: layer.id in tab0_view.testing.overlay_layers(plugin, group), timeout=2000)
+    plugin_controller.set_current_voutput(second_voutput, tab_index=1)
+    qtbot.waitUntil(lambda: layer.id in tab1_view.testing.overlay_layers(plugin, group), timeout=2000)
+
+    qtbot.mouseClick(_row(plugin, 0).remove_btn, Qt.MouseButton.LeftButton)
+    assert not tab0_view.testing.has_overlay_layers(plugin)
+    assert not tab0_view.testing.has_rect_selections(plugin)
+    assert not tab1_view.testing.has_overlay_layers(plugin)
+    assert not tab1_view.testing.has_rect_selections(plugin)

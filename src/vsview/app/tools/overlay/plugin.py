@@ -219,7 +219,7 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
             self._hdr_active = True
             self.setDisabled(True)
             logger.warning("The Overlay tool isn't available for HDR outputs.")
-            self._clear_view()
+            self._clear_views()
             return
 
         self._hdr_active = False
@@ -228,8 +228,8 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         self._refresh_combos()
         if self.enable_btn.isChecked():
             self._apply_to_view()
-
-        super().on_current_voutput_changed(voutput, tab_index)
+        else:
+            self._clear_views()
 
     @override
     def on_current_frame_changed(self, n: int) -> None:
@@ -245,7 +245,7 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
 
     @override
     def on_hide(self) -> None:
-        self._clear_view()
+        self._clear_views()
 
     def layer_row(self, layer_id: int) -> LayerRow | None:
         return self._rows.get(layer_id)
@@ -257,6 +257,8 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
     # View application
     def _apply_to_view(self) -> None:
         view = self.api.current_view
+        view.clear_overlay_layers(self)
+        view.clear_rect_selections(self)
 
         for layer in self.layers:
             self._push_rect(view, layer)
@@ -321,20 +323,22 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         )
 
     def _remove_overlay_now(self, layer: OverlayLayer) -> None:
-        self.api.current_view.remove_overlay_layer(self, layer.id, group=layer.group)
+        for view in self.api.views:
+            view.remove_overlay_layer(self, layer.id, group=layer.group)
 
     def _update_editable(self, view: GraphicsViewProxy) -> None:
         for layer in self.layers:
             view.set_rect_selection_editable(self, layer.id, self._is_layer_editable(layer), group=layer.group)
 
-    def _clear_view(self) -> None:
-        view = self.api.current_view
-        view.clear_overlay_layers(self)
-        view.clear_rect_selections(self)
+    def _clear_views(self) -> None:
+        for view in self.api.views:
+            view.clear_overlay_layers(self)
+            view.clear_rect_selections(self)
+            for layer in self.layers:
+                view.set_rect_selection_editable(self, layer.id, False, group=layer.group)
         for layer in self.layers:
             layer.request_gen += 1
             layer.pending = False
-            view.set_rect_selection_editable(self, layer.id, False, group=layer.group)
         self._sync_pending_ui()
 
     # Frame pipeline
@@ -499,7 +503,7 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         self.layers.clear()
         self._packed.clear()
         with suppress(NoCurrentViewError):
-            self._clear_view()
+            self._clear_views()
 
         wait(tasks, timeout=10)
 
@@ -627,7 +631,7 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
             if created:
                 self._show_draw_hint()
         else:
-            self._clear_view()
+            self._clear_views()
 
     @Slot(bool)
     def _on_edit_toggled(self, checked: bool) -> None:
@@ -642,12 +646,14 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         if not had_layers:
             return
 
-        view = self.api.current_view
+        for view in self.api.views:
+            view.clear_overlay_layers(self)
+            view.clear_rect_selections(self)
 
+        view = self.api.current_view
         for layer in self.layers:
             layer.rect = QRect()
             layer.undrawn = True
-            self._remove_overlay_now(layer)
             self._push_rect(view, layer)
         self._persist_layers()
 
@@ -769,10 +775,10 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         self.layers.remove(layer)
         self._rows.pop(layer_id, None)
 
-        view = self.api.current_view
-        view.set_rect_selection_editable(self, layer_id, False, group=layer.group)
-        view.clear_rect_selections(self, group=layer.group)
-        view.remove_overlay_layer(self, layer_id, group=layer.group)
+        for view in self.api.views:
+            view.set_rect_selection_editable(self, layer_id, False, group=layer.group)
+            view.clear_rect_selections(self, group=layer.group)
+            view.remove_overlay_layer(self, layer_id, group=layer.group)
 
         self._persist_layers()
         if selected_id == layer_id and self.layers:
