@@ -1,6 +1,9 @@
 from .loop import (
     QtEventLoop,
+    assert_main_thread,
+    assert_not_main_thread,
     from_thread,
+    is_main_thread,
     run_in_background,
     run_in_loop,
     to_thread,
@@ -19,10 +22,13 @@ from .policy import (
 
 __all__ = [
     "QtEventLoop",
+    "assert_main_thread",
+    "assert_not_main_thread",
     "clear_environment",
     "create_environment",
     "from_thread",
     "get_policy",
+    "is_main_thread",
     "new_policy",
     "run_in_background",
     "run_in_loop",

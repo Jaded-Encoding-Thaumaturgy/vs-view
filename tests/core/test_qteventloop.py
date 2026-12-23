@@ -189,8 +189,9 @@ def test_to_thread_pre_cancelled_future(qt_loop: QtEventLoop, qtbot: QtBot) -> N
 
 
 def test_next_cycle(qt_loop: QtEventLoop, qtbot: QtBot) -> None:
-    # Normal cycle
+    # Normal cycle defers to the next event-loop turn even from the main thread
     fut1 = qt_loop.next_cycle()
+    assert not fut1.done()
     qtbot.waitUntil(fut1.done, timeout=2000)
     assert fut1.result() is None
 

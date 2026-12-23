@@ -15,7 +15,7 @@ from typing import Any, Literal, NamedTuple, Protocol, overload, override
 
 import vsengine
 from jetpytools import MISSING, CustomTypeError, CustomValueError, clamp
-from PySide6.QtCore import QEventLoop, QObject, QRunnable, QThread, QThreadPool, Signal, Slot
+from PySide6.QtCore import QEventLoop, QObject, QRunnable, Qt, QThread, QThreadPool, Signal, Slot
 from PySide6.QtWidgets import QApplication
 from vsengine.futures import UnifiedFuture
 from vsengine.loops import Cancelled, EventLoop, get_loop
@@ -54,7 +54,7 @@ class QtEventLoop(QObject, EventLoop):
         self._thread_futures = dict[int, UnifiedFuture[Any]]()
         self._pending = dict[int, tuple[Callable[[], None], UnifiedFuture[Any]]]()
         self._cancelled = False
-        self._invoke.connect(self._on_invoke)
+        self._invoke.connect(self._on_invoke, Qt.ConnectionType.QueuedConnection)
 
     @override
     def detach(self) -> None:
@@ -192,12 +192,21 @@ class QtEventLoop(QObject, EventLoop):
         If the loop is marked as cancelled, the returned future raises `Cancelled`.
         """
         fut = UnifiedFuture[None]()
+
+        def complete() -> None:
+            if fut.set_running_or_notify_cancel():
+                fut.set_result(None)
+
         with self._lock:
             if self._cancelled:
                 fut.set_exception(Cancelled())
                 return fut
 
-        self.from_thread(fut.set_result, None)
+            task_id = self._counter
+            self._counter += 1
+            self._pending[task_id] = complete, fut
+
+        self._invoke.emit(task_id)
         return fut
 
     @override
@@ -328,6 +337,25 @@ def get_qt_loop() -> QtEventLoop:
     if not isinstance(loop := get_loop(), QtEventLoop):
         raise CustomTypeError("The current running loop isn't QtEventLoop")
     return loop
+
+
+def is_main_thread() -> bool:
+    """Return True when called on the Qt main GUI thread (or when no QApplication exists)."""
+    return True if (app := QApplication.instance()) is None else QThread.currentThread() == app.thread()
+
+
+def assert_main_thread(context: str = "") -> None:
+    """Raise RuntimeError if called off the Qt main GUI thread."""
+    if not is_main_thread():
+        detail = f" ({context})" if context else ""
+        raise RuntimeError(f"Expected Qt main thread{detail}, got thread {threading.current_thread().name!r}")
+
+
+def assert_not_main_thread(context: str = "") -> None:
+    """Raise RuntimeError if called on the Qt main GUI thread."""
+    if is_main_thread() and QApplication.instance() is not None:
+        detail = f" ({context})" if context else ""
+        raise RuntimeError(f"Expected background thread{detail}, got Qt main thread")
 
 
 def from_thread[**P, R](func: Callable[P, R], *args: P.args, **kwargs: P.kwargs) -> UnifiedFuture[R]:
