@@ -134,27 +134,36 @@ class PluginManager(Singleton):
 
     @inject_self.property
     def loaded(self) -> bool:
-        return self._load_future is not None and self._load_future.done() and self._load_future.exception() is None
+        with self._lock:
+            fut = self._load_future
+        return fut is not None and fut.done() and fut.exception() is None
 
     @inject_self.property
     def load_failed(self) -> bool:
-        return self._load_future is not None and self._load_future.done() and self._load_future.exception() is not None
+        with self._lock:
+            fut = self._load_future
+        return fut is not None and fut.done() and fut.exception() is not None
 
     @inject_self
     def load(self) -> None:
-        if self._load_future:
-            return
+        with self._lock:
+            if self._load_future is not None:
+                return
 
-        self._load_future = self._load_worker()
+            self._load_future = self._load_worker()
 
     @inject_self
     def wait_for_loaded(self) -> None:
-        if self._load_future:
-            self._load_future.result()
+        with self._lock:
+            fut = self._load_future
+        if fut is not None:
+            fut.result()
 
     @inject_self
     def call_when_loaded(self, cb: Callable[[], Any]) -> None:
-        if self._load_future is not None and self._load_future.done() and (e := self._load_future.exception()):
+        with self._lock:
+            fut = self._load_future
+        if fut is not None and fut.done() and (e := fut.exception()):
             logger.warning("Plugin loading failed (%s); calling %r with the plugins that loaded", e, cb)
 
         self._notifier.register(cb)
