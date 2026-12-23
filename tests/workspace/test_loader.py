@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable, Generator, Sequence
+from concurrent.futures import Future
 from pathlib import Path
 from typing import Any, override
 
@@ -599,6 +600,64 @@ def test_a_removed_release_callback_does_not_run_at_reload(
     qtbot.waitUntil(lambda: fut_reload.done() and ws.lifecycle.phase is Phase.LOADED, timeout=3000)
 
     assert calls == ["kept"]
+
+
+def test_teardown_defers_disposal_until_release_callback_futures_finish_without_blocking_gui_thread(
+    qtbot: QtBot,
+    tmp_path: Path,
+) -> None:
+    script_file = tmp_path / "release_teardown.vpy"
+    script_file.write_text(script_source(blank_clip_script, length=10), encoding="utf-8")
+    ws = ConcreteScriptWorkspace()
+    qtbot.addWidget(ws)
+    fut = ws.load_content(script_file)
+    qtbot.waitUntil(lambda: fut.done() and ws.lifecycle.phase is Phase.LOADED, timeout=3000)
+    env = ws.env
+    pending = Future[None]()
+    ws.plugin_controller.api.register_on_destroy(lambda: [pending])
+
+    disposal = ws.teardown()
+    disposal_done_while_pending = disposal.done()
+    disposed_while_pending = env.disposed
+    pending.set_result(None)
+    qtbot.waitUntil(disposal.done, timeout=3000)
+
+    assert disposal_done_while_pending is False
+    assert disposed_while_pending is False
+    assert env.disposed is True
+
+
+def test_reload_awaits_release_callback_futures_before_disposing_environment(
+    qtbot: QtBot,
+    tmp_path: Path,
+) -> None:
+    script_file = tmp_path / "release_reload.vpy"
+    script_file.write_text(script_source(blank_clip_script, length=10), encoding="utf-8")
+    ws = ConcreteScriptWorkspace()
+    qtbot.addWidget(ws)
+    fut = ws.load_content(script_file)
+    qtbot.waitUntil(lambda: fut.done() and ws.lifecycle.phase is Phase.LOADED, timeout=3000)
+    old_env = ws.env
+    callback_ran = threading.Event()
+    pending = Future[None]()
+
+    def on_release() -> Future[None]:
+        callback_ran.set()
+        return pending
+
+    ws.plugin_controller.api.register_on_destroy(on_release)
+
+    fut_reload = ws.reload_content()
+    qtbot.waitUntil(callback_ran.is_set, timeout=3000)
+    disposed_while_pending = old_env.disposed
+    reload_done_while_pending = fut_reload.done()
+
+    pending.set_result(None)
+    qtbot.waitUntil(lambda: fut_reload.done() and ws.lifecycle.phase is Phase.LOADED, timeout=3000)
+
+    assert disposed_while_pending is False
+    assert reload_done_while_pending is False
+    assert old_env.disposed is True
 
 
 class _ShortTaskTimeoutScriptWorkspace(ConcreteScriptWorkspace):

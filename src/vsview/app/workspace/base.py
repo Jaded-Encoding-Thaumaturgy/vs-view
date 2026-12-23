@@ -46,6 +46,7 @@ class BaseWorkspace(QMainWindow):
         self.lifecycle = WorkspaceLifecycle()
         self._env: ManagedEnvironment | None = None
         self._destroy_callbacks = CallbackRegistry()
+        self._pending_disposals = set[UnifiedFuture[None]]()
 
     @property
     def loop(self) -> QtEventLoop:
@@ -158,17 +159,30 @@ class BaseWorkspace(QMainWindow):
         """Confirm if workspace can be closed. Returns True to proceed, False to cancel."""
         return True
 
-    def release_environment(self, *, strict: bool = True) -> None:
+    def release_environment(self, *, strict: bool = True, timeout: float | None = None) -> UnifiedFuture[None]:
         """
         Release what this workspace built from its environment, then dispose the environment.
 
-        The environment is disposed before this returns. Call it only when no task of the workspace still runs.
+        - When `strict` is True, waits for any pending release futures on the calling thread
+          and raises if the environment is not disposed immediately.
+        - When `strict` is False, disposal is deferred off the calling thread until those futures complete.
         """
-        self._release_content()
-        fut = self._dispose_environment()
+        pending = self._release_content()
 
-        if strict and not fut.done():
+        if not strict:
+            return self._dispose_environment(after=pending)
+
+        if pending:
+            futs = wait(pending, timeout=timeout)
+            if futs.not_done:
+                logger.warning(
+                    "Timed out waiting for %d release future(s) before disposing the environment",
+                    len(futs.not_done),
+                )
+        fut = self._dispose_environment()
+        if not fut.done():
             raise RuntimeError("Environment isn't disposed yet")
+        return fut
 
     @final
     def teardown(self) -> UnifiedFuture[None]:
@@ -189,8 +203,7 @@ class BaseWorkspace(QMainWindow):
         logger.debug("%s teardown started", type(self).__name__)
 
         self.on_teardown_started()
-        still_running = self._finish_tasks()
-        self._release_content()
+        still_running = [*self._finish_tasks(), *self._release_content()]
         disposal = self._dispose_environment(after=still_running)
         self._destroy_callbacks.run_callbacks(self, take_all=True, reverse=True)
 
@@ -207,12 +220,15 @@ class BaseWorkspace(QMainWindow):
         """Stop the workspace's work, and return the tasks that are still running afterwards."""
         return []
 
-    def _release_content(self) -> None:
+    def _release_content(self) -> Sequence[Future[Any]]:
         """
         Release what this workspace built from its environment, right before the environment is disposed.
 
-        Subclasses must call `super()`.
+        Returns any futures that should finish before the environment is disposed.
+
+        Subclasses must call `super()` and include its returned futures.
         """
+        return ()
 
     def _dispose_environment(self, after: Sequence[Future[Any]] = ()) -> UnifiedFuture[None]:
         """
@@ -222,21 +238,34 @@ class BaseWorkspace(QMainWindow):
             A future that is done once the environment is disposed.
             It is already done when the environment was disposed at once or there was none.
         """
+        pending_disposals = [f for f in self._pending_disposals if not f.done()]
+
         if (target := self._take_environment()) is None:
-            return UnifiedFuture.resolve(None)
+            if not pending_disposals:
+                return UnifiedFuture.resolve(None)
+
+            def wait_disposals() -> None:
+                wait(pending_disposals)
+
+            return self.loop.to_thread_named("ReleaseEnvironment", wait_disposals)
+
+        wait_targets = [*after, *pending_disposals]
 
         def dispose() -> None:
-            wait(after)
+            wait(wait_targets)
             self._before_disposal(target.environment if not isinstance(target, ManagedEnvironment) else target)
             clear_environment(target)
 
-        if not after or all(f.done() for f in after):
+        if not wait_targets or all(f.done() for f in wait_targets):
             dispose()
             return UnifiedFuture.resolve(None)
 
         # Disposing a script waits on the lock its still-running body holds, so it must not block the GUI thread.
-        logger.debug("Disposing the environment after %d running task(s) end", len(after))
-        return self.loop.to_thread_named("ReleaseEnvironment", dispose)
+        logger.debug("Disposing the environment after %d running task(s) end", len(wait_targets))
+        fut = self.loop.to_thread_named("ReleaseEnvironment", dispose)
+        self._pending_disposals.add(fut)
+        fut.add_done_callback(self._pending_disposals.discard)
+        return fut
 
     def _take_environment(self) -> ManagedEnvironment | Script[ManagedEnvironment] | None:
         env, self._env = self._env, None

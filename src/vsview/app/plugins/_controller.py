@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 import weakref
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Iterable
 from concurrent.futures import Future
 from contextlib import contextmanager
 from functools import partial
@@ -252,7 +252,7 @@ class PluginWorkspaceController(QObject):
         local_storage.mkdir(parents=True, exist_ok=True)
         return local_storage
 
-    def register_on_destroy(self, cb: Callable[[], Any]) -> CallbackHandle:
+    def register_on_destroy(self, cb: Callable[[], Future[Any] | Iterable[Future[Any]] | Any]) -> CallbackHandle:
         return self.__workspace.register_on_release(cb)
 
     @contextmanager

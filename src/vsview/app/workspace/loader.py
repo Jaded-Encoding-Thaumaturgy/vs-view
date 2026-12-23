@@ -16,7 +16,7 @@ from types import ModuleType
 from typing import Any, ClassVar, Literal, assert_never, override
 
 from jetpytools import clamp, fallback
-from PySide6.QtCore import QSignalBlocker, Qt, QTimer, Signal, Slot
+from PySide6.QtCore import QObject, QSignalBlocker, Qt, QTimer, Signal, Slot
 from PySide6.QtWidgets import (
     QApplication,
     QHBoxLayout,
@@ -342,22 +342,27 @@ class LoaderWorkspace[T](BaseWorkspace):
         return [*(task.future for task in self.loop.pending_tasks(owner=self)), render_cache_release]
 
     @override
-    def _release_content(self) -> None:
-        if not wait([self.render_cache.release()], timeout=self.task_timeout_ms / 1000).done:
-            self._notify(
-                "Releasing the environment while render cache frames are still in flight",
-                Notification.Severity.WARNING,
-                title="Render cache",
-                key="vsview.render_cache.in_flight",
-            )
+    def _release_content(self) -> Sequence[Future[Any]]:
+        pending_futures = list[Future[Any]]()
+        render_cache_release = self.render_cache.release()
+        if not render_cache_release.done():
+            pending_futures.append(render_cache_release)
 
         if (env := self._env) is None or env.disposed:
             # Their run's environment is gone, and VapourSynth calls made outside an environment are undefined.
             self._unload_callbacks.take_all()
         else:
             with env.use():
-                done, _ = wait(self.loop.from_thread(keep_environment(cb)) for cb in self._release_callbacks.snapshot())
-            pending_futures = list[Future[Any]]()
+
+                @keep_environment
+                def run_cb(cb: Callable[[], Any]) -> Any:
+                    return (
+                        None
+                        if isinstance(owner := getattr(cb, "__self__", None), QObject) and not Shiboken.isValid(owner)
+                        else cb()
+                    )
+
+                done, _ = wait(self.loop.from_thread(partial(run_cb, cb)) for cb in self._release_callbacks.snapshot())
             for f in done:
                 if (exc := f.exception()) is not None:
                     self._notify(
@@ -371,29 +376,27 @@ class LoaderWorkspace[T](BaseWorkspace):
                         pending_futures.append(result)
                     elif isinstance(result, Iterable) and not isinstance(result, (str, bytes, enum.Flag)):
                         pending_futures.extend(item for item in result if isinstance(item, Future))
-            if pending_futures:
-                wait(pending_futures, timeout=self.task_timeout_ms / 1000)
 
         if content := getattr(self, "content", None):
             output_metadata.pop(str(content), None)
 
         self.outputs_manager.clear()
 
-        super()._release_content()
+        return [*pending_futures, *super()._release_content()]
 
     @override
     def _before_disposal(self, env: ManagedEnvironment) -> None:
         with env.use():
             self._unload_callbacks.run_callbacks(self, take_all=True, reverse=True)
 
-    def register_on_release(self, cb: Callable[[], Future[Any] | Iterable[Future[Any] | Any]]) -> CallbackHandle:
+    def register_on_release(self, cb: Callable[[], Future[Any] | Iterable[Future[Any]] | Any]) -> CallbackHandle:
         """
         Register a callback run each time this workspace releases its environment,
         before each reload, after a failed load and when it closes,
         on the GUI thread inside the environment, in FIFO order.
 
         If the callback returns a `Future` or an iterable of `Future`s,
-        they are awaited on the releasing background thread before the environment is disposed.
+        they are awaited off the GUI thread before the environment is disposed.
 
         Toolpanels and tooldocks use this through the controller and API.
         """
@@ -559,7 +562,7 @@ class LoaderWorkspace[T](BaseWorkspace):
                     self._clear_reload_views()
 
                 # We waited for running tasks so this method can't raise an error.
-                self.release_environment()
+                self.release_environment(timeout=self.task_timeout_ms / 1000)
                 collect_garbage()
 
                 if getenv_bool("VSVIEW_DEBUG"):
@@ -805,7 +808,7 @@ class LoaderWorkspace[T](BaseWorkspace):
         self.playback.invalidate_renders()
         self.playback.state.wait_for_cleanup(0, stall_cb=lambda: self.statusLoadingStarted.emit("Clearing buffer..."))
 
-        self.release_environment()
+        self.release_environment(strict=False)
 
         with QSignalBlocker(self.tab_manager.tabs):
             self.tab_manager.tabs.clear()

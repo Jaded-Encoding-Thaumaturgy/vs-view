@@ -687,10 +687,10 @@ class HarnessPluginController(QObject):
     register_plugin_nodes_to_buffer = MagicMock()
 
     def destroy(self) -> None:
-        """Execute all registered destroy callbacks and notify managed plugins."""
-        for cb in self.destroy_callbacks.take_all()[::-1]:
-            cb()
+        """Notify managed plugins and execute all registered destroy callbacks."""
         self.on_workspace_destroy()
+        for cb in self.destroy_callbacks.take_all():
+            cb()
 
     def _update_frame_state(self, frame: int) -> None:
         if self._current_voutput is None:

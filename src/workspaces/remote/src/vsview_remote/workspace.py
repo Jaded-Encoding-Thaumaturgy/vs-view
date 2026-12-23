@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Sequence
+from concurrent.futures import Future
 from dataclasses import dataclass
 from logging import getLogger
 from pathlib import Path
-from typing import ClassVar, override
+from typing import Any, ClassVar, override
 
 from PySide6.QtCore import QTimer, Slot
 from PySide6.QtGui import QDropEvent
@@ -135,9 +136,9 @@ class RemoteWorkspace(PythonScriptWorkspace, PluginWorkspace[GlobalSettings, Non
         super().on_teardown_started()
 
     @override
-    def _release_content(self) -> None:
+    def _release_content(self) -> Sequence[Future[Any]]:
         self._output_metadata.clear()
-        super()._release_content()
+        return super()._release_content()
 
     @override
     def get_output_metadata(self) -> dict[int, VideoMetadata]:

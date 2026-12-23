@@ -228,11 +228,6 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
 
     @override
     @run_in_loop(return_future=False)
-    def on_workspace_destroy(self) -> None:
-        self._on_destroy()
-
-    @override
-    @run_in_loop(return_future=False)
     def on_current_voutput_changed(self, voutput: VideoOutputProxy, tab_index: int) -> None:
         if voutput.packer.hdr:
             self._hdr_active = True
@@ -587,11 +582,6 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
     def _on_destroy(self) -> set[UnifiedFuture[QImage | None]]:
         tasks = self._pending_tasks.copy()
         self._pending_tasks.clear()
-        if not Shiboken.isValid(self):
-            self.layers.clear()
-            self._packed.clear()
-            self._playback_sources.clear()
-            return tasks
         self._debounce_timer.stop()
         self._progress_timer.stop()
         with suppress(NoCurrentViewError):
