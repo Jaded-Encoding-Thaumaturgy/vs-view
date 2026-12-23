@@ -355,8 +355,7 @@ class FrameThumbnailList(QListWidget):
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.customContextMenuRequested.connect(self.show_context_menu)
 
-        self.api.register_on_destroy(lambda: cachedproperty.clear_cache(self))
-        self.api.register_on_destroy(lambda: setattr(self, "included_outputs", []))
+        self.api.register_on_destroy(self._on_environment_clear)
 
     @override
     def clear(self) -> None:
@@ -587,6 +586,25 @@ class FrameThumbnailList(QListWidget):
         with self._thumbnails_cond:
             self._running_thumbnails -= 1
             self._schedule_thumbnails()
+
+    def _on_environment_clear(self) -> UnifiedFuture[None] | None:
+        with self._thumbnails_cond:
+            self._queued_thumbnails.clear()
+            if not self._running_thumbnails:
+                cachedproperty.clear_cache(self)
+                self.included_outputs = []
+                return None
+            self._stop_thumbnails.set()
+
+        def wait_and_clear() -> None:
+            try:
+                self._wait_thumbnails(timeout=10)
+            finally:
+                cachedproperty.clear_cache(self)
+                self.included_outputs = []
+                self._stop_thumbnails.clear()
+
+        return to_thread_scoped(self, "CancelWaitThumbnails", wait_and_clear)
 
 
 class ProgressBar(QProgressBar):

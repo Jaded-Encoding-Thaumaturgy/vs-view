@@ -8,7 +8,6 @@ from operator import attrgetter
 from typing import Annotated, Any, override
 from uuid import uuid4
 
-import vsengine
 from jetpytools import SupportsString
 from pydantic import BaseModel, Field
 from PySide6.QtCore import QEvent, QObject, QPointF, QSignalBlocker, Qt, QTime, QTimer, Slot
@@ -716,6 +715,7 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
         self._update_buttons_state()
 
     @override
+    @run_in_loop(return_future=False)
     def on_workspace_destroy(self) -> None:
         self._on_environment_clear()
 
@@ -1296,10 +1296,8 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
         self.upload_btn.setEnabled(frames_ready and not needs_extraction)
 
     def _on_environment_clear(self) -> None:
-        vsengine.from_thread(self.on_cancel_clicked, None, manual=True).result()
+        self.on_cancel_clicked(None, manual=True)
         self.tmdb_debounce_timer.stop()
-
-        self.frames_list.cancel_pending_thumbnails(10)
 
     @Slot()
     def on_cancel_clicked(self, clicked: bool | None = None, manual: bool = False) -> None:
