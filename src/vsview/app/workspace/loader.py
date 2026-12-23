@@ -11,7 +11,7 @@ from contextlib import ExitStack, suppress
 from functools import partial
 from logging import getLogger
 from pathlib import Path
-from threading import RLock
+from threading import Lock
 from types import ModuleType
 from typing import Any, ClassVar, Literal, assert_never, override
 
@@ -61,7 +61,7 @@ from .render_cache import RenderCacheController
 from .tab_manager import PlayHeadToolButton, TabManager
 from .utils import State, evict_packages, find_local_packages
 
-loader_lock = RLock()
+loader_lock = Lock()
 logger = getLogger(__name__)
 
 
@@ -1373,6 +1373,9 @@ class VSEngineWorkspace[T](LoaderWorkspace[T]):
         module.__dict__.update(self.vsargs)
         module.__dict__.update(__vsview_context__=ctx)
 
+        load_err: SyntaxError | OSError | ValueError | None = None
+        execution_err: ExecutionError | None = None
+
         with loader_lock:
             match self.content_type:
                 case "script":
@@ -1387,21 +1390,22 @@ class VSEngineWorkspace[T](LoaderWorkspace[T]):
             try:
                 self.script = loader(self._script_content, self.env, module=module, chdir=chdir, **self._script_kwargs)
             except (SyntaxError, OSError, ValueError) as skill_issue:
-                self.statusLoadingErrored.emit(re.sub(r"(?<=\w)([A-Z])", r" \1", skill_issue.__class__.__name__))
-                show_error(skill_issue, self, self._user_script_path, phase="loading")
-                raise RuntimeError("Script loading failed") from None
+                load_err = skill_issue
             except TypeError as e:
                 raise RuntimeError("Script loading failed") from e
-
-            logger.debug("Running Script...")
-
-            try:
-                self.script.result()
-                logger.debug("%s execution completed successfully", self.content_type.title())
-            except ExecutionError as e:
-                execution_err = e
             else:
-                execution_err = None
+                logger.debug("Running Script...")
+
+                try:
+                    self.script.result()
+                    logger.debug("%s execution completed successfully", self.content_type.title())
+                except ExecutionError as e:
+                    execution_err = e
+
+        if load_err is not None:
+            self.statusLoadingErrored.emit(re.sub(r"(?<=\w)([A-Z])", r" \1", load_err.__class__.__name__))
+            show_error(load_err, self, self._user_script_path, phase="loading")
+            raise RuntimeError("Script loading failed") from None
 
         if execution_err is not None:
             self.statusLoadingErrored.emit("Execution error")
