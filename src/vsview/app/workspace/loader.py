@@ -8,6 +8,7 @@ from collections import deque
 from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import Future, wait
 from contextlib import ExitStack, suppress
+from dataclasses import dataclass, field
 from functools import partial
 from logging import getLogger
 from pathlib import Path
@@ -29,7 +30,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 from shiboken6 import Shiboken
-from vsengine import keep_environment
+from vsengine import UnifiedFuture, keep_environment
 from vsengine.loops import Cancelled
 from vsengine.policy import ManagedEnvironment
 from vsengine.vpy import ExecutionError, Script, load_code, load_script
@@ -38,10 +39,9 @@ from ...api.info import Context
 from ...api.scening import ScriptScene
 from ...env import getenv_bool
 from ...types import Frame
-from ...vsenv import run_in_background, run_in_loop, unset_environment
+from ...vsenv import assert_main_thread, assert_not_main_thread, run_in_loop, unset_environment
 from ...vsenv.loop import TaskInfo
 from ..cache.job import JobState
-from ..garbage import collect_garbage
 from ..outputs import AudioMetadata, AudioOutput, OutputsManager, VideoMetadata, VideoOutput
 from ..plugins._controller import PluginWorkspaceController
 from ..plugins.api import WidgetPluginBase
@@ -55,7 +55,7 @@ from ..views.timeline import CacheRenderAction, TimelineControlBar
 from ..views.video import GraphicsView, ViewState
 from .base import BaseWorkspace
 from .callbacks import CallbackHandle, CallbackRegistry
-from .lifecycle import LoadResult, Phase, StaleGenerationError
+from .lifecycle import Generation, LoadResult, Phase, StaleGenerationError
 from .playback import PlaybackManager, show_warning
 from .render_cache import RenderCacheController
 from .tab_manager import PlayHeadToolButton, TabManager
@@ -63,6 +63,30 @@ from .utils import State, evict_packages, find_local_packages
 
 loader_lock = Lock()
 logger = getLogger(__name__)
+
+
+@dataclass(slots=True)
+class _LoadRun[T]:
+    content: T
+    reload: bool
+    replacing: bool
+    result_fut: UnifiedFuture[LoadResult]
+    frame: int | None = None
+    time: float | None = None
+    tab_index: int | None = None
+    ui: ExitStack = field(default_factory=ExitStack)
+    saved_view: tuple[ViewState, int, bool] | None = None
+    generation: Generation | None = None
+
+    @property
+    def task_name(self) -> str:
+        return "ReloadContent" if self.reload else "LoadContent"
+
+    def resolve(self, value: LoadResult) -> None:
+        self.result_fut.try_set_result(value)
+
+    def reject(self, exc: BaseException) -> None:
+        self.result_fut.try_set_exception(exc)
 
 
 class LoaderWorkspace[T](BaseWorkspace):
@@ -456,7 +480,6 @@ class LoaderWorkspace[T](BaseWorkspace):
             with self.env.use():
                 self.plugin_controller.on_workspace_shown()
 
-    @run_in_background(name="LoadContent")
     def load_content(
         self,
         content: T,
@@ -464,7 +487,7 @@ class LoaderWorkspace[T](BaseWorkspace):
         frame: int | None = None,
         time: float | None = None,
         tab_index: int | None = None,
-    ) -> LoadResult:
+    ) -> UnifiedFuture[LoadResult]:
         """
         Load `content`. A workspace that holds loaded content releases it first, as a reload does.
 
@@ -472,24 +495,36 @@ class LoaderWorkspace[T](BaseWorkspace):
             Cancelled: When the workspace keeps its loaded content
                 when the load had not released it yet, and fails otherwise.
         """
-        logger.debug("load_content called: path=%r, frame=%r, tab_index=%r", content, frame, tab_index)
 
-        if (phase := self.lifecycle.try_begin_load()) is None:
-            self._warn_refused(f"load {content!r}")
-            return LoadResult.STOPPED
+        def start(f: UnifiedFuture[LoadResult]) -> None:
+            if not Shiboken.isValid(self):
+                f.try_set_result(LoadResult.STOPPED)
+                return
 
-        return self._run_generation(
-            content,
-            reload=False,
-            replacing=phase is Phase.REPLACING,
-            frame=frame,
-            time=time,
-            tab_index=tab_index,
-        )
+            logger.debug("load_content called: path=%r, frame=%r, tab_index=%r", content, frame, tab_index)
+
+            if (phase := self.lifecycle.try_begin_load()) is None:
+                self._warn_refused(f"load {content!r}")
+                f.try_set_result(LoadResult.STOPPED)
+                return
+
+            run = _LoadRun(
+                content=content,
+                reload=False,
+                replacing=phase is Phase.REPLACING,
+                result_fut=f,
+                frame=frame,
+                time=time,
+                tab_index=tab_index,
+            )
+            self._start_run(run)
+
+        fut = UnifiedFuture[LoadResult]()
+        self.loop.from_thread(start, fut).catch(fut.try_set_exception)
+        return fut
 
     @Slot()
-    @run_in_background(name="ReloadContent")
-    def reload_content(self) -> LoadResult:
+    def reload_content(self) -> UnifiedFuture[LoadResult]:
         """
         Reload the loaded content, and keep the current tab, frame and view.
 
@@ -497,193 +532,335 @@ class LoaderWorkspace[T](BaseWorkspace):
             Cancelled: When the workspace keeps its loaded content
                 when the reload had not released it yet, and fails otherwise.
         """
-        if not self.lifecycle.try_begin_reload():
-            self._warn_refused("reload content")
-            return LoadResult.STOPPED
 
-        logger.debug("Reloading content: %r", self.content)
-        return self._run_generation(self.content, reload=True, replacing=True)
+        def start(f: UnifiedFuture[LoadResult]) -> None:
+            if not Shiboken.isValid(self):
+                f.try_set_result(LoadResult.STOPPED)
+                return
 
-    def _run_generation(
+            if not self.lifecycle.try_begin_reload():
+                self._warn_refused("reload content")
+                f.try_set_result(LoadResult.STOPPED)
+                return
+
+            logger.debug("Reloading content: %r", self.content)
+            run = _LoadRun(content=self.content, reload=True, replacing=True, result_fut=f)
+            self._start_run(run)
+
+        fut = UnifiedFuture[LoadResult]()
+        self.loop.from_thread(start, fut).catch(fut.try_set_exception)
+        return fut
+
+    def _dispatch_bg[R](
         self,
-        content: T,
-        *,
-        reload: bool,
-        replacing: bool,
-        frame: int | None = None,
-        time: float | None = None,
-        tab_index: int | None = None,
-    ) -> LoadResult:
-        ui = ExitStack()
-        if reload and getenv_bool("VSVIEW_DEBUG"):
-            ui.enter_context(measure_memory())
-        saved_view: tuple[ViewState, int, bool] | None = None
+        run: _LoadRun[T],
+        fn: Callable[[], R],
+        on_ok: Callable[[R], None],
+    ) -> None:
+        fut = self.loop.to_thread_scoped(self, run.task_name, fn)
+        self._continue_on_main(run, fut, on_ok)
 
+    def _continue_on_main[R](
+        self,
+        run: _LoadRun[T],
+        fut: UnifiedFuture[R],
+        on_ok: Callable[[R], None],
+    ) -> None:
+        def handle_ok(result: R) -> None:
+            if not Shiboken.isValid(self):
+                run.resolve(LoadResult.STOPPED)
+                return
+            on_ok(result)
+
+        def handle_error(exc: BaseException) -> None:
+            if not Shiboken.isValid(self):
+                run.resolve(LoadResult.STOPPED)
+                return
+            self._handle_stage_error(run, exc)
+
+        def on_unhandled(done: UnifiedFuture[Any]) -> None:
+            if done.cancelled():
+                self.loop.from_thread(lambda: handle_error(Cancelled())).catch(run.result_fut.try_set_exception)
+            elif (exc := done.exception()) is not None:
+                run.reject(exc)
+
+        fut.map(handle_ok, on_loop=True).catch(handle_error, on_loop=True).add_done_callback(on_unhandled)
+
+    def _handle_stage_error(self, run: _LoadRun[T], exc: BaseException) -> None:
+        if isinstance(exc, StaleGenerationError):
+            logger.debug("The load of %r stopped because the workspace is closing", run.content)
+            run.ui.close()
+            run.resolve(LoadResult.STOPPED)
+        elif isinstance(exc, Cancelled):
+            logger.debug("The load of %r was cancelled", run.content)
+
+            with suppress(Cancelled):
+                run.ui.close()
+                if self._keep_loaded_content():
+                    self.statusLoadingErrored.emit("Reload cancelled" if run.reload else "Load cancelled")
+                else:
+                    self.clear_failed_load()
+            run.reject(exc)
+        elif isinstance(exc, Exception):
+            logger.error("Failed to load content: %r", run.content)
+            run.ui.close()
+            self.clear_failed_load()
+            run.reject(exc)
+        else:
+            raise exc
+
+    def _run_stage(self, run: _LoadRun[T], fn: Callable[[], None]) -> None:
         try:
-            if replacing:
+            fn()
+        except (StaleGenerationError, Cancelled, Exception) as exc:  # ruff: ignore[catch-exception-or-base-exception]
+            self._handle_stage_error(run, exc)
+
+    def _start_run(self, run: _LoadRun[T]) -> None:
+        assert_main_thread("LoaderWorkspace._start_run")
+
+        if run.reload and getenv_bool("VSVIEW_DEBUG"):
+            run.ui.enter_context(measure_memory())
+
+        def step() -> None:
+            if run.replacing:
                 # Disable UI interaction so the user can't fuck this up
                 self.playback.stop()
                 self.playback.invalidate_renders()
-                if reload:
+                if run.reload:
                     self.on_before_reload()
+                    run.content = self.content
                     self.statusLoadingStarted.emit("Reloading Content...")
-                self.loop.from_thread(self.content_area.setDisabled, True).result()
-                if reload:
-                    ui.callback(self._destroy_freeze_screenshot, self._create_freeze_screenshot())
+                self.content_area.setDisabled(True)
+                if run.reload:
+                    run.ui.callback(self._destroy_freeze_screenshot, self._create_freeze_screenshot())
                 self.tbar.disable()
 
-                # Wait for tasks
-                self.playback.state.wait_for_cleanup(
-                    0.25,
-                    stall_cb=lambda: self.statusLoadingStarted.emit("Clearing buffer..."),
+                self._dispatch_bg(
+                    run,
+                    self._wait_for_replacement_bg,
+                    lambda still_running: self._commit_replacement(run, still_running),
                 )
-                self.loop.wait_for_threads(self.task_timeout_ms, owner=self)
-                self.loop.next_cycle().result()
+                return
 
-                # If there was still running tasks we refuse the (re)load
-                if still_running := self.loop.pending_tasks(owner=self):
-                    ui.close()
-                    self._refuse_replacement(still_running, reload=reload)
-                    return LoadResult.STOPPED
+            run.generation = self.lifecycle.next_generation()
+            self.set_loading_page()
+            self.statusLoadingStarted.emit("Loading...")
+            self.content = run.content
+            self._ensure_plugins_then_load(run)
 
-                # Set the status again since it could have been changed by the stall cb above
-                if reload:
-                    self.statusLoadingStarted.emit("Reloading Content...")
+        self._run_stage(run, step)
 
-                if not self.lifecycle.commit_replacement():
-                    raise StaleGenerationError(f"The loaded content of {type(self).__name__} cannot be released")
+    def _wait_for_replacement_bg(self) -> list[TaskInfo]:
+        assert_not_main_thread("LoaderWorkspace._wait_for_replacement_bg")
 
-                if reload:
-                    saved_view = self._capture_reload_ui_state()
-                    self._clear_reload_views()
+        self.playback.state.wait_for_cleanup(
+            0.25,
+            stall_cb=lambda: self.statusLoadingStarted.emit("Clearing buffer..."),
+        )
+        self.loop.wait_for_threads(self.task_timeout_ms, owner=self)
+        self.loop.next_cycle().result()
+        return self.loop.pending_tasks(owner=self)
 
-                # We waited for running tasks so this method can't raise an error.
-                self.release_environment(timeout=self.task_timeout_ms / 1000)
-                collect_garbage()
+    def _commit_replacement(self, run: _LoadRun[T], still_running: list[TaskInfo]) -> None:
+        assert_main_thread("LoaderWorkspace._commit_replacement")
 
-                if getenv_bool("VSVIEW_DEBUG"):
-                    logger.debug("Memory after environment cleanup: %s", ProcessMemorySnapshot())
+        # If there was still running tasks we refuse the (re)load
+        if still_running:
+            run.ui.close()
+            self._refuse_replacement(still_running, reload=run.reload)
+            run.resolve(LoadResult.STOPPED)
+            return
 
-            generation = self.lifecycle.next_generation()
+        # Set the status again since it could have been changed by the stall cb above
+        if run.reload:
+            self.statusLoadingStarted.emit("Reloading Content...")
 
-            if reload:
-                self.reload_count += 1
+        if not self.lifecycle.commit_replacement():
+            raise StaleGenerationError(f"The loaded content of {type(self).__name__} cannot be released")
 
-                with loader_lock:
-                    if local_packages := find_local_packages():
-                        evict_packages(local_packages)
-                        logger.info("Local packages reloaded: %r", sorted(local_packages))
-            else:
-                # First load
-                self.set_loading_page()
-                self.statusLoadingStarted.emit("Loading...")
-                self.content = content
-                unset_environment()
-                self.init_load(frame, time, tab_index)
+        if run.reload:
+            run.saved_view = self._capture_reload_ui_state()
+            self._clear_reload_views()
 
-            outputs = self._get_outputs()
-            generation.check()
+        run.generation = self.lifecycle.next_generation()
 
-            # The workspace can't be in a state where there is no video output.
-            if not outputs:
-                ui.close()
-                self.clear_failed_load()
-                return LoadResult.FAILED
+        disposal = self.release_environment(strict=False, timeout=self.task_timeout_ms / 1000)
 
-            voutputs, aoutputs = outputs
+        if disposal.done():
+            if (exc := disposal.exception()) is not None:
+                raise exc
+            self._after_disposal(run)
+            return
 
-            if saved_view is not None:
-                tabs = self.tab_manager.create_tabs(voutputs, enabled=False)
-            else:
-                self.outputs_manager.current_video_index = clamp(
-                    self.outputs_manager.current_video_index, 0, len(voutputs) - 1
-                )
-                tabs = self.tab_manager.create_tabs(voutputs)
+        self._continue_on_main(run, disposal, lambda _: self._after_disposal(run))
 
-            # PERF: Check if a subclass implemented `on_views_created`
-            if has_overriding_method(LoaderWorkspace, self, "on_views_created"):
-                self.on_views_created(self.loop.from_thread(lambda: list(tabs.views())).result())
+    def _after_disposal(self, run: _LoadRun[T]) -> None:
+        assert_main_thread("LoaderWorkspace._after_disposal")
+        assert run.generation is not None
+        run.generation.check()
 
-            if saved_view is not None:
-                current_tab_i = self._restore_reload_tabs(tabs, voutputs, *saved_view)
-            else:
-                with QSignalBlocker(self.tab_manager):
-                    self.tab_manager.swap_tabs(tabs, self.outputs_manager.current_video_index)
-                current_tab_i = self.loop.from_thread(self.tab_manager.tabs.currentIndex).result()
+        gc.collect()
+        if getenv_bool("VSVIEW_DEBUG"):
+            logger.debug("Memory after environment cleanup: %s", ProcessMemorySnapshot())
 
-            self.tbar.playback_container.set_audio_outputs(aoutputs, self.outputs_manager.current_audio_index)
+        if run.reload:
+            self.reload_count += 1
+            self._launch_outputs_load(run)
+        else:
+            self.set_loading_page()
+            self.statusLoadingStarted.emit("Loading...")
+            self.content = run.content
+            self._ensure_plugins_then_load(run)
 
-            if not self.lifecycle.begin_rendering():
-                raise StaleGenerationError(f"The new outputs of {type(self).__name__} cannot render")
+    def _ensure_plugins_then_load(self, run: _LoadRun[T]) -> None:
+        assert_main_thread("LoaderWorkspace._ensure_plugins_then_load")
+        from ..plugins.manager import PluginManager
 
-            # Plugins are built once the outputs exist, so they can use the new environment.
-            self.load_plugins()
-            generation.check()
-            self.plugin_controller.on_workspace_loaded()
+        pm_fut = PluginManager()._load_future
+        if pm_fut is not None and not pm_fut.done():
 
-            @run_in_loop(return_future=False)
-            def on_complete(f: Future[int]) -> None:
-                ui.close()
+            def wait_plugins() -> None:
+                with suppress(Exception):
+                    PluginManager.wait_for_loaded()
 
-                if not generation.is_current():
-                    return
+            self._dispatch_bg(run, wait_plugins, lambda _: self._finish_init_and_load(run))
+            return
 
-                if f.exception():
-                    logger.error("Failed to load content: %r", self.content)
-                    self.clear_failed_load()
-                    return
+        self._finish_init_and_load(run)
 
-                if not self.lifecycle.finish(generation):
-                    logger.warning(
-                        "Workspace is %s, the load of %r cannot end",
-                        self.lifecycle.phase.name.lower(),
-                        self.content,
-                    )
-                    return
+    def _finish_init_and_load(self, run: _LoadRun[T]) -> None:
+        assert_main_thread("LoaderWorkspace._finish_init_and_load")
+        assert run.generation is not None
+        run.generation.check()
 
-                self.content_area.setEnabled(True)
-                self.tab_manager.tabs.setEnabled(True)
-                self.tbar.enable()
-                self.render_cache.on_outputs_ready(is_reload=reload)
+        self.init_load(run.frame, run.time, run.tab_index)
+        self._launch_outputs_load(run)
 
-                if reload:
-                    self.content_area.setFocus()
-                    logger.info("Content reloaded successfully: %r", self.content)
-                    self.on_content_reloaded()
-                else:
-                    logger.info("Content loaded successfully: %r", self.content)
-                    self.on_content_loaded()
-                    self.statusLoadingFinished.emit("Completed")
+    def _launch_outputs_load(self, run: _LoadRun[T]) -> None:
+        assert_main_thread("LoaderWorkspace._launch_outputs_load")
+        assert run.generation is not None
+        run.generation.check()
 
-            # The workspace's own render must not be stopped by a busy plugin, or the load would never end.
-            self._on_tab_changed(
-                current_tab_i,
-                seamless=reload,
-                cb_render=on_complete,
-                refresh_plugins=reload,
-                check_busy=False,
-            )
+        last_frame = self.playback.state.current_frame
+        audio_delay = self.tbar.playback_container.audio_delay
 
-            return LoadResult.RENDERING
-        except StaleGenerationError:
-            logger.debug("The load of %r stopped because the workspace is closing", content)
-            ui.close()
-            return LoadResult.STOPPED
-        except Cancelled:
-            logger.debug("The load of %r was cancelled", content)
+        self._dispatch_bg(
+            run,
+            lambda: self._load_outputs_bg(reload=run.reload, last_frame=last_frame, audio_delay=audio_delay),
+            lambda outputs: self._commit_outputs(run, outputs),
+        )
 
-            with suppress(Cancelled):
-                ui.close()
-                if self._keep_loaded_content():
-                    self.statusLoadingErrored.emit("Reload cancelled" if reload else "Load cancelled")
-                else:
-                    self.clear_failed_load()
-            raise
-        except Exception:
-            logger.error("Failed to load content: %r", content)
-            ui.close()
+    def _load_outputs_bg(
+        self,
+        *,
+        reload: bool,
+        last_frame: int,
+        audio_delay: float,
+    ) -> tuple[list[VideoOutput], list[AudioOutput]] | None:
+        assert_not_main_thread("LoaderWorkspace._load_outputs_bg")
+
+        if reload:
+            with loader_lock:
+                if local_packages := find_local_packages():
+                    evict_packages(local_packages)
+                    logger.info("Local packages reloaded: %r", sorted(local_packages))
+        else:
+            unset_environment()
+
+        return self._get_outputs(last_frame=last_frame, audio_delay=audio_delay)
+
+    def _commit_outputs(
+        self,
+        run: _LoadRun[T],
+        outputs: tuple[list[VideoOutput], list[AudioOutput]] | None,
+    ) -> None:
+        assert_main_thread("LoaderWorkspace._commit_outputs")
+        assert run.generation is not None
+        generation = run.generation
+        generation.check()
+
+        # The workspace can't be in a state where there is no video output.
+        if not outputs:
+            run.ui.close()
             self.clear_failed_load()
-            raise
+            run.resolve(LoadResult.FAILED)
+            return
+
+        voutputs, aoutputs = outputs
+
+        if run.saved_view is not None:
+            tabs = self.tab_manager.create_tabs(voutputs, enabled=False)
+        else:
+            self.outputs_manager.current_video_index = clamp(
+                self.outputs_manager.current_video_index, 0, len(voutputs) - 1
+            )
+            tabs = self.tab_manager.create_tabs(voutputs)
+
+        # PERF: Check if a subclass implemented `on_views_created`
+        if has_overriding_method(LoaderWorkspace, self, "on_views_created"):
+            self.on_views_created(list(tabs.views()))
+
+        if run.saved_view is not None:
+            current_tab_i = self._restore_reload_tabs(tabs, voutputs, *run.saved_view)
+        else:
+            with QSignalBlocker(self.tab_manager):
+                self.tab_manager.swap_tabs(tabs, self.outputs_manager.current_video_index)
+            current_tab_i = self.tab_manager.tabs.currentIndex()
+
+        self.tbar.playback_container.set_audio_outputs(aoutputs, self.outputs_manager.current_audio_index)
+
+        if not self.lifecycle.begin_rendering():
+            raise StaleGenerationError(f"The new outputs of {type(self).__name__} cannot render")
+
+        # Plugins are built once the outputs exist, so they can use the new environment.
+        self.load_plugins()
+        generation.check()
+        self.plugin_controller.on_workspace_loaded()
+
+        @run_in_loop(return_future=False)
+        def on_complete(f: Future[int]) -> None:
+            run.ui.close()
+
+            if not generation.is_current():
+                return
+
+            if f.exception():
+                logger.error("Failed to load content: %r", self.content)
+                self.clear_failed_load()
+                return
+
+            if not self.lifecycle.finish(generation):
+                logger.warning(
+                    "Workspace is %s, the load of %r cannot end",
+                    self.lifecycle.phase.name.lower(),
+                    self.content,
+                )
+                return
+
+            self.content_area.setEnabled(True)
+            self.tab_manager.tabs.setEnabled(True)
+            self.tbar.enable()
+            self.render_cache.on_outputs_ready(is_reload=run.reload)
+
+            if run.reload:
+                self.content_area.setFocus()
+                logger.info("Content reloaded successfully: %r", self.content)
+                self.on_content_reloaded()
+            else:
+                logger.info("Content loaded successfully: %r", self.content)
+                self.on_content_loaded()
+                self.statusLoadingFinished.emit("Completed")
+
+        # The workspace's own render must not be stopped by a busy plugin, or the load would never end.
+        self._on_tab_changed(
+            current_tab_i,
+            seamless=run.reload,
+            cb_render=on_complete,
+            refresh_plugins=run.reload,
+            check_busy=False,
+        )
+
+        run.resolve(LoadResult.RENDERING)
 
     def _notify(
         self,
@@ -704,9 +881,9 @@ class LoaderWorkspace[T](BaseWorkspace):
             message = f"Workspace is {self.lifecycle.phase.name.lower()}, cannot {action}"
         self._notify(message, Notification.Severity.WARNING, key="vsview.workspace.refused")
 
-    @run_in_loop(return_future=False)
     def _keep_loaded_content(self) -> bool:
         """Return False when the loaded content was already released, and is no longer kept."""
+        assert_main_thread("LoaderWorkspace._keep_loaded_content")
         if not self.lifecycle.cancel_reload():
             return False
 
@@ -715,6 +892,7 @@ class LoaderWorkspace[T](BaseWorkspace):
         return True
 
     def _refuse_replacement(self, still_running: list[TaskInfo], *, reload: bool) -> None:
+        assert_main_thread("LoaderWorkspace._refuse_replacement")
         self._keep_loaded_content()
 
         if reload:
@@ -729,22 +907,21 @@ class LoaderWorkspace[T](BaseWorkspace):
         )
         logger.warning(message)
         self.statusLoadingErrored.emit(f"{kind} refused")
-        self.loop.from_thread(show_warning, self, message, title=f"{kind} Refused").result()
+        show_warning(self, message, title=f"{kind} Refused")
 
-    @run_in_loop(return_future=False)
     def _capture_reload_ui_state(self) -> tuple[ViewState, int, bool]:
+        assert_main_thread("LoaderWorkspace._capture_reload_ui_state")
         return (
             self.tab_manager.current_view.state,
             self.tab_manager.tabs.currentIndex(),
             self.tab_manager.autofit_btn.isChecked(),
         )
 
-    @run_in_loop(return_future=False)
     def _clear_reload_views(self) -> None:
+        assert_main_thread("LoaderWorkspace._clear_reload_views")
         for view in self.tab_manager.tabs.views():
             view.clear_scene()
 
-    @run_in_loop(return_future=False)
     def _restore_reload_tabs(
         self,
         tabs: TabViewWidget,
@@ -753,6 +930,7 @@ class LoaderWorkspace[T](BaseWorkspace):
         current_tab_index: int,
         autofit_enabled: bool,
     ) -> int:
+        assert_main_thread("LoaderWorkspace._restore_reload_tabs")
         for view, voutput in zip(tabs.views(), voutputs, strict=True):
             saved_state.apply_pixmap(view, (voutput.vs_output.clip.width, voutput.vs_output.clip.height))
             saved_state.apply_frozen_state(view)
@@ -766,8 +944,8 @@ class LoaderWorkspace[T](BaseWorkspace):
 
         return resolved_index
 
-    @run_in_loop(return_future=False)
     def _create_freeze_screenshot(self) -> QLabel:
+        assert_main_thread("LoaderWorkspace._create_freeze_screenshot")
         viewport = self.tab_manager.current_view.viewport()
         screenshot = QLabel(self)
         screenshot.setPixmap(viewport.grab())  # Grab just the viewport, no frame/scrollbars
@@ -778,8 +956,8 @@ class LoaderWorkspace[T](BaseWorkspace):
         screenshot.show()
         return screenshot
 
-    @run_in_loop(return_future=False)
     def _destroy_freeze_screenshot(self, screenshot: QLabel) -> None:
+        assert_main_thread("LoaderWorkspace._destroy_freeze_screenshot")
         screenshot.setVisible(False)
         screenshot.deleteLater()
 
@@ -933,7 +1111,12 @@ class LoaderWorkspace[T](BaseWorkspace):
             case _:
                 assert_never(s)
 
-    def _get_outputs(self) -> tuple[list[VideoOutput], list[AudioOutput]] | None:
+    def _get_outputs(
+        self,
+        *,
+        last_frame: int | None = None,
+        audio_delay: float | None = None,
+    ) -> tuple[list[VideoOutput], list[AudioOutput]] | None:
         try:
             with self.prepare_environment().use():
                 self.loader()
@@ -943,7 +1126,7 @@ class LoaderWorkspace[T](BaseWorkspace):
                     self.video_outputs,
                     self.get_output_metadata(),
                     self.plugin_controller.api,
-                    last_frame=self.playback.state.current_frame,
+                    last_frame=self.playback.state.current_frame if last_frame is None else last_frame,
                 )
 
                 if not voutputs:
@@ -954,7 +1137,7 @@ class LoaderWorkspace[T](BaseWorkspace):
                     self.audio_outputs,
                     self.get_output_metadata(),
                     self.plugin_controller.api,
-                    delay_s=self.tbar.playback_container.audio_delay,
+                    delay_s=self.tbar.playback_container.audio_delay if audio_delay is None else audio_delay,
                 )
 
                 return voutputs, aoutputs
