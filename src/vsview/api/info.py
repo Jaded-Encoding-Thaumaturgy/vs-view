@@ -5,6 +5,7 @@ from collections.abc import Callable, MutableMapping
 from typing import TYPE_CHECKING, Any, NamedTuple, Self
 
 if TYPE_CHECKING:
+    from ..app.outputs import AudioMetadata, VideoMetadata
     from .scening import ScriptScene
 
 
@@ -22,6 +23,7 @@ class Context(NamedTuple):
     on_workspace_destroy: Callable[..., Any]
     on_unload: Callable[..., Any]
     add_script_scene: Callable[[ScriptScene], Any]
+    output_metadata: MutableMapping[int, VideoMetadata | AudioMetadata]
 
     @classmethod
     def get(cls) -> Self | None:

@@ -1,9 +1,8 @@
 from __future__ import annotations
 
 import sys
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from fractions import Fraction
-from pathlib import Path
 from types import ModuleType
 
 import pytest
@@ -12,7 +11,7 @@ from jetpytools import CustomValueError
 from jetpytools.exceptions import CustomRuntimeError
 
 from vsview.api import catch_output, get_output, get_outputs, set_output
-from vsview.api._helpers import output_metadata as _output_metadata
+from vsview.api.info import Context
 from vsview.app.outputs import AudioMetadata, VideoMetadata
 
 pytestmark = [pytest.mark.unit, pytest.mark.vpy]
@@ -22,16 +21,14 @@ core = vs.core
 
 @pytest.fixture(autouse=True)
 def isolate_api_output() -> Generator[None]:
-    """Isolate VapourSynth output state, metadata store, and __vsview__ module between tests."""
+    """Isolate VapourSynth output state and __vsview__ module between tests."""
     vs.clear_outputs()
-    _output_metadata.clear()
     original_vsview = sys.modules.pop("__vsview__", None)
 
     try:
         yield
     finally:
         vs.clear_outputs()
-        _output_metadata.clear()
         if original_vsview is not None:
             sys.modules["__vsview__"] = original_vsview
         else:
@@ -39,16 +36,9 @@ def isolate_api_output() -> Generator[None]:
 
 
 @pytest.fixture
-def mock_vsview_script(tmp_path: Path) -> Path:
-    """Create a mock __vsview__ module with a valid script __file__ attribute."""
-    script_path = tmp_path / "test_script.vpy"
-    script_path.touch()
-
-    mod = ModuleType("__vsview__")
-    mod.__file__ = str(script_path)
-    sys.modules["__vsview__"] = mod
-
-    return script_path
+def mock_vsview_script(vsview_context: Callable[..., Context]) -> Context:
+    """Install a fake __vsview__ module with an active Context."""
+    return vsview_context()
 
 
 # set_output: VapourSynth Core Registration (Standalone Mode)
@@ -164,7 +154,7 @@ def test_set_output_on_a_used_index_replaces_the_output(sample_video_clip: vs.Vi
 
 
 # set_output: VSView Runtime Metadata Registration
-def test_set_output_video_auto_variable_name(mock_vsview_script: Path) -> None:
+def test_set_output_video_auto_variable_name(mock_vsview_script: Context) -> None:
     test_video_var = core.std.BlankClip(format=vs.RGB24, width=64, height=64, length=10)
     set_output(test_video_var)
 
@@ -182,7 +172,7 @@ def test_set_output_video_auto_variable_name(mock_vsview_script: Path) -> None:
     [("Explicit Title", "Explicit Title"), (False, "Clip 0"), (True, "video_node"), (None, "video_node")],
 )
 def test_set_output_video_name_variants(
-    mock_vsview_script: Path, name_arg: str | bool | None, expected_name: str
+    mock_vsview_script: Context, name_arg: str | bool | None, expected_name: str
 ) -> None:
     video_node = core.std.BlankClip(format=vs.RGB24, width=64, height=64, length=10)
     set_output(video_node, name_arg)
@@ -192,7 +182,7 @@ def test_set_output_video_name_variants(
     assert meta.name == expected_name
 
 
-def test_set_output_video_positional_index_and_name(mock_vsview_script: Path) -> None:
+def test_set_output_video_positional_index_and_name(mock_vsview_script: Context) -> None:
     clip = core.std.BlankClip(format=vs.RGB24, width=64, height=64, length=10)
     set_output(clip, 2, "Second Clip")
 
@@ -201,7 +191,7 @@ def test_set_output_video_positional_index_and_name(mock_vsview_script: Path) ->
     assert meta.name == "Second Clip"
 
 
-def test_set_output_video_positional_name_only(mock_vsview_script: Path) -> None:
+def test_set_output_video_positional_name_only(mock_vsview_script: Context) -> None:
     clip = core.std.BlankClip(format=vs.RGB24, width=64, height=64, length=10)
     set_output(clip, "Positional Name Clip")
 
@@ -210,7 +200,7 @@ def test_set_output_video_positional_name_only(mock_vsview_script: Path) -> None
     assert meta.name == "Positional Name Clip"
 
 
-def test_set_output_video_framedurs_valid(mock_vsview_script: Path) -> None:
+def test_set_output_video_framedurs_valid(mock_vsview_script: Context) -> None:
     clip = core.std.BlankClip(format=vs.RGB24, width=64, height=64, length=3)
     durs = [0.04, Fraction(1, 25), 0.04]
     set_output(clip, framedurs=durs)
@@ -220,14 +210,14 @@ def test_set_output_video_framedurs_valid(mock_vsview_script: Path) -> None:
     assert meta.framedurs == (0.04, 0.04, 0.04)
 
 
-def test_set_output_video_framedurs_invalid_length_raises(mock_vsview_script: Path) -> None:
+def test_set_output_video_framedurs_invalid_length_raises(mock_vsview_script: Context) -> None:
     clip = core.std.BlankClip(format=vs.RGB24, width=64, height=64, length=5)
     with pytest.raises(CustomValueError, match=r"framedurs length must match number of frames"):
         set_output(clip, framedurs=[0.04, 0.04])
 
 
 @pytest.mark.parametrize("alpha_arg", [True, None])
-def test_set_output_video_alpha_prop(mock_vsview_script: Path, alpha_arg: bool | None) -> None:
+def test_set_output_video_alpha_prop(mock_vsview_script: Context, alpha_arg: bool | None) -> None:
     clip = core.std.BlankClip(format=vs.RGB24, width=64, height=64, length=5)
     set_output(clip, alpha=alpha_arg)
 
@@ -237,7 +227,7 @@ def test_set_output_video_alpha_prop(mock_vsview_script: Path, alpha_arg: bool |
 
 
 @pytest.mark.parametrize("hdr_arg", [True, False, None])
-def test_set_output_video_hdr_flag(mock_vsview_script: Path, hdr_arg: bool | None) -> None:
+def test_set_output_video_hdr_flag(mock_vsview_script: Context, hdr_arg: bool | None) -> None:
     clip = core.std.BlankClip(format=vs.RGB24, width=64, height=64, length=5)
     set_output(clip, hdr=hdr_arg)
 
@@ -246,7 +236,7 @@ def test_set_output_video_hdr_flag(mock_vsview_script: Path, hdr_arg: bool | Non
     assert meta.hdr is hdr_arg
 
 
-def test_set_output_video_custom_kwargs(mock_vsview_script: Path) -> None:
+def test_set_output_video_custom_kwargs(mock_vsview_script: Context) -> None:
     clip = core.std.BlankClip(format=vs.RGB24, width=64, height=64, length=5)
     set_output(clip, custom_param="alpha_blend", quality_score=98.5)
 
@@ -255,7 +245,7 @@ def test_set_output_video_custom_kwargs(mock_vsview_script: Path) -> None:
     assert meta.kwargs == {"custom_param": "alpha_blend", "quality_score": 98.5}
 
 
-def test_set_output_audio_metadata(mock_vsview_script: Path) -> None:
+def test_set_output_audio_metadata(mock_vsview_script: Context) -> None:
     audio_track = core.std.BlankAudio(length=1000)
     set_output(audio_track, "Background Music", downmix=True, sample_rate=48000)
 
@@ -266,7 +256,7 @@ def test_set_output_audio_metadata(mock_vsview_script: Path) -> None:
     assert meta.kwargs == {"sample_rate": 48000}
 
 
-def test_set_output_audio_auto_name_and_disabled_name(mock_vsview_script: Path) -> None:
+def test_set_output_audio_auto_name_and_disabled_name(mock_vsview_script: Context) -> None:
     my_speech_audio = core.std.BlankAudio(length=1000)
     set_output(my_speech_audio)
 
@@ -282,12 +272,12 @@ def test_set_output_audio_auto_name_and_disabled_name(mock_vsview_script: Path) 
     assert meta1.name == "Audio 1"
 
 
-def test_set_output_when_vsview_has_no_file_attribute() -> None:
+def test_set_output_when_vsview_has_no_context() -> None:
     mod = ModuleType("__vsview__")
     sys.modules["__vsview__"] = mod
 
     clip = core.std.BlankClip(format=vs.RGB24, width=64, height=64, length=5)
-    # Should not raise an error even though __file__ is absent
+    # Should not raise an error even though __vsview_context__ is absent
     set_output(clip)
 
     outputs = vs.get_outputs()
@@ -295,7 +285,7 @@ def test_set_output_when_vsview_has_no_file_attribute() -> None:
 
 
 # catch_output Decorator Tests
-def test_catch_output_bare_decorator_video(mock_vsview_script: Path) -> None:
+def test_catch_output_bare_decorator_video(mock_vsview_script: Context) -> None:
     @catch_output
     def generate_source_clip() -> vs.VideoNode:
         """Docstring preserved."""
@@ -316,7 +306,7 @@ def test_catch_output_bare_decorator_video(mock_vsview_script: Path) -> None:
     assert meta.name == "generate_source_clip"
 
 
-def test_catch_output_bare_decorator_audio(mock_vsview_script: Path) -> None:
+def test_catch_output_bare_decorator_audio(mock_vsview_script: Context) -> None:
     @catch_output
     def generate_theme_audio() -> vs.AudioNode:
         return core.std.BlankAudio(length=2000)
@@ -333,7 +323,7 @@ def test_catch_output_bare_decorator_audio(mock_vsview_script: Path) -> None:
     assert meta.name == "generate_theme_audio"
 
 
-def test_catch_output_parameterized(mock_vsview_script: Path) -> None:
+def test_catch_output_parameterized(mock_vsview_script: Context) -> None:
     @catch_output(
         index=3,
         name="Processed Master",
@@ -361,7 +351,7 @@ def test_catch_output_parameterized(mock_vsview_script: Path) -> None:
     assert meta.kwargs == {"filter_type": "bilinear"}
 
 
-def test_catch_output_with_disabled_name(mock_vsview_script: Path) -> None:
+def test_catch_output_with_disabled_name(mock_vsview_script: Context) -> None:
     @catch_output(name=False)
     def anon_clip() -> vs.VideoNode:
         return core.std.BlankClip(format=vs.RGB24, width=64, height=64, length=5)
@@ -372,7 +362,7 @@ def test_catch_output_with_disabled_name(mock_vsview_script: Path) -> None:
     assert meta.name == "Clip 0"
 
 
-def test_catch_output_audio_downmix(mock_vsview_script: Path) -> None:
+def test_catch_output_audio_downmix(mock_vsview_script: Context) -> None:
     @catch_output(downmix=False)
     def stereo_audio() -> vs.AudioNode:
         return core.std.BlankAudio(length=500)
@@ -383,7 +373,7 @@ def test_catch_output_audio_downmix(mock_vsview_script: Path) -> None:
     assert meta.downmix is False
 
 
-def test_catch_output_multiple_nodes_returned(mock_vsview_script: Path) -> None:
+def test_catch_output_multiple_nodes_returned(mock_vsview_script: Context) -> None:
     @catch_output(index=[1, 3])
     def dual_outputs() -> list[vs.VideoNode]:
         c1 = core.std.BlankClip(format=vs.RGB24, width=64, height=64, length=5)
@@ -401,7 +391,7 @@ def test_catch_output_multiple_nodes_returned(mock_vsview_script: Path) -> None:
 
 
 def test_catch_output_multiple_unnamed_functions_preserves_independent_names(
-    mock_vsview_script: Path,
+    mock_vsview_script: Context,
 ) -> None:
     @catch_output
     def source_stream() -> vs.VideoNode:
@@ -440,24 +430,23 @@ def test_catch_output_multiple_unnamed_functions_preserves_independent_names(
 def test_get_output_without_vsview_module_raises() -> None:
     with pytest.raises(
         CustomRuntimeError,
-        match=r"Output metadata is available only while running a script through VSView; "
-        r"the '__vsview__' module is unavailable\.",
+        match=r"no active VSView script context is available\.",
     ):
         get_output(0)
 
 
-def test_get_output_with_missing_file_raises() -> None:
+def test_get_output_with_missing_context_raises() -> None:
     mod = ModuleType("__vsview__")
     sys.modules["__vsview__"] = mod
 
     with pytest.raises(
         CustomRuntimeError,
-        match=r"Unable to identify the current VSView script because '__vsview__.__file__' is missing\.",
+        match=r"no active VSView script context is available\.",
     ):
         get_output(0)
 
 
-def test_get_output_non_existent_index_raises(mock_vsview_script: Path) -> None:
+def test_get_output_non_existent_index_raises(mock_vsview_script: Context) -> None:
     clip = core.std.BlankClip(format=vs.RGB24, width=64, height=64, length=5)
     set_output(clip, 0)
 
@@ -468,18 +457,17 @@ def test_get_output_non_existent_index_raises(mock_vsview_script: Path) -> None:
 def test_get_outputs_without_vsview_module_raises() -> None:
     with pytest.raises(
         CustomRuntimeError,
-        match=r"Output metadata is available only while running a script through VSView; "
-        r"the '__vsview__' module is unavailable\.",
+        match=r"no active VSView script context is available\.",
     ):
         get_outputs()
 
 
-def test_get_outputs_with_missing_file_raises() -> None:
+def test_get_outputs_with_missing_context_raises() -> None:
     mod = ModuleType("__vsview__")
     sys.modules["__vsview__"] = mod
 
     with pytest.raises(
         CustomRuntimeError,
-        match=r"Unable to identify the current VSView script because '__vsview__.__file__' is missing\.",
+        match=r"no active VSView script context is available\.",
     ):
         get_outputs()

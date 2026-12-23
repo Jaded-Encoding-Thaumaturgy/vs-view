@@ -15,7 +15,7 @@ import vapoursynth as vs
 from jetpytools import MISSING, CustomRuntimeError, CustomValueError, flatten, to_arr
 
 from ..app.outputs import AudioMetadata, VideoMetadata
-from ._helpers import output_metadata as _output_metadata
+from .info import Context
 
 type VideoNodeIterable = Iterable[vs.VideoNode | VideoNodeIterable]
 type AudioNodeIterable = Iterable[vs.AudioNode | AudioNodeIterable]
@@ -207,10 +207,9 @@ def set_output(
     while len(indices) < len(nodes):
         indices.append(indices[-1] + 1)  # ty: ignore[unsupported-operator]
 
-    script_module = sys.modules.get("__vsview__")
-    file = getattr(script_module, "__file__", None) if script_module else None
+    ctx = Context.get()
 
-    if file and framedurs:
+    if ctx is not None and framedurs:
         for n in nodes:
             if isinstance(n, vs.VideoNode) and len(framedurs) != n.num_frames:
                 raise CustomValueError("framedurs length must match number of frames", func)
@@ -229,7 +228,7 @@ def set_output(
             case _:
                 assert_never(n)
 
-        if not script_module:
+        if ctx is None:
             continue
 
         effective_name: str | None
@@ -242,19 +241,16 @@ def set_output(
             case str():
                 effective_name = name
 
-        if file:
-            if isinstance(n, vs.VideoNode):
-                _output_metadata[file][i] = VideoMetadata(  # ty: ignore[invalid-assignment]
-                    effective_name or f"{title} {i}",
-                    tuple(float(f) for f in (framedurs or [])),
-                    alpha is True or None,
-                    hdr,
-                    kwargs.copy(),
-                )
-            elif isinstance(n, vs.AudioNode):
-                _output_metadata[file][i] = AudioMetadata(  # ty: ignore[invalid-assignment]
-                    effective_name or f"{title} {i}", downmix, kwargs.copy()
-                )
+        if isinstance(n, vs.VideoNode):
+            ctx.output_metadata[i] = VideoMetadata(
+                effective_name or f"{title} {i}",
+                tuple(float(f) for f in (framedurs or [])),
+                alpha is True or None,
+                hdr,
+                kwargs.copy(),
+            )
+        elif isinstance(n, vs.AudioNode):
+            ctx.output_metadata[i] = AudioMetadata(effective_name or f"{title} {i}", downmix, kwargs.copy())
 
 
 @overload
@@ -365,18 +361,13 @@ def get_output(index: int = 0) -> VideoMetadata | AudioMetadata:
         CustomRuntimeError: The function is called outside a VSView script or its script file cannot be determined.
         KeyError: No output is registered at ``index``.
     """
-    if not (script_module := sys.modules.get("__vsview__")):
+    if (ctx := Context.get()) is None:
         raise CustomRuntimeError(
             "Output metadata is available only while running a script through VSView; "
-            "the '__vsview__' module is unavailable."
+            "no active VSView script context is available."
         )
 
-    if not (file := getattr(script_module, "__file__", None)):
-        raise CustomRuntimeError(
-            "Unable to identify the current VSView script because '__vsview__.__file__' is missing."
-        )
-
-    return _output_metadata[file][index]
+    return ctx.output_metadata[index]
 
 
 def get_outputs() -> frozendict[int, VideoMetadata | AudioMetadata]:
@@ -387,20 +378,15 @@ def get_outputs() -> frozendict[int, VideoMetadata | AudioMetadata]:
         An immutable mapping of output indices to their metadata.
 
     Raises:
-        CustomRuntimeError: The function is called outside a VSView script or its script file cannot be determined.
+        CustomRuntimeError: The function is called outside a VSView script.
     """
-    if not (script_module := sys.modules.get("__vsview__")):
+    if (ctx := Context.get()) is None:
         raise CustomRuntimeError(
             "Output metadata is available only while running a script through VSView; "
-            "the '__vsview__' module is unavailable."
+            "no active VSView script context is available."
         )
 
-    if not (file := getattr(script_module, "__file__", None)):
-        raise CustomRuntimeError(
-            "Unable to identify the current VSView script because '__vsview__.__file__' is missing."
-        )
-
-    return frozendict(_output_metadata[file])
+    return frozendict(ctx.output_metadata)
 
 
 def _resolve_var_name(obj: Any, *, frame_depth: int = 1) -> str | None:

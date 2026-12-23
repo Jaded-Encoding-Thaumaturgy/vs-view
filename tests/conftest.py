@@ -554,6 +554,7 @@ def vsview_context(monkeypatch: pytest.MonkeyPatch) -> Callable[..., Context]:
             on_workspace_destroy=lambda *_, **__: None,
             on_unload=lambda *_, **__: None,
             add_script_scene=lambda _: None,
+            output_metadata={},
         )._replace(**fields)
         mod = ModuleType("__vsview__")
         setattr(mod, "__vsview_context__", ctx)

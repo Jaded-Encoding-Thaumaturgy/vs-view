@@ -17,7 +17,6 @@ from PySide6.QtWidgets import QFileDialog, QWidget
 from vapoursynth import VideoNode
 from vsengine.futures import UnifiedFuture
 
-from ...api._helpers import output_metadata
 from ...assets import IconName
 from ...types import PathLike, Time
 from ...vsenv import run_in_loop
@@ -106,7 +105,6 @@ class BaseGenericFileWorkspace[PathLikeT: PathLike](LoaderWorkspace[PathLikeT]):
         if hasattr(self, "content"):
             if (path := self.current_file_path) is not None:
                 SettingsManager.save_local(path, self.local_settings)
-                output_metadata.pop(str(path), None)
             del self.content
 
         super().on_teardown_finished()
@@ -199,11 +197,6 @@ class BaseGenericFileWorkspace[PathLikeT: PathLike](LoaderWorkspace[PathLikeT]):
 
         if not PluginManager.load_failed:
             self.plugin_controller.populate_local_settings()
-
-    @requires_content(return_fallback=dict[int, Any])
-    @override
-    def get_output_metadata(self) -> dict[int, Any]:
-        return output_metadata.get(str(self.content), {})
 
     @override
     def on_content_loaded(self) -> None:

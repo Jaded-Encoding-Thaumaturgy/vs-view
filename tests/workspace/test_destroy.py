@@ -9,8 +9,8 @@ from PySide6.QtWidgets import QWidget
 from pytestqt.qtbot import QtBot
 
 from tests.scripts import blank_clip_script, script_source
-from vsview.api._helpers import output_metadata
 from vsview.api.info import Context, register_on_workspace_destroy
+from vsview.app.outputs import VideoMetadata
 from vsview.app.plugins.exceptions import BlockerRefusedError
 from vsview.app.utils import Disposable
 from vsview.app.workspace.base import BaseWorkspace
@@ -185,15 +185,15 @@ def test_quick_script_workspace_delete_later_cleans_caches(
 
     filename = workspace.filename
     linecache.cache[filename] = (100, None, ["line1\n", "line2\n"], filename)
-    output_metadata[filename] = {0: "test_output_meta"}
+    workspace._output_metadata[0] = VideoMetadata("test_output_meta")
 
     assert filename in linecache.cache
-    assert filename in output_metadata
+    assert workspace.get_output_metadata()
 
     workspace.deleteLater()
 
     assert filename not in linecache.cache
-    assert filename not in output_metadata
+    assert workspace.get_output_metadata() == {}
 
 
 @pytest.mark.vpy("no-core")

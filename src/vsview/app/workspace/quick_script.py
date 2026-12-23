@@ -24,7 +24,6 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QDockWidget, QFileDialog, QHBoxLayout, QPlainTextEdit, QTextEdit, QVBoxLayout, QWidget
 from vsengine.futures import UnifiedFuture
 
-from ...api._helpers import output_metadata
 from ...assets import IconName
 from ...vsenv import run_in_background, run_in_loop
 from ..icon import IconReloadMixin
@@ -442,7 +441,6 @@ class QuickScriptWorkspace(VSEngineWorkspace[CodeContent]):
     @override
     def on_teardown_finished(self) -> None:
         linecache.cache.pop(self.filename, None)
-        output_metadata.pop(self.filename, None)
         super().on_teardown_finished()
 
     @property
@@ -454,10 +452,6 @@ class QuickScriptWorkspace(VSEngineWorkspace[CodeContent]):
     @override
     def _script_kwargs(self) -> dict[str, Any]:
         return {"filename": self.filename}
-
-    @override
-    def get_output_metadata(self) -> dict[int, str]:
-        return output_metadata.get(self.content.filename, {})
 
     @override
     def loader(self) -> None:
@@ -473,7 +467,6 @@ class QuickScriptWorkspace(VSEngineWorkspace[CodeContent]):
 
     @override
     def reload_content(self) -> UnifiedFuture[LoadResult]:
-        output_metadata.pop(self.filename, None)
         self.content = CodeContent(self.code_dock.editor.toPlainText(), self.filename)
 
         # Nothing is loaded yet, or the last run failed, so there is nothing to reload.

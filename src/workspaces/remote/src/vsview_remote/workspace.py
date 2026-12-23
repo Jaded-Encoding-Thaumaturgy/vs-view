@@ -61,7 +61,6 @@ class RemoteWorkspace(PythonScriptWorkspace, PluginWorkspace[GlobalSettings, Non
         self._client_config: ConnectionConfig | None = None
         self._client_lock = threading.RLock()
         self._config: ConnectionConfig | None = None
-        self._output_metadata = dict[int, VideoMetadata]()
         self._session_secrets = SessionSecrets(self.secrets, self._on_secrets_error)
         self.dialog = RemoteConnectionDialog(self, self.settings, self._session_secrets)
 
@@ -141,10 +140,6 @@ class RemoteWorkspace(PythonScriptWorkspace, PluginWorkspace[GlobalSettings, Non
         return super()._release_content()
 
     @override
-    def get_output_metadata(self) -> dict[int, VideoMetadata]:
-        return self._output_metadata
-
-    @override
     def loader(self) -> None:
         if not self.content.exists():
             msg = f"File not found: {self.content}"
@@ -169,7 +164,8 @@ class RemoteWorkspace(PythonScriptWorkspace, PluginWorkspace[GlobalSettings, Non
             ).items():
                 clip.set_output(idx)
 
-            self._output_metadata = {item.index: VideoMetadata(item.name) for item in output_items if item.name}
+            self._output_metadata.clear()
+            self._output_metadata.update({item.index: VideoMetadata(item.name) for item in output_items if item.name})
         except (RemoteExecutionError, UnsupportedFormatError) as err:
             self.statusLoadingErrored.emit("Script error")
             show_error(

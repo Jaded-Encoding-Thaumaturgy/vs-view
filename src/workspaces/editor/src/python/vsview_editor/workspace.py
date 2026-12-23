@@ -38,7 +38,6 @@ from vsview.api import (
     run_in_background,
     run_in_loop,
 )
-from vsview.api._helpers import output_metadata
 from vsview.api.workspace import PluginWorkspace
 from vsview.app.plugins.manager import PluginManager
 from vsview.app.settings import SettingsManager
@@ -826,7 +825,6 @@ class EditorWorkspace(
     def on_teardown_finished(self) -> None:
         self.code_dock.deleteLater()
         linecache.cache.pop(self.content.filename, None)
-        output_metadata.pop(self.content.filename, None)
         super().on_teardown_finished()
 
     @property
@@ -901,10 +899,6 @@ class EditorWorkspace(
                     return False
 
         return True
-
-    @override
-    def get_output_metadata(self) -> dict[int, str]:
-        return output_metadata.get(self.content.filename, {})
 
     @override
     def loader(self) -> None:
@@ -992,13 +986,11 @@ class EditorWorkspace(
 
     def _replace_content(self, code: str) -> None:
         linecache.cache.pop(self.content.filename, None)
-        output_metadata.pop(self.content.filename, None)
         self.content = ContentPath(code, self.content.filename)
 
     @Slot(object)
     def _on_main_file_changed(self, new_path: Path | None) -> None:
         linecache.cache.pop(self.content.filename, None)
-        output_names = output_metadata.pop(self.content.filename, None)
         if new_path:
             code = self.code_dock.editor.bridge.main_content
             if is_file := new_path.is_file():
@@ -1023,9 +1015,6 @@ class EditorWorkspace(
                 self.code_dock.editor.bridge.main_content,
                 f"<vsview editor {uuid4().hex[:4]}>",
             )
-
-        if self._has_run and output_names is not None:
-            output_metadata[self.content.filename] = output_names
 
         self._restore_dock_sizes()
 

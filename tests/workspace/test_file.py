@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import linecache
 import os
-from collections.abc import Callable, Generator
+from collections.abc import Callable
 from importlib.util import find_spec
 from pathlib import Path
 from typing import Any, override
@@ -18,8 +18,6 @@ from pytestqt.qtbot import QtBot
 
 from tests.scripts import blank_clip_script, script_source
 from vsview.api import WidgetPluginBase
-from vsview.api._helpers import OutputMetadata
-from vsview.app.outputs import VideoMetadata
 from vsview.app.outputs.video import VideoOutput
 from vsview.app.plugins.api import PluginAPI
 from vsview.app.plugins.manager import PluginManager
@@ -33,8 +31,6 @@ from vsview.vsenv.loop import QtEventLoop
 
 pytestmark = [pytest.mark.unit, pytest.mark.qt, pytest.mark.vpy("no-core")]
 
-output_metadata = OutputMetadata(dict)
-
 
 @pytest.fixture
 def video_workspace(
@@ -42,13 +38,8 @@ def video_workspace(
     qtbot: QtBot,
     init_plugin_manager: PluginManager,
     monkeypatch: pytest.MonkeyPatch,
-) -> Generator[VideoFileWorkspace]:
-    class TestVideoFileWorkspace(VideoFileWorkspace):
-        @override
-        def get_output_metadata(self) -> dict[int, Any]:
-            return output_metadata.get(str(self.content), {})
-
-    ws = TestVideoFileWorkspace()
+) -> VideoFileWorkspace:
+    ws = VideoFileWorkspace()
     qtbot.addWidget(ws)
 
     # Always ensure cachemode=BestSource.CacheMode.NEVER is used by BestSource in tests
@@ -63,10 +54,7 @@ def video_workspace(
 
         monkeypatch.setattr(BestSource, "__init__", _safe_init)
 
-    try:
-        yield ws
-    finally:
-        output_metadata.clear()
+    return ws
 
 
 @pytest.fixture
@@ -74,19 +62,10 @@ def python_workspace(
     qt_event_loop: QtEventLoop,
     qtbot: QtBot,
     init_plugin_manager: PluginManager,
-) -> Generator[PythonScriptWorkspace]:
-    class TestPythonScriptWorkspace(PythonScriptWorkspace):
-        @override
-        def get_output_metadata(self) -> dict[int, Any]:
-            return output_metadata.get(str(self.content), {})
-
-    ws = TestPythonScriptWorkspace()
+) -> PythonScriptWorkspace:
+    ws = PythonScriptWorkspace()
     qtbot.addWidget(ws)
-
-    try:
-        yield ws
-    finally:
-        output_metadata.clear()
+    return ws
 
 
 @pytest.fixture
@@ -94,19 +73,10 @@ def quick_script_workspace(
     qt_event_loop: QtEventLoop,
     qtbot: QtBot,
     init_plugin_manager: PluginManager,
-) -> Generator[QuickScriptWorkspace]:
-    class TestQuickScriptWorkspace(QuickScriptWorkspace):
-        @override
-        def get_output_metadata(self) -> dict[int, Any]:
-            return output_metadata.get(str(self.content), {})
-
-    ws = TestQuickScriptWorkspace()
+) -> QuickScriptWorkspace:
+    ws = QuickScriptWorkspace()
     qtbot.addWidget(ws)
-
-    try:
-        yield ws
-    finally:
-        output_metadata.clear()
+    return ws
 
 
 # Test requires_content Decorator
@@ -196,20 +166,8 @@ def test_workspace_titles_and_button_labels(
     assert python_workspace.error_load_btn.text() == "Load Script"
 
 
-def test_output_metadata_tracking(video_workspace: VideoFileWorkspace, tmp_path: Path) -> None:
-    ws = video_workspace
-
-    # No content -> error
-    with pytest.raises(AttributeError, match="object has no attribute 'content'"):
-        assert ws.get_output_metadata() == {}
-
-    # With content -> returns associated metadata from registry
-    test_file = tmp_path / "metadata_sample.mp4"
-    ws.content = test_file
-
-    expected_meta = {0: VideoMetadata(name="Sample Output")}
-    output_metadata[str(test_file)] = expected_meta
-    assert ws.get_output_metadata() == expected_meta
+def test_output_metadata_default_empty(video_workspace: VideoFileWorkspace) -> None:
+    assert video_workspace.get_output_metadata() == {}
 
 
 def test_local_settings_lifecycle_and_autosave(video_workspace: VideoFileWorkspace, tmp_path: Path) -> None:

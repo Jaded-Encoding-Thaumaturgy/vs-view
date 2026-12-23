@@ -34,7 +34,6 @@ from vsengine.loops import Cancelled
 from vsengine.policy import ManagedEnvironment
 from vsengine.vpy import ExecutionError, Script, load_code, load_script
 
-from ...api._helpers import output_metadata
 from ...api.info import Context
 from ...api.scening import ScriptScene
 from ...env import getenv_bool
@@ -43,7 +42,7 @@ from ...vsenv import run_in_background, run_in_loop, unset_environment
 from ...vsenv.loop import TaskInfo
 from ..cache.job import JobState
 from ..garbage import collect_garbage
-from ..outputs import AudioOutput, OutputsManager, VideoOutput
+from ..outputs import AudioMetadata, AudioOutput, OutputsManager, VideoMetadata, VideoOutput
 from ..plugins._controller import PluginWorkspaceController
 from ..plugins.api import WidgetPluginBase
 from ..settings import ActionID, SettingsManager, ShortcutManager
@@ -376,9 +375,6 @@ class LoaderWorkspace[T](BaseWorkspace):
                         pending_futures.append(result)
                     elif isinstance(result, Iterable) and not isinstance(result, (str, bytes, enum.Flag)):
                         pending_futures.extend(item for item in result if isinstance(item, Future))
-
-        if content := getattr(self, "content", None):
-            output_metadata.pop(str(content), None)
 
         self.outputs_manager.clear()
 
@@ -1313,6 +1309,7 @@ class VSEngineWorkspace[T](LoaderWorkspace[T]):
         self.vsargs = dict[str, Any]()
         self.persistent_state = State()
         self.script_scenes = dict[str, ScriptScene]()
+        self._output_metadata = dict[int, VideoMetadata | AudioMetadata]()
 
     @property
     def _script_content(self) -> Any:
@@ -1338,13 +1335,19 @@ class VSEngineWorkspace[T](LoaderWorkspace[T]):
         super().on_teardown_finished()
         self.persistent_state.clear()
         self.persistent_state = State()
+        self._output_metadata.clear()
+
+    @override
+    def get_output_metadata(self) -> dict[int, VideoMetadata | AudioMetadata]:
+        return self._output_metadata
 
     @override
     def loader(self) -> None:
         from ...app.error import show_error
 
-        # A new mapping per run, so a reload drops the scenes of the previous run.
+        # New mappings per run, so a reload drops the scenes and metadata of the previous run.
         self.script_scenes = scenes = dict[str, ScriptScene]()
+        self._output_metadata = output_meta = dict[int, VideoMetadata | AudioMetadata]()
 
         def add_script_scene(scene: ScriptScene) -> None:
             if scene.name in scenes:
@@ -1363,6 +1366,7 @@ class VSEngineWorkspace[T](LoaderWorkspace[T]):
             on_workspace_destroy=self.register_on_destroy,
             on_unload=self.register_on_unload,
             add_script_scene=add_script_scene,
+            output_metadata=output_meta,
         )
 
         module = ModuleType("__vsview__")
