@@ -461,6 +461,28 @@ def to_thread_scoped[**P, R](
     return get_qt_loop().to_thread_scoped(owner, name, wrapper)
 
 
+def to_thread_in_lane[**P, R](
+    lane: TaskLane,
+    owner: object,
+    name: str,
+    func: Callable[P, R],
+    *args: P.args,
+    **kwargs: P.kwargs,
+) -> UnifiedFuture[R]:
+    """
+    Run func in a specific `TaskLane` pool with a custom thread name and owner for scoped waits.
+
+    This preserves the currently running VapourSynth environment (if any).
+    """
+
+    @wraps(func)
+    @vsengine.keep_environment
+    def wrapper() -> R:
+        return func(*args, **kwargs)
+
+    return get_qt_loop().to_thread_in_lane(lane, owner, name, wrapper)
+
+
 def wait_for_threads(owner: object, timeout_ms: int = 500, *, names: Sequence[str] | None = None) -> int:
     """
     Wait for the background tasks started with `owner` to finish.

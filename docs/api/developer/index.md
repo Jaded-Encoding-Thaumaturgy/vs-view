@@ -102,12 +102,17 @@ Most of these symbols are re-exported through the top-level `vsview.api` module 
         members:
            - hookimpl
            - Packer
+           - TaskLane
+           - assert_main_thread
+           - assert_not_main_thread
+           - is_main_thread
            - run_in_background
            - run_in_loop
            - from_thread
            - to_thread
            - to_thread_named
            - to_thread_scoped
+           - to_thread_in_lane
            - wait_for_threads
            - IconName
            - IconReloadMixin
