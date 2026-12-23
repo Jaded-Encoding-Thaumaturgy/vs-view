@@ -16,9 +16,8 @@ import pluggy
 from jetpytools import Singleton, inject_self
 from pydantic import BaseModel
 from vapoursynth import AudioNode, VideoNode
-from vsengine.loops import EventLoop, get_loop
 
-from ...vsenv import run_in_background
+from ...vsenv import from_thread, run_in_background
 from .. import tools
 from . import specs
 from .entrypoints import load_entrypoints
@@ -33,17 +32,18 @@ logger = getLogger(__name__)
 
 class Notifier:
     def __init__(self) -> None:
-        self._callbacks = list[tuple[weakref.WeakMethod[Callable[[], Any]] | Callable[[], Any], EventLoop]]()
+        self._callbacks = list[weakref.WeakMethod[Callable[[], Any]] | Callable[[], Any]]()
         self._ready = False
         self._lock = Lock()
 
     def register(self, callback: Callable[[], Any]) -> None:
         with self._lock:
-            if self._ready:
-                get_loop().from_thread(callback)
-                return
+            ready = self._ready
+            if not ready:
+                self._callbacks.append(weakref.WeakMethod(callback) if ismethod(callback) else callback)
 
-            self._callbacks.append((weakref.WeakMethod(callback) if ismethod(callback) else callback, get_loop()))
+        if ready:
+            from_thread(callback)
 
     def notify(self) -> None:
         with self._lock:
@@ -54,9 +54,9 @@ class Notifier:
             current_callbacks = self._callbacks[:]
             self._callbacks.clear()
 
-        for ref, loop in current_callbacks:
+        for ref in current_callbacks:
             if (cb := ref() if isinstance(ref, weakref.WeakMethod) else ref) is not None:
-                loop.from_thread(cb)
+                from_thread(cb)
 
 
 def ensure_loaded[T: PluginManager, **P, R](
