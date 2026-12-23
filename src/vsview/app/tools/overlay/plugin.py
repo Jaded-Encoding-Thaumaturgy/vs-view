@@ -11,6 +11,7 @@ from jetpytools import clamp, fallback
 from PySide6.QtCore import QPoint, QRect, QSignalBlocker, QSize, QTimer, Slot
 from PySide6.QtGui import QColor, QCursor, QImage, QPixmap
 from PySide6.QtWidgets import QButtonGroup, QComboBox, QHBoxLayout, QToolTip, QVBoxLayout, QWidget
+from shiboken6 import Shiboken
 from vsengine import UnifiedFuture
 
 from vsview.api import (
@@ -19,6 +20,7 @@ from vsview.api import (
     IconName,
     IconReloadMixin,
     NoCurrentViewError,
+    NoEnvironmentError,
     PluginAPI,
     VideoOutputProxy,
     WidgetPluginBase,
@@ -75,9 +77,8 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
 
         self.layers = list[OverlayLayer]()
         self._color_gen = ColorGenerator()
-        self._packed = dict[VideoOutputProxy, vs.VideoNode]()
+        self._packed = dict[VideoOutputProxy, vs.VideoNode | None]()
         self._layer_counter = 0
-        self._pending_frame: int | None = None
         self._pending_tasks = set[UnifiedFuture[QImage | None]]()
         self._hdr_active = False
         self._rows = dict[int, LayerRow]()
@@ -179,11 +180,7 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         current = self.api.current_voutput
 
         for saved in self.saved_layers:
-            source = next((v for v in voutputs if v.vs_index == saved.vs_index), None)
-            if source is None:
-                source = current
-            if source is None:
-                continue
+            source = next((v for v in voutputs if v.vs_index == saved.vs_index), current)
             rect = QRect(*saved.rect) if saved.rect is not None else QRect()
             color = QColor(saved.color) if saved.color else None
             self._add_layer(
@@ -233,7 +230,7 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
 
     @override
     def on_current_frame_changed(self, n: int) -> None:
-        self._schedule_render(n)
+        self._render_frame(n)
 
     @override
     def on_view_rect_selection_changed(self, group: str, rect: QRect) -> None:
@@ -263,7 +260,7 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         for layer in self.layers:
             self._push_rect(view, layer)
         self._update_editable(view)
-        self._schedule_render(self.api.current_frame)
+        self._render_frame(self.api.current_frame)
 
     def _on_rect_changed(self, group: str, rect: QRect, persist: bool) -> None:
         if (layer := self._layer_by_group(group)) is None:
@@ -279,7 +276,7 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
                 self._push_rect(self.api.current_view, layer)
             self._push_overlay_now(layer)
             if layer.image is None:
-                self._schedule_render(self.api.current_frame)
+                self._render_frame(self.api.current_frame)
         if persist:
             self._persist_layers()
 
@@ -311,16 +308,17 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         if layer.image is None or layer.rect.isEmpty() or not self.enable_btn.isChecked() or not self._is_shown:
             return
         z_order = next((i for i, item in enumerate(self.layers) if item is layer), 0)
-        self.api.current_view.set_overlay_layer(
-            self,
-            layer.id,
-            layer.image,
-            layer.rect,
-            layer.opacity,
-            layer.blend_mode.composition_mode,
-            layer.group,
-            z_order=z_order,
-        )
+        with suppress(NoCurrentViewError):
+            self.api.current_view.set_overlay_layer(
+                self,
+                layer.id,
+                layer.image,
+                layer.rect,
+                layer.opacity,
+                layer.blend_mode.composition_mode,
+                layer.group,
+                z_order=z_order,
+            )
 
     def _remove_overlay_now(self, layer: OverlayLayer) -> None:
         for view in self.api.views:
@@ -343,20 +341,8 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
 
     # Frame pipeline
     @run_in_loop(return_future=False)
-    def _schedule_render(self, n: int) -> None:
-        if not self.enable_btn.isChecked() or self._hdr_active or not self._is_shown:
-            return
-        already_scheduled = self._pending_frame is not None
-        self._pending_frame = n
-        if not already_scheduled:
-            QTimer.singleShot(0, self._render_pending)
-
-    def _render_pending(self) -> None:
-        if (n := self._pending_frame) is None:
-            return
-        self._pending_frame = None
-
-        if not self._is_shown:
+    def _render_frame(self, n: int) -> None:
+        if not Shiboken.isValid(self) or not self.enable_btn.isChecked() or self._hdr_active or not self._is_shown:
             return
 
         def on_success(layer: OverlayLayer, frame: vs.VideoFrame) -> QImage:
@@ -373,10 +359,15 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
             )
 
         def on_rendered(layer: OverlayLayer, gen: int, image: QImage | None) -> None:
-            if gen != layer.request_gen or not any(current is layer for current in self.layers):
+            if (
+                not Shiboken.isValid(self)
+                or gen != layer.request_gen
+                or not any(current is layer for current in self.layers)
+            ):
                 return
             layer.pending = False
             if image is None:
+                layer.image = None
                 self._remove_overlay_now(layer)
             else:
                 layer.image = QPixmap.fromImage(image)
@@ -387,24 +378,31 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
             # Nothing to draw until the user draws the layer's region
             if layer.rect.isEmpty():
                 continue
-            if (packed := self._packed_source(layer.source)) is None:
+            if (packed := self._packed_source(layer.source)) is None or not (0 <= n < packed.num_frames):
+                layer.request_gen += 1
+                layer.pending = False
+                layer.image = None
                 self._remove_overlay_now(layer)
                 continue
 
             layer.request_gen += 1
             gen = layer.request_gen
             layer.pending = True
-            self._push_overlay_now(layer)
 
             success = partial(on_success, layer)
             error = partial(on_error, layer)
             render = partial(on_rendered, layer, gen)
 
-            with self.api.vs_context():
-                fetched = vsengine.video.frame(packed, n).then(success, error)
-                fetched.map(render, on_loop=True)
-                self._pending_tasks.add(fetched)
-                fetched.add_done_callback(lambda _, f=fetched: self._pending_tasks.discard(f))
+            try:
+                with self.api.vs_context():
+                    fetched = vsengine.video.frame(packed, n).then(success, error).catch(error)
+            except NoEnvironmentError:
+                layer.pending = False
+                continue
+
+            fetched.map(render, on_loop=True)
+            self._pending_tasks.add(fetched)
+            fetched.add_loop_callback(lambda _, f=fetched: self._pending_tasks.discard(f))
 
         self._sync_pending_ui()
 
@@ -412,19 +410,22 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         if voutput in self._packed:
             return self._packed[voutput]
 
-        with self.api.vs_context():
-            try:
+        try:
+            with self.api.vs_context():
                 packed = voutput.packer_sdr.pack_clip(voutput.vs_output.clip, voutput.vs_output.alpha)
-            except Exception:  # ruff: ignore[catch-exception-or-base-exception]
-                self.api.notify(
-                    f"Failed to pack output {voutput.vs_name} for overlay",
-                    "error",
-                    "Overlay",
-                    exc_info=True,
-                )
-                return None
-            self._packed[voutput] = packed
+        except NoEnvironmentError:
+            return None
+        except Exception:  # ruff: ignore[catch-exception-or-base-exception]
+            self.api.notify(
+                f"Failed to pack output {voutput.vs_name} for overlay",
+                "error",
+                "Overlay",
+                exc_info=True,
+            )
+            self._packed[voutput] = None
+            return None
 
+        self._packed[voutput] = packed
         return packed
 
     # Layer management
@@ -499,7 +500,6 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         self._pending_tasks.clear()
         self._debounce_timer.stop()
         self._progress_timer.stop()
-        self._pending_frame = None
         self.layers.clear()
         self._packed.clear()
         with suppress(NoCurrentViewError):
@@ -675,7 +675,7 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
 
         self.edit_btn.setChecked(True)
         self._push_rect(self.api.current_view, layer)
-        self._schedule_render(self.api.current_frame)
+        self._render_frame(self.api.current_frame)
         self._show_draw_hint()
 
     @Slot(bool)
@@ -700,7 +700,7 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         layer.request_gen += 1
         self._remove_overlay_now(layer)
         self._persist_layers()
-        self._schedule_render(self.api.current_frame)
+        self._render_frame(self.api.current_frame)
 
     @Slot(int, int)
     def _on_blend_mode_changed(self, layer_id: int, index: int) -> None:

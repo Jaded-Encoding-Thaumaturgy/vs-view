@@ -669,3 +669,51 @@ def test_hiding_and_layer_removal_clear_all_tabs(
     assert not tab0_view.testing.has_rect_selections(plugin)
     assert not tab1_view.testing.has_overlay_layers(plugin)
     assert not tab1_view.testing.has_rect_selections(plugin)
+
+
+def test_shorter_overlay_clip_hides_cleanly_out_of_bounds_without_errors(
+    qtbot: QtBot,
+    plugin_controller: HarnessPluginController,
+    create_test_video_output: Callable[[int], VideoOutput],
+) -> None:
+    assert plugin_controller.env is not None
+    with plugin_controller.env.use():
+        short = create_test_video_output(10)
+        short.vs_index = 2
+        short.vs_name = "Short Clip"
+    plugin_controller.set_current_voutput(short, tab_index=2)
+    plugin_controller.set_current_voutput(plugin_controller.voutputs[1], tab_index=0)
+
+    notifications = list[Any]()
+    plugin_controller.notificationRequested.connect(notifications.append)
+
+    plugin = plugin_controller.create_plugin(OverlayPlugin)
+    plugin.show()
+    view_proxy = plugin_controller.current_view_proxy
+
+    _enable(plugin)
+    layer = plugin.layers[0]
+    group = layer.group
+    combo = _row(plugin, 0).source_combo
+    short_idx = combo.findData(2)
+    assert short_idx >= 0
+    combo.setCurrentIndex(short_idx)
+
+    view_proxy.add_rect_selection(
+        plugin, QRect(0, 0, 32, 32), group=group, rect_id=layer.id, editable=True, finished=True, from_user=True
+    )
+    qtbot.waitUntil(lambda: layer.id in view_proxy.testing.overlay_layers(plugin, group), timeout=2000)
+
+    # Seek beyond the shorter overlay clip's length: hides cleanly with no error notification
+    plugin_controller.set_current_frame(20)
+    assert view_proxy.testing.overlay_layers(plugin, group) == {}
+    assert notifications == []
+
+    # Tweaking opacity while out of bounds must not resurrect the stale frame
+    _row(plugin, 0).opacity_slider.setValue(50)
+    assert view_proxy.testing.overlay_layers(plugin, group) == {}
+
+    # Seeking back in bounds renders the overlay again
+    plugin_controller.set_current_frame(5)
+    qtbot.waitUntil(lambda: layer.id in view_proxy.testing.overlay_layers(plugin, group), timeout=2000)
+    assert notifications == []
