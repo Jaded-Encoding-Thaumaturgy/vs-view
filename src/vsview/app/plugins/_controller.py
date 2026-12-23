@@ -660,18 +660,23 @@ def _controller_factory() -> tuple[
     Callable[[PluginAPI], None],
 ]:
     # In-process private mapping: PluginAPI -> PluginWorkspaceController
+    lock = Lock()
     controllers: WeakKeyDictionary[PluginAPI, weakref.ReferenceType[PluginWorkspaceController]] = WeakKeyDictionary()
 
     def get_controller(api: PluginAPI) -> PluginWorkspaceController:
-        if (ref_ctrl := controllers.get(api)) and (ctrl := ref_ctrl()):
+        with lock:
+            ref_ctrl = controllers.get(api)
+        if ref_ctrl and (ctrl := ref_ctrl()):
             return ctrl
         raise RuntimeError("Workspace controller is no longer alive or API is unassociated.")
 
     def register_controller(api: PluginAPI, controller: PluginWorkspaceController) -> None:
-        controllers[api] = weakref.ref(controller)
+        with lock:
+            controllers[api] = weakref.ref(controller)
 
     def unregister_controller(api: PluginAPI) -> None:
-        controllers.pop(api, None)
+        with lock:
+            controllers.pop(api, None)
 
     return get_controller, register_controller, unregister_controller
 
