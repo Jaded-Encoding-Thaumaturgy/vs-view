@@ -172,7 +172,7 @@ class BaseWorkspace(QMainWindow):
         pending = self._release_content()
 
         if not strict:
-            return self._dispose_environment(after=pending)
+            return self._dispose_environment(after=pending, timeout=timeout)
 
         if pending:
             futs = wait(pending, timeout=timeout)
@@ -232,7 +232,9 @@ class BaseWorkspace(QMainWindow):
         """
         return ()
 
-    def _dispose_environment(self, after: Sequence[Future[Any]] = ()) -> UnifiedFuture[None]:
+    def _dispose_environment(
+        self, after: Sequence[Future[Any]] = (), *, timeout: float | None = None
+    ) -> UnifiedFuture[None]:
         """
         Dispose the environment, or only once every task in `after` has ended.
 
@@ -248,14 +250,20 @@ class BaseWorkspace(QMainWindow):
                 return UnifiedFuture.resolve(None)
 
             def wait_disposals() -> None:
-                wait(pending_disposals)
+                wait(pending_disposals, timeout=timeout)
 
             return self.loop.to_thread_named("ReleaseEnvironment", wait_disposals)
 
         wait_targets = [*after, *pending_disposals]
 
         def dispose() -> None:
-            wait(wait_targets)
+            if wait_targets:
+                futs = wait(wait_targets, timeout=timeout)
+                if futs.not_done:
+                    logger.warning(
+                        "Timed out waiting for %d release future(s) before disposing the environment",
+                        len(futs.not_done),
+                    )
             self._before_disposal(target.environment if not isinstance(target, ManagedEnvironment) else target)
             clear_environment(target)
 
