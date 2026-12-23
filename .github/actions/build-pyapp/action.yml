@@ -28,7 +28,7 @@ runs:
         enable-cache: false
 
     - name: Set up Vite+
-      uses: voidzero-dev/setup-vp@12ac3887d08942687c0a9b09c59b320aacd7bf11 # v1.22.1
+      uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
       with:
         node-version: 26
         cache: true
@@ -38,7 +38,7 @@ runs:
       run: uv sync --locked
 
     - name: Set up Rust
-      uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+      uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
       with:
         target: ${{ inputs.rust-target }}
         rust-src-dir: submodules/pyapp
