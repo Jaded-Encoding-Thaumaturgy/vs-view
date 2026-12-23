@@ -25,7 +25,7 @@ from vsview.app.settings import SettingsManager
 from vsview.app.utils import QObjectSet, has_overriding_method
 from vsview.app.views import NotificationSeverity
 from vsview.types import Frame, Time
-from vsview.vsenv.loop import run_in_loop
+from vsview.vsenv.loop import assert_main_thread, run_in_loop
 
 from ._interface import _PluginKeyRegistry, _PluginLike, _PluginSettingsStore, _SettingsProxy, _ViewportCursorReset
 from .contracts import AudioOutputProxy, VideoOutputProxy
@@ -250,6 +250,7 @@ class PluginWorkspaceController(QObject):
 
     # Lifecycle & Plugin Orchestration
     def init_plugin(self, plugin: WidgetPluginBase[Any, Any], refresh: bool = False) -> None:
+        assert_main_thread("PluginWorkspaceController.init_plugin")
         if not self._is_truly_visible(plugin):
             if refresh:
                 self.__missed_refresh.add(plugin)
@@ -306,16 +307,19 @@ class PluginWorkspaceController(QObject):
                     subscriber_set.add(plugin)
 
     def on_workspace_loaded(self) -> None:
+        assert_main_thread("PluginWorkspaceController.on_workspace_loaded")
         for plugin in self.__workspace.plugins:
             with self._isolated("on_workspace_loaded", plugin.identifier):
                 plugin.on_workspace_loaded()
 
     def on_workspace_destroy(self) -> None:
+        assert_main_thread("PluginWorkspaceController.on_workspace_destroy")
         for plugin in self.__workspace.plugins:
             with self._isolated("on_workspace_destroy", plugin.identifier):
                 plugin.on_workspace_destroy()
 
     def on_workspace_shown(self) -> None:
+        assert_main_thread("PluginWorkspaceController.on_workspace_shown")
         for plugin in list(self.__missed_while_hidden):
             self.init_plugin(plugin)
 
@@ -393,6 +397,7 @@ class PluginWorkspaceController(QObject):
         self.__cursor_reset.reset()
 
     def on_current_voutput_changed(self, refresh: bool = False) -> None:
+        assert_main_thread("PluginWorkspaceController.on_current_voutput_changed")
         for plugin in self.__workspace.plugins:
             self.init_plugin(plugin, refresh)
 
@@ -426,22 +431,22 @@ class PluginWorkspaceController(QObject):
                         with self.__workspace.env.use(), view.outputs[view.current_tab].get_frame(n) as frame:
                             view.on_current_frame_changed(n, frame)
 
-    @run_in_loop(return_future=False)
     def on_frame_displayed(self, n: int) -> None:
+        assert_main_thread("PluginWorkspaceController.on_frame_displayed")
         for plugin in self.__workspace.plugins:
             if self._is_truly_visible(plugin):
                 with self._isolated("on_frame_displayed", plugin.identifier):
                     plugin.on_frame_displayed(n)
 
-    @run_in_loop(return_future=False)
     def on_playback_started(self) -> None:
+        assert_main_thread("PluginWorkspaceController.on_playback_started")
         for plugin in self.__workspace.plugins:
             if self._is_truly_visible(plugin):
                 with self._isolated("on_playback_started", plugin.identifier):
                     plugin.on_playback_started()
 
-    @run_in_loop(return_future=False)
     def on_playback_stopped(self) -> None:
+        assert_main_thread("PluginWorkspaceController.on_playback_stopped")
         self.__playback_node_keys.clear()
         for plugin in self.__workspace.plugins:
             if self._is_truly_visible(plugin):
