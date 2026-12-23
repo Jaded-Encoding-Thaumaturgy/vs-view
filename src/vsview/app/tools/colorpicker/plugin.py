@@ -385,11 +385,10 @@ class ColorPickerPlugin(WidgetPluginBase[GlobalSettings], IconReloadMixin):
         self.src_norm_fmt = f"{{:.{self.settings.global_.decimals_nb}f}}"
 
     # Internal methods
-    @run_in_loop
+    @run_in_loop(return_future=False)
     def _refresh_tracking(self) -> None:
-        # Force cursor shape & refresh current cursor position
         self.api.current_view.viewport.set_cursor(Qt.CursorShape.CrossCursor)
-        self.update_labels()
+        self.update_labels().result()
 
     def _update_source_labels(self, pos: QPoint, frame: vs.VideoFrame) -> None:
         src_vals = self._extract_pixel_values(frame, pos)

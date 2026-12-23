@@ -64,9 +64,7 @@ class PluginWorkspaceController(QObject):
         super().__init__(workspace)
         self.__workspace = workspace
         self.__settings_store = _PluginSettingsStore(self._get_file_path)
-        self.__cursor_reset = _ViewportCursorReset(self)
-        self.__cursor_reset_lock = Lock()
-        self.__cursor_reset_connected = False
+        self.__cursor_reset = _ViewportCursorReset()
         self.__missed_while_hidden: QObjectSet[WidgetPluginBase[Any, Any]] = QObjectSet()
         self.__missed_refresh: QObjectSet[WidgetPluginBase[Any, Any]] = QObjectSet()
         self.__playback_node_keys: dict[int, dict[str, str]] = {}
@@ -205,11 +203,6 @@ class PluginWorkspaceController(QObject):
         except TypeError:
             raise NoCurrentViewError("No current view is currently available in the active workspace")
 
-        with self.__cursor_reset_lock:
-            if not self.__cursor_reset_connected:
-                tab_manager.tabChanged.connect(self.__cursor_reset.reset)
-                self.__cursor_reset_connected = True
-
         return GraphicsViewProxy(self.__cursor_reset, current_view)
 
     @property
@@ -217,11 +210,6 @@ class PluginWorkspaceController(QObject):
         from .api import GraphicsViewProxy
 
         tab_manager = self.__workspace.tab_manager
-
-        with self.__cursor_reset_lock:
-            if not self.__cursor_reset_connected:
-                tab_manager.tabChanged.connect(self.__cursor_reset.reset)
-                self.__cursor_reset_connected = True
 
         return [GraphicsViewProxy(self.__cursor_reset, view) for view in tab_manager.tabs.views()]
 
@@ -400,6 +388,9 @@ class PluginWorkspaceController(QObject):
         else:
             view.update_scene_rect()
             view.set_autofit(view.autofit)
+
+    def reset_viewport_cursor(self) -> None:
+        self.__cursor_reset.reset()
 
     def on_current_voutput_changed(self, refresh: bool = False) -> None:
         for plugin in self.__workspace.plugins:

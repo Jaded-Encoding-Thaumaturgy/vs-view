@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, override
 
 import pytest
 from PySide6.QtCore import SIGNAL, QRect, Qt
@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QWidget
 from pytestqt.qtbot import QtBot
 
 from tests.scripts import dual_output_script, script_source
+from vsview.api import VideoOutputProxy
 from vsview.app.plugins.api import WidgetPluginBase
 from vsview.app.plugins.manager import PluginManager
 from vsview.app.workspace.loader import VSEngineWorkspace
@@ -57,13 +58,13 @@ def _switch_tab(qtbot: QtBot, ws: ScriptWorkspace, index: int) -> None:
     )
 
 
-def test_set_cursor_keeps_one_tab_changed_receiver(workspace: ScriptWorkspace) -> None:
+def test_set_cursor_does_not_add_tab_changed_receivers(workspace: ScriptWorkspace) -> None:
     receivers_before = workspace.tab_manager.receivers(TAB_CHANGED)
 
     for _ in range(50):
         workspace.plugin_controller.api.current_view.viewport.set_cursor(Qt.CursorShape.CrossCursor)
 
-    assert workspace.tab_manager.receivers(TAB_CHANGED) == receivers_before + 1
+    assert workspace.tab_manager.receivers(TAB_CHANGED) == receivers_before
 
 
 def test_tab_change_resets_the_viewport_cursor(qtbot: QtBot, workspace: ScriptWorkspace) -> None:
@@ -74,6 +75,45 @@ def test_tab_change_resets_the_viewport_cursor(qtbot: QtBot, workspace: ScriptWo
     _switch_tab(qtbot, workspace, 1)
 
     assert viewport.cursor().shape() == Qt.CursorShape.OpenHandCursor
+
+
+def test_tab_change_resets_all_modified_viewports(qtbot: QtBot, workspace: ScriptWorkspace) -> None:
+    viewports = [workspace.tab_manager.tabs.view(i).viewport() for i in range(2)]
+    for view_proxy in workspace.plugin_controller.api.views:
+        view_proxy.viewport.set_cursor(Qt.CursorShape.CrossCursor)
+
+    _switch_tab(qtbot, workspace, 1)
+
+    assert [vp.cursor().shape() for vp in viewports] == [Qt.CursorShape.OpenHandCursor, Qt.CursorShape.OpenHandCursor]
+
+
+def test_tab_change_keeps_cursor_set_in_on_current_voutput_changed(qtbot: QtBot, workspace: ScriptWorkspace) -> None:
+    class _CursorPlugin(WidgetPluginBase[Any, Any]):
+        identifier = "cursor_test_plugin"
+        display_name = "Cursor Test Plugin"
+
+        @override
+        def on_current_voutput_changed(self, voutput: VideoOutputProxy, tab_index: int) -> None:
+            self.api.current_view.viewport.set_cursor(Qt.CursorShape.CrossCursor)
+
+    # Pre-load tab 1 so switching back and forth takes the synchronous cached tab-change path.
+    _switch_tab(qtbot, workspace, 1)
+    _switch_tab(qtbot, workspace, 0)
+
+    workspace.show()
+    plugin = _CursorPlugin(None, workspace.plugin_controller.api)  # pyrefly: ignore[bad-argument-type]
+    qtbot.addWidget(plugin)
+    plugin.show()
+    workspace.plugins.append(plugin)
+
+    viewport_0 = workspace.tab_manager.tabs.view(0).viewport()
+    viewport_1 = workspace.tab_manager.tabs.view(1).viewport()
+    workspace.plugin_controller.api.current_view.viewport.set_cursor(Qt.CursorShape.CrossCursor)
+
+    _switch_tab(qtbot, workspace, 1)
+
+    assert viewport_0.cursor().shape() == Qt.CursorShape.OpenHandCursor
+    assert viewport_1.cursor().shape() == Qt.CursorShape.CrossCursor
 
 
 def test_tab_change_resets_again_after_a_new_set_cursor(qtbot: QtBot, workspace: ScriptWorkspace) -> None:

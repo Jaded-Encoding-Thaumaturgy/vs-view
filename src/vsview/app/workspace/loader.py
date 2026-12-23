@@ -976,6 +976,7 @@ class LoaderWorkspace[T](BaseWorkspace):
         refresh_plugins: bool = False,
         check_busy: bool = True,
     ) -> bool:
+        self.plugin_controller.reset_viewport_cursor()
         self.playback.stop()
         self.playback.invalidate_renders()
         self.outputs_manager.current_video_index = index

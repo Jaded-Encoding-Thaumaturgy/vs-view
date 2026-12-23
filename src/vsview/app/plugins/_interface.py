@@ -11,13 +11,13 @@ from types import get_original_bases
 from typing import TYPE_CHECKING, Any, ClassVar, Protocol, get_args, get_origin, override
 
 from pydantic import BaseModel
-from PySide6.QtCore import QObject, Qt, Slot
+from PySide6.QtCore import QObject, Qt
 from PySide6.QtWidgets import QWidget
 from shiboken6 import Shiboken
 
 from vsview.app.settings import SecretsManager, SettingsManager
 from vsview.app.settings.models import GlobalSettings, LocalSettings
-from vsview.app.utils import ObjectType
+from vsview.app.utils import ObjectType, QObjectSet
 
 from .contracts import LocalSettingsModel
 
@@ -282,23 +282,20 @@ class _PlaybackProxy(QObject):
         self.__playback_manager = playback_manager
 
 
-class _ViewportCursorReset(QObject):
-    def __init__(self, parent: QObject | None = None) -> None:
-        super().__init__(parent)
-        self._viewport: weakref.ref[QWidget] | None = None
+class _ViewportCursorReset:
+    def __init__(self) -> None:
+        self._viewports = QObjectSet[QWidget]()
 
     def track(self, viewport: QWidget) -> None:
-        self._viewport = weakref.ref(viewport)
+        self._viewports.add(viewport)
 
-    @Slot()
     def reset(self) -> None:
-        if self._viewport is None:
-            return
+        viewports = list(self._viewports)
+        self._viewports.clear()
 
-        viewport, self._viewport = self._viewport(), None
-
-        if viewport is not None and Shiboken.isValid(viewport):
-            viewport.setCursor(Qt.CursorShape.OpenHandCursor)
+        for viewport in viewports:
+            if Shiboken.isValid(viewport):
+                viewport.setCursor(Qt.CursorShape.OpenHandCursor)
 
 
 class _PluginSecrets:
