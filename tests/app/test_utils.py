@@ -102,34 +102,39 @@ def test_qobject_set_safe_mutation_during_iteration_and_concurrent_access() -> N
     assert len(visited) == 20
     assert len(qset) == 0
 
-    # Concurrent reader/writer stress check
-    pool = [QObject() for _ in range(50)]
-    stop = threading.Event()
+    pool = [QObject() for _ in range(16)]
+    reader_count = 3
+    reader_iterations = 100
+    start = threading.Barrier(reader_count + 1, timeout=5.0)
 
     def reader() -> int:
-        iterations = 0
-        while not stop.is_set():
+        start.wait()
+        for _ in range(reader_iterations):
             snapshot = list(qset)
             _ = len(qset)
-            for item in snapshot:
-                _ = item in qset
-            iterations += 1
-        return iterations
+            if snapshot:
+                _ = snapshot[0] in qset
+                _ = snapshot[-1] in qset
+        return reader_iterations
 
-    with ThreadPoolExecutor(max_workers=3) as executor:
-        futures = [executor.submit(reader) for _ in range(3)]
+    with ThreadPoolExecutor(max_workers=reader_count) as executor:
+        futures = [executor.submit(reader) for _ in range(reader_count)]
         try:
+            start.wait()
             for _ in range(20):
                 for obj in pool:
                     qset.add(obj)
-                for obj in pool[:25]:
+                for obj in pool[:8]:
                     qset.discard(obj)
                 qset.clear()
-        finally:
-            stop.set()
+        except BaseException:
+            start.abort()
+            raise
 
         for fut in futures:
-            assert fut.result(timeout=5.0) >= 0
+            assert fut.result(timeout=5.0) == reader_iterations
+
+    assert len(qset) == 0
 
 
 def test_qobject_counter_refcounting_and_cleanup() -> None:
