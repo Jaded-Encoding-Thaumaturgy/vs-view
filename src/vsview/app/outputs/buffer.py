@@ -14,7 +14,7 @@ import vapoursynth as vs
 from vsengine import UnifiedFuture
 from vsengine.policy import ManagedEnvironment
 
-from ...vsenv import run_in_background
+from ...vsenv import TaskLane, run_in_background
 from ..settings import SettingsManager
 
 if TYPE_CHECKING:
@@ -260,7 +260,7 @@ class FrameBuffer(_BaseBuffer[FrameBundle, tuple[tuple[str, _PluginNode], ...]])
 
         return bundle.n, main_frame, plugin_frames
 
-    @run_in_background(name="ClearBuffer")
+    @run_in_background(name="ClearBuffer", lane=TaskLane.CLEANUP)
     def clear(self) -> None:
         """Clear all buffered frames and trigger garbage collection."""
         with self._idle:
@@ -336,7 +336,7 @@ class AudioBuffer(_BaseBuffer[AudioBundle, None]):
             logger.exception("Failed to get audio frame %d", bundle.n)
             return None
 
-    @run_in_background(name="ClearAudioBuffer")
+    @run_in_background(name="ClearAudioBuffer", lane=TaskLane.CLEANUP)
     def clear(self) -> None:
         """Clear all buffered frames and trigger garbage collection."""
         self._clear_sync("Audio")
