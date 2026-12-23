@@ -422,6 +422,7 @@ class HarnessPluginController(QObject):
         self.env: ManagedEnvironment | None = env
 
         self._current_frame = Frame(0)
+        self._current_tab_index = 0
         self._current_raw_voutput: VideoOutput | None = None
         self._current_voutput: VideoOutputProxy | None = None
         self._voutputs = list[VideoOutputProxy]()
@@ -435,7 +436,7 @@ class HarnessPluginController(QObject):
         self.managed_plugins = list[WidgetPluginBase[Any, Any]]()
 
         self.plugin_keys = _PluginKeyRegistry()
-        self.current_view_proxy = HarnessGraphicsViewProxy(self)
+        self._views: dict[int, HarnessGraphicsViewProxy] = {0: HarnessGraphicsViewProxy(self)}
         self.timeline_proxy = HarnessTimelineProxy(self)
         self.playback_proxy = HarnessPlaybackProxy(self)
 
@@ -477,7 +478,15 @@ class HarnessPluginController(QObject):
 
     @property
     def current_video_index(self) -> int:
-        return 0
+        return self._current_tab_index
+
+    @property
+    def current_view_proxy(self) -> HarnessGraphicsViewProxy:
+        return self._views.setdefault(self._current_tab_index, HarnessGraphicsViewProxy(self))
+
+    @property
+    def view_proxies(self) -> list[HarnessGraphicsViewProxy]:
+        return list(self._views.values())
 
     @property
     def busy(self) -> bool:
@@ -618,6 +627,8 @@ class HarnessPluginController(QObject):
         else:
             raise TypeError(f"Expected VideoOutput or VideoOutputProxy, got {type(voutput).__name__}")
 
+        self._current_tab_index = tab_index
+        self._views.setdefault(tab_index, HarnessGraphicsViewProxy(self))
         self._current_voutput = proxy
         if proxy not in self._voutputs:
             self._voutputs.append(proxy)

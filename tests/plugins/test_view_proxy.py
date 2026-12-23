@@ -215,3 +215,28 @@ def test_overlay_layer_with_empty_rect_or_null_image_removes_the_layer(
     view_proxy.set_overlay_layer(plugin, "l0", image, QRect(2, 2, 20, 20), 1.0, group="cmp")
     view_proxy.set_overlay_layer(plugin, "l0", QImage(), QRect(2, 2, 20, 20), 1.0, group="cmp")
     assert view.overlay_layers == {}
+
+
+def test_api_views_exposes_all_tabs(qtbot: QtBot, workspace: ScriptWorkspace) -> None:
+    _switch_tab(qtbot, workspace, 1)
+    api = workspace.plugin_controller.api
+    plugin = RectPlugin(None, api)  # pyrefly: ignore[bad-argument-type]
+    qtbot.addWidget(plugin)
+
+    image = QImage(32, 32, QImage.Format.Format_RGB32)
+    image.fill(Qt.GlobalColor.red)
+
+    views = api.views
+    assert len(views) == 2
+
+    for view_proxy in views:
+        view_proxy.set_overlay_layer(plugin, "l0", image, QRect(0, 0, 16, 16), 1.0)
+
+    assert workspace.tab_manager.tabs.view(0).overlay_layers != {}
+    assert workspace.tab_manager.tabs.view(1).overlay_layers != {}
+
+    for view_proxy in api.views:
+        view_proxy.clear_overlay_layers(plugin)
+
+    assert workspace.tab_manager.tabs.view(0).overlay_layers == {}
+    assert workspace.tab_manager.tabs.view(1).overlay_layers == {}

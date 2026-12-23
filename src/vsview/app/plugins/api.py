@@ -710,6 +710,11 @@ class PluginAPI(QObject):
         return _get_controller(self).current_view_proxy
 
     @property
+    def views(self) -> list[GraphicsViewProxy]:
+        """Return transient proxies for all video tab graphics views in the active workspace."""
+        return _get_controller(self).view_proxies
+
+    @property
     def timeline(self) -> TimelineProxy:
         """Return a proxy for the timeline."""
         return _get_controller(self).timeline_proxy

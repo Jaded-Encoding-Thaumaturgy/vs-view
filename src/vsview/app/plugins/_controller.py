@@ -212,6 +212,19 @@ class PluginWorkspaceController(QObject):
         return GraphicsViewProxy(self.__cursor_reset, current_view)
 
     @property
+    def view_proxies(self) -> list[GraphicsViewProxy]:
+        from .api import GraphicsViewProxy
+
+        tab_manager = self.__workspace.tab_manager
+
+        with self.__cursor_reset_lock:
+            if not self.__cursor_reset_connected:
+                tab_manager.tabChanged.connect(self.__cursor_reset.reset)
+                self.__cursor_reset_connected = True
+
+        return [GraphicsViewProxy(self.__cursor_reset, view) for view in tab_manager.tabs.views()]
+
+    @property
     def timeline_proxy(self) -> TimelineProxy:
         from .api import TimelineProxy
 
