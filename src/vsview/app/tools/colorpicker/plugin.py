@@ -322,10 +322,7 @@ class ColorPickerPlugin(WidgetPluginBase[GlobalSettings], IconReloadMixin):
 
     def update_labels(self, local_pos: QPoint | None = None) -> None:
         assert_main_thread("ColorPickerPlugin.update_labels")
-        with (
-            self.api.vs_context(),
-            self.api.current_voutput.vs_output.clip.get_frame(self.api.current_frame) as vsframe,
-        ):
+        with self.api.current_voutput.vs_output.clip.get_frame(self.api.current_frame) as vsframe:
             self.update_format_strings(vsframe)
 
             if local_pos is None:
@@ -385,10 +382,11 @@ class ColorPickerPlugin(WidgetPluginBase[GlobalSettings], IconReloadMixin):
             self._set_row_values(self.src_labels, "Hex", [self.src_hex_fmt.format(v) for v in src_vals])
 
             is_rgb = frame.format.color_family == vs.RGB
-            norm_vals = [
-                clamp(scale_value_to_float(v, frame, (chroma := i > 0 and not is_rgb)) + 0.5 * chroma, 0, 1.0)
-                for i, v in enumerate(src_vals)
-            ]
+            with self.api.vs_context():
+                norm_vals = [
+                    clamp(scale_value_to_float(v, frame, (chroma := i > 0 and not is_rgb)) + 0.5 * chroma, 0, 1.0)
+                    for i, v in enumerate(src_vals)
+                ]
         else:
             self._set_row_values(self.src_labels, "Hex", ["—"] * len(src_vals))
 

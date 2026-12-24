@@ -702,17 +702,15 @@ class HarnessPluginController(QObject):
                     f"current_voutput.props must be a MutableMapping to cache frame properties, "
                     f"got {type(self._current_voutput.props).__name__}"
                 )
-            with self.vs_context():
-                f = self._current_voutput.vs_output.clip.get_frame(frame)
-                self._current_voutput.props[frame] = dict(f.props)
+            f = self._current_voutput.vs_output.clip.get_frame(frame)
+            self._current_voutput.props[frame] = dict(f.props)
 
         if self._current_raw_voutput is not None:
             prepared_clip = getattr(self._current_raw_voutput, "prepared_clip", None)
             if prepared_clip is not None:
-                with self.vs_context():
-                    pf = prepared_clip.get_frame(frame)
-                    qimg = self._current_raw_voutput.packer.frame_to_qimage(pf)
-                    self.current_view_proxy._set_image(qimg)
+                pf = prepared_clip.get_frame(frame)
+                qimg = self._current_raw_voutput.packer.frame_to_qimage(pf)
+                self.current_view_proxy._set_image(qimg)
 
     def _wait_for_background_tasks(self) -> None:
         if isinstance(loop := get_loop(), QtEventLoop):

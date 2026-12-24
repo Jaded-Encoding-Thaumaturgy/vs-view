@@ -507,9 +507,8 @@ class FramePropPreviewGraphicsView(BaseGraphicsView):
             case _:
                 with self.api.vs_context():
                     packed_clip = self._packer.pack_clip(self.frame2clip(frame), alpha)
-
-                    with packed_clip.get_frame(0) as packed:
-                        return self._packer.frame_to_qimage(packed)
+                with packed_clip.get_frame(0) as packed:
+                    return self._packer.frame_to_qimage(packed)
 
         return QImage(  # type: ignore[pyrefly:no-matching-overload,ty:no-matching-overload]
             get_plane_buffer(frame, 0),
