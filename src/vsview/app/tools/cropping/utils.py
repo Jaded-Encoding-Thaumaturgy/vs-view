@@ -10,7 +10,7 @@ from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QLabel, QToolButton, QToolTip, QWidget
 from vapoursynth import PresetVideoFormat, VideoFormat, VideoNode
 
-from vsview.assets.utils import get_monospace_font
+from vsview.api import get_monospace_font
 
 
 class CropValues(NamedTuple):

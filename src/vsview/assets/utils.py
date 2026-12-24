@@ -82,9 +82,11 @@ def get_monospace_font(size: int | None = None) -> QFont:
 
 @cache
 def app_icon() -> QIcon:
+    """Get the application icon."""
     return QIcon(str(Path(__file__).parent / "icon.png"))
 
 
 @cache
 def loading_icon() -> QIcon:
+    """Get the loading indicator icon."""
     return QIcon(str(Path(__file__).parent / "loading.png"))

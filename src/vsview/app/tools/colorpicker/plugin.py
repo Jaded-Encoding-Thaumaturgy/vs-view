@@ -38,8 +38,8 @@ from vsview.api import (
     VideoOutputProxy,
     WidgetPluginBase,
     assert_main_thread,
+    get_monospace_font,
 )
-from vsview.assets.utils import get_monospace_font
 
 from .utils import get_chroma_offsets, scale_value_to_float
 

@@ -64,6 +64,7 @@ from ..app.views.components import (
 )
 from ..app.views.video import BaseGraphicsView
 from ..app.workspace.callbacks import CallbackHandle
+from ..assets import app_icon, get_monospace_font, loading_icon
 from ..logging import get_console_level, setup_web_logger
 from ..types import Frame, PathLike, Time, is_callable
 from ..vsenv import (
@@ -177,6 +178,7 @@ __all__ = [
     "WidgetPluginBase",
     "WidgetTimeEdit",
     "WorkspaceBlocker",
+    "app_icon",
     "assert_main_thread",
     "assert_not_main_thread",
     "cache_clip",
@@ -184,6 +186,7 @@ __all__ = [
     "from_thread",
     "get_cached",
     "get_console_level",
+    "get_monospace_font",
     "get_output",
     "get_outputs",
     "get_reload_count",
@@ -194,6 +197,7 @@ __all__ = [
     "is_preview",
     "is_reload",
     "load_icon",
+    "loading_icon",
     "path_to_hash",
     "register_on_unload",
     "register_on_workspace_destroy",
