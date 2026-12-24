@@ -13,9 +13,11 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from shiboken6 import Shiboken
+from vsengine import UnifiedFuture
 from vstools import core, vs
 
-from vsview.api import PluginAPI, VideoOutputProxy, WidgetPluginBase, run_in_loop
+from vsview.api import PluginAPI, VideoOutputProxy, WidgetPluginBase, assert_main_thread, from_thread, run_in_background
 
 from .cie import CIEDiagramContainerWidget
 from .levels import HistogramContainerWidget
@@ -54,12 +56,12 @@ class HistogramPlugin(WidgetPluginBase[GlobalSettings]):
         main_layout.addWidget(self.tab_widget)
 
         self.cie_nodes = dict[VideoOutputProxy, tuple[vs.VideoNode, vs.VideoNode]]()
+        self._update_generation = 0
 
         self._resize_timer = QTimer(self, singleShot=True, interval=60)
         self._resize_timer.timeout.connect(self.update_histogram)
 
-        self.api.register_on_destroy(self.cie_nodes.clear)
-        self.api.register_on_destroy(self._resize_timer.stop)
+        self.api.register_on_destroy(self._on_destroy)
 
     def setup_levels(self) -> None:
         container = QWidget(self)
@@ -415,68 +417,125 @@ class HistogramPlugin(WidgetPluginBase[GlobalSettings]):
     @override
     def on_current_frame_changed(self, n: int) -> None:
         if not self.api.is_playing:
-            self.update_histogram(n)
+            from_thread(self.update_histogram, n)
 
     @override
     def on_playback_stopped(self) -> None:
         self.update_histogram()
 
-    @run_in_loop
-    def update_histogram(self, n: int | None = None) -> None:
-        if not self.isVisible() or self.api.is_playing or not self.isEnabled():
-            return
+    def update_histogram(self, n: int | None = None) -> UnifiedFuture[None]:
+        assert_main_thread("HistogramPlugin.update_histogram")
+        if not self._is_shown or self.api.is_playing or not self.isEnabled():
+            return UnifiedFuture.resolve(None)
 
         if (active_tab := self.tab_widget.currentIndex()) == 1:
             # This tab is managed automatically
-            return
+            return UnifiedFuture.resolve(None)
 
-        n = fallback(n, self.api.current_frame)
+        self._update_generation += 1
+        generation = self._update_generation
+        frame_n = fallback(n, self.api.current_frame)
         voutput = self.api.current_voutput
 
-        with (
-            self.api.blocker(self),
-            self.api.vs_context(),
-            voutput.vs_output.clip.get_frame(n) as fram,
-        ):
-            if active_tab == 0:
-                self.levels_container.update_histogram(fram)
-            elif active_tab == 2:
-                self.vectorscope_container.update_histogram(fram)
-            elif active_tab == 3:
-                self.waveform_container.update_histogram(fram)
-            elif active_tab == 4:
-                if (clip := voutput.vs_output.clip).format.color_family != vs.RGB:
-                    self.cie_container.cie_diagram.paint_error("CIE Chromaticity Diagram requires RGB input.")
-                    return
+        if active_tab == 4 and voutput.vs_output.clip.format.color_family != vs.RGB:
+            self.cie_container.cie_diagram.paint_error("CIE Chromaticity Diagram requires RGB input.")
+            return UnifiedFuture.resolve(None)
 
+        cie_render_mode = self.settings.global_.cie.render_mode
+        cached_cie_nodes = self.cie_nodes.get(voutput) if active_tab == 4 else None
+
+        @run_in_background(name="UpdateHistogramTab-00-02-03", owner=self)
+        def get_frame() -> vs.VideoFrame:
+            with self.api.blocker(self):
+                return voutput.vs_output.clip.get_frame(frame_n)
+
+        def update_tabs_simple(frame: vs.VideoFrame) -> None:
+            with frame:
                 if (
-                    (prims := fram.props.get("_Primaries", vs.PRIMARIES_UNSPECIFIED)) not in vs.ColorPrimaries
-                    or (trans := fram.props.get("_Transfer", vs.TRANSFER_UNSPECIFIED)) not in vs.TransferCharacteristics
+                    not Shiboken.isValid(self)
+                    or generation != self._update_generation
+                    or self.api.is_playing
+                    or self.tab_widget.currentIndex() != active_tab
+                ):
+                    return
+                if active_tab == 0:
+                    self.levels_container.update_histogram(frame)
+                elif active_tab == 2:
+                    self.vectorscope_container.update_histogram(frame)
+                elif active_tab == 3:
+                    self.waveform_container.update_histogram(frame)
+
+        if active_tab in (0, 2, 3):
+            return get_frame().map(update_tabs_simple, on_loop=True)
+
+        @run_in_background(name="UpdateHistogramTab-04", owner=self)
+        def get_cie_reqs() -> tuple[tuple[vs.VideoNode, vs.VideoNode], vs.VideoFrame | None, vs.VideoFrame]:
+            clip = voutput.vs_output.clip
+            with clip.get_frame(frame_n) as fram:
+                prims = fram.props.get("_Primaries", vs.PRIMARIES_UNSPECIFIED)
+                trans = fram.props.get("_Transfer", vs.TRANSFER_UNSPECIFIED)
+                if (
+                    prims not in vs.ColorPrimaries
+                    or trans not in vs.TransferCharacteristics
                     or prims == vs.PRIMARIES_UNSPECIFIED
                     or trans == vs.TRANSFER_UNSPECIFIED
                 ):
-                    self.cie_container.cie_diagram.paint_error(
+                    raise RuntimeError(
                         "CIE Chromaticity Diagram requires valid primaries and transfer frame properties."
                     )
+
+            if cached_cie_nodes is None:
+                with self.api.vs_context():
+                    linear = core.resize.Point(clip, format=vs.RGBS, transfer=vs.TRANSFER_LINEAR)
+                    xyz = core.resize.Point(linear, primaries=vs.PRIMARIES_ST428, chromatic_adaptation=False)
+                cie_nodes = (linear, xyz)
+            else:
+                cie_nodes = cached_cie_nodes
+
+            linear_frame: vs.VideoFrame | None = None
+            if cie_render_mode == RenderMode.PIXEL_COLOR:
+                linear_frame = cie_nodes[0].get_frame(frame_n)
+            try:
+                xyz_frame = cie_nodes[1].get_frame(frame_n)
+            except BaseException:
+                if linear_frame is not None:
+                    linear_frame.close()
+                raise
+            return cie_nodes, linear_frame, xyz_frame
+
+        def update_cie_tab(
+            cie: tuple[vs.VideoNode, vs.VideoNode],
+            linear: vs.VideoFrame | None,
+            xyz: vs.VideoFrame,
+        ) -> None:
+            try:
+                if (
+                    not Shiboken.isValid(self)
+                    or generation != self._update_generation
+                    or self.api.is_playing
+                    or self.tab_widget.currentIndex() != active_tab
+                ):
                     return
+                self.cie_nodes[voutput] = cie
+                self.cie_container.update_histogram(linear, xyz)
+            finally:
+                if linear is not None:
+                    linear.close()
+                xyz.close()
 
-                try:
-                    if voutput not in self.cie_nodes:
-                        linear = core.resize.Point(clip, format=vs.RGBS, transfer=vs.TRANSFER_LINEAR)
-                        xyz = core.resize.Point(linear, primaries=vs.PRIMARIES_ST428, chromatic_adaptation=False)
-                        self.cie_nodes[voutput] = (linear, xyz)
+        def on_error(e: BaseException) -> None:
+            self.cie_container.cie_diagram.paint_error(str(e))
 
-                    if self.settings.global_.cie.render_mode == RenderMode.PIXEL_COLOR:
-                        with (
-                            self.cie_nodes[voutput][0].get_frame(n) as linear_frame,
-                            self.cie_nodes[voutput][1].get_frame(n) as xyz_frame,
-                        ):
-                            self.cie_container.update_histogram(linear_frame, xyz_frame)
-                    else:
-                        with self.cie_nodes[voutput][1].get_frame(n) as xyz_frame:
-                            self.cie_container.update_histogram(None, xyz_frame)
-                except vs.Error as e:
-                    self.cie_container.cie_diagram.paint_error(str(e))
+        return get_cie_reqs().then(lambda r: update_cie_tab(*r), on_error, on_loop=True)
+
+    @property
+    def _is_shown(self) -> bool:
+        return not self.visibleRegion().isEmpty()
+
+    def _on_destroy(self) -> None:
+        self._update_generation += 1
+        self._resize_timer.stop()
+        self.cie_nodes.clear()
 
     @Slot(int)
     def on_tab_changed(self, index: int) -> None:

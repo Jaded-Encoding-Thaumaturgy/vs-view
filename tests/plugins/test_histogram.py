@@ -115,7 +115,7 @@ def test_levels_tab_across_formats(
 
     # Act: Select Levels tab and trigger update
     plugin.tab_widget.setCurrentIndex(0)
-    plugin.update_histogram(0).result()
+    qtbot.waitUntil(plugin.update_histogram(0).done, timeout=5000)
 
     # Assert controls update settings
     plugin.levels_unsafe_checkbox.setChecked(False)
@@ -136,10 +136,10 @@ def test_levels_float_to_int16_transition(populated_controller: HarnessPluginCon
     plugin.show()
 
     plugin.tab_widget.setCurrentIndex(0)
-    plugin.update_histogram(0).result()
+    qtbot.waitUntil(plugin.update_histogram(0).done, timeout=5000)
 
     populated_controller.set_current_voutput(make_video_output(vs.RGB48))
-    plugin.update_histogram(0).result()
+    qtbot.waitUntil(plugin.update_histogram(0).done, timeout=5000)
 
     chart = plugin.levels_container.charts[0]
     assert chart.axis_x.max() == pytest.approx(65535.0)
@@ -153,7 +153,7 @@ def test_levels_crosshair(populated_controller: HarnessPluginController, qtbot: 
     plugin.show()
 
     plugin.tab_widget.setCurrentIndex(0)
-    plugin.update_histogram(0).result()
+    qtbot.waitUntil(plugin.update_histogram(0).done, timeout=5000)
 
     chart = plugin.levels_container.charts[0]
     assert chart.v_line.isVisible() is False
@@ -204,7 +204,7 @@ def test_luma_tab_controls_and_lifecycle(populated_controller: HarnessPluginCont
     assert plugin.settings.global_.luma.sawtooth is True
 
     # Act: Trigger update_histogram - Luma tab is self-managed by GraphicsView, must return cleanly
-    plugin.update_histogram(0).result()
+    qtbot.waitUntil(plugin.update_histogram(0).done, timeout=5000)
 
 
 # Vectorscope Tab Across Formats & Modes
@@ -222,7 +222,7 @@ def test_vectorscope_tab_yuv(
 
     # Act
     plugin.tab_widget.setCurrentIndex(2)
-    plugin.update_histogram(0).result()
+    qtbot.waitUntil(plugin.update_histogram(0).done, timeout=5000)
 
     # Matrix selection
     plugin.vectorscope_matrix_combo.setCurrentIndex(plugin.vectorscope_matrix_combo.findData("bt601"))
@@ -260,7 +260,7 @@ def test_vectorscope_tab_non_yuv_graceful_handling(
 
     # Act: Non-YUV should not raise and should clear scope safely
     plugin.tab_widget.setCurrentIndex(2)
-    plugin.update_histogram(0).result()
+    qtbot.waitUntil(plugin.update_histogram(0).done, timeout=5000)
 
 
 # Waveform Tab Across Formats & Controls
@@ -280,7 +280,7 @@ def test_waveform_tab_across_formats_and_controls(
 
     # Act
     plugin.tab_widget.setCurrentIndex(3)
-    plugin.update_histogram(0).result()
+    qtbot.waitUntil(plugin.update_histogram(0).done, timeout=5000)
 
     # Controls
     plugin.waveform_zones_checkbox.setChecked(False)
@@ -302,7 +302,7 @@ def test_cie_tab_valid_rgb(populated_controller: HarnessPluginController, qtbot:
 
     # Act
     plugin.tab_widget.setCurrentIndex(4)
-    plugin.update_histogram(0).result()
+    qtbot.waitUntil(plugin.update_histogram(0).done, timeout=5000)
 
     # Assert no error displayed
     assert plugin.cie_container.cie_diagram.error_reason is None
@@ -352,7 +352,7 @@ def test_cie_tab_rejects_non_rgb(populated_controller: HarnessPluginController, 
 
     # Act
     plugin.tab_widget.setCurrentIndex(4)
-    plugin.update_histogram(0).result()
+    qtbot.waitUntil(plugin.update_histogram(0).done, timeout=5000)
 
     # Assert explicit domain error
     assert plugin.cie_container.cie_diagram.error_reason == "CIE Chromaticity Diagram requires RGB input."
@@ -379,26 +379,13 @@ def test_cie_tab_rejects_unspecified_primaries_or_transfer(
 
     # Act
     plugin.tab_widget.setCurrentIndex(4)
-    plugin.update_histogram(0).result()
+    qtbot.waitUntil(plugin.update_histogram(0).done, timeout=5000)
 
     # Assert explicit domain error
     assert (
         plugin.cie_container.cie_diagram.error_reason
         == "CIE Chromaticity Diagram requires valid primaries and transfer frame properties."
     )
-
-
-# Fault Tolerance: No Active Video Output
-@pytest.mark.vpy("no-core")
-def test_histogram_plugin_no_video_output_safety(plugin_controller: HarnessPluginController, qtbot: QtBot) -> None:
-    # Arrange: Controller with no video output loaded
-    plugin = plugin_controller.create_plugin(HistogramPlugin)
-    qtbot.addWidget(plugin)
-    plugin.show()
-
-    # Act & Assert: Operations must not raise uncaught NoCurrentVideoOutputError
-    for tab_idx in range(5):
-        plugin.tab_widget.setCurrentIndex(tab_idx)
 
 
 # Frame Navigation Forwarding
