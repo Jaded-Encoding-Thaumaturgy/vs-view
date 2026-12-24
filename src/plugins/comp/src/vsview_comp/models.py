@@ -5,7 +5,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from enum import StrEnum
 from logging import getLogger
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, NamedTuple, Self
+from typing import Any, Literal, NamedTuple, Self
 
 from jetpytools import classproperty
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -13,9 +13,6 @@ from PySide6.QtCore import QPointF
 from vstools import DitherType
 
 from vsview.api import Time, VideoOutputProxy
-
-if TYPE_CHECKING:
-    from .ui import ThumbnailItem
 
 logger = getLogger(__name__)
 
@@ -27,9 +24,15 @@ class FrameSourceProvider(StrEnum):
     RANDOM_LIGHT = "Random light"
 
 
+class SelectedFrame(NamedTuple):
+    time: Time
+    src_provider: FrameSourceProvider
+    pict_types: Mapping[int, str]
+
+
 class ExtractFramesConfig(NamedTuple):
     storage: Path
-    frames_data: Sequence[tuple[Time, dict[int, ThumbnailItem.Metadata], FrameSourceProvider]]
+    frames_data: Sequence[Time]
     voutputs: Sequence[VideoOutputProxy]
     dither_type: DitherType = DitherType.RANDOM
 
@@ -38,6 +41,7 @@ class ExtractedOutput(NamedTuple):
     vs_index: int
     directory: Path
     images: Mapping[int, Path]
+    pict_types: Mapping[int, str]
 
 
 class SelectFrameConfig(NamedTuple):

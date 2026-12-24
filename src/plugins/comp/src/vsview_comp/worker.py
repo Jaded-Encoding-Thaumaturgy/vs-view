@@ -44,6 +44,7 @@ from .models import (
     ExtractedOutput,
     ExtractFramesConfig,
     FrameSourceProvider,
+    SelectedFrame,
     SelectFrameConfig,
     SlowPicsSources,
     SlowPicsUploadResponse,
@@ -131,17 +132,23 @@ class ExtractFramesWorker(QObject):
 
                 clip = self.packer.to_rgb_planar(output.vs_output.clip)
                 alpha = depth(a, 8, dither_type=self.cfg.dither_type) if (a := output.vs_output.alpha) else None
-                frames = [output.time_to_frame(t) for t, *_ in self.cfg.frames_data]
+                frames = [output.time_to_frame(t) for t in self.cfg.frames_data]
                 name_pattern = f"%0{ndigits(max(frames))}d.png"
                 clip_image_path = images_path / name_pattern
+                pict_types = dict[int, str]()
                 extracted.append(
-                    ExtractedOutput(output.vs_index, images_path, {n: images_path / (name_pattern % n) for n in frames})
+                    ExtractedOutput(
+                        output.vs_index,
+                        images_path,
+                        {n: images_path / (name_pattern % n) for n in frames},
+                        pict_types,
+                    )
                 )
 
                 if is_fpng_available:
-                    f = self._fpng_extract(clip, alpha, clip_image_path, frames)
+                    f = self._fpng_extract(clip, alpha, clip_image_path, frames, pict_types)
                 else:
-                    f = self._qt_extract(clip, alpha, clip_image_path, frames)
+                    f = self._qt_extract(clip, alpha, clip_image_path, frames, pict_types)
 
                 workers.append(f)
 
@@ -157,18 +164,33 @@ class ExtractFramesWorker(QObject):
         return extracted
 
     @run_in_background(name="ExtractFPNG")
-    def _fpng_extract(self, clip: VideoNode, alpha: VideoNode | None, path: Path, frames: Sequence[int]) -> None:
+    def _fpng_extract(
+        self,
+        clip: VideoNode,
+        alpha: VideoNode | None,
+        path: Path,
+        frames: Sequence[int],
+        pict_types: dict[int, str],
+    ) -> None:
         with self.api.vs_context():
             clip = clip.fpng.Write(filename=str(path), compression=1, alpha=alpha)
             remapped = remap_frames(clip, frames)
 
-            for _ in remapped.frames(close=True):
+            for n, vs_frame in zip(frames, remapped.frames(close=True)):
                 if self.is_cancelled:
                     raise CancelledError("Extract frames cancelled")
+                pict_types[n] = get_prop(vs_frame, "_PictType", str, default="?", func=self._fpng_extract)
                 self.progress_cb(increment=1)
 
     @run_in_background(name="ExtractQt", lane=TaskLane.WAITER)
-    def _qt_extract(self, clip: VideoNode, alpha: VideoNode | None, path: Path, frames: Sequence[int]) -> None:
+    def _qt_extract(
+        self,
+        clip: VideoNode,
+        alpha: VideoNode | None,
+        path: Path,
+        frames: Sequence[int],
+        pict_types: dict[int, str],
+    ) -> None:
         with self.api.vs_context():
             clip = self.packer.to_rgb_packed(clip, alpha)
             remapped = remap_frames(clip, frames)
@@ -179,16 +201,14 @@ class ExtractFramesWorker(QObject):
             for n, vs_frame in zip(frames, remapped.frames(close=True)):
                 if self.is_cancelled:
                     break
-                sema.acquire()
+                pict_types[n] = get_prop(vs_frame, "_PictType", str, default="?", func=self._qt_extract)
                 qimage = self.packer.frame_to_qimage(vs_frame)
+                sema.acquire()
                 f = self._qt_save(qimage, path.with_stem(path.stem % n))
                 f.add_done_callback(lambda _: sema.release())
                 workers.append(f)
 
             wait(workers)
-
-            for w in workers:
-                w.result()
 
     @run_in_background(name="QtSave")
     def _qt_save(self, qimage: QImage, path: Path) -> None:
@@ -200,6 +220,7 @@ class ExtractFramesWorker(QObject):
 
 
 class _SourceInfo(NamedTuple):
+    vs_index: int
     clip: VideoNode
     time_to_frame: Callable[[Time], int]
 
@@ -222,14 +243,14 @@ class SelectFrameWorker(QObject):
         return self._cancel_event.is_set()
 
     @run_in_background(name="SelectFrames")
-    def run(self) -> list[tuple[Time, FrameSourceProvider]]:
+    def run(self) -> list[SelectedFrame]:
         with self.api.blocker(), self.api.vs_context():
             return self.get()
 
     def cancel(self) -> None:
         self._cancel_event.set()
 
-    def get(self) -> list[tuple[Time, FrameSourceProvider]]:
+    def get(self) -> list[SelectedFrame]:
         if not (frame_range := self._get_frame_range()):
             return []
 
@@ -237,12 +258,12 @@ class SelectFrameWorker(QObject):
         cdf, total_weight = get_probability_cdf(start_frame, end_frame, self.cfg.curve_points)
         candidates = range(start_frame, end_frame + 1)
 
-        found_times = list[tuple[Time, FrameSourceProvider]]()
+        found_frames = list[SelectedFrame]()
 
         if self.cfg.normal > 0:
-            found_times.extend(
-                (t, FrameSourceProvider.RANDOM)
-                for t in self._sample_frames(
+            found_frames.extend(
+                SelectedFrame(t, FrameSourceProvider.RANDOM, pict_types)
+                for t, pict_types in self._sample_frames(
                     count=self.cfg.normal,
                     candidates=candidates,
                     cdf=cdf,
@@ -293,9 +314,9 @@ class SelectFrameWorker(QObject):
             )
 
             if self.cfg.dark > 0:
-                found_times.extend(
-                    (t, FrameSourceProvider.RANDOM_DARK)
-                    for t in self._get_weighted_brightness_frames(
+                found_frames.extend(
+                    SelectedFrame(t, FrameSourceProvider.RANDOM_DARK, pict_types)
+                    for t, pict_types in self._get_weighted_brightness_frames(
                         self.cfg.dark,
                         frames_to_check,
                         avg_levels,
@@ -305,9 +326,9 @@ class SelectFrameWorker(QObject):
                 )
 
             if self.cfg.light > 0:
-                found_times.extend(
-                    (t, FrameSourceProvider.RANDOM_LIGHT)
-                    for t in self._get_weighted_brightness_frames(
+                found_frames.extend(
+                    SelectedFrame(t, FrameSourceProvider.RANDOM_LIGHT, pict_types)
+                    for t, pict_types in self._get_weighted_brightness_frames(
                         self.cfg.light,
                         frames_to_check,
                         avg_levels,
@@ -316,7 +337,7 @@ class SelectFrameWorker(QObject):
                     )
                 )
 
-        return sorted(set(found_times))
+        return sorted(found_frames, key=lambda sf: sf.time)
 
     def _get_frame_range(self) -> tuple[int, int] | None:
         v = self.api.current_voutput
@@ -343,12 +364,15 @@ class SelectFrameWorker(QObject):
         cdf: Sequence[float],
         total_weight: float,
         progress_fmt: str,
-    ) -> list[Time]:
+    ) -> list[tuple[Time, dict[int, str]]]:
         self.progress_cb(range=(0, count), fmt=progress_fmt, value=0)
 
         v = self.api.current_voutput
         base_clip = core.std.BlankClip(width=1, height=1, format=GRAY8, length=len(self.cfg.voutputs), keep=True)
-        other_clips = [_SourceInfo(output.vs_output.clip, output.time_to_frame) for output in self.cfg.voutputs]
+        other_clips = [
+            _SourceInfo(output.vs_index, output.vs_output.clip, output.time_to_frame) for output in self.cfg.voutputs
+        ]
+        pending_pict_types = dict[int, dict[int, str]]()
 
         def is_valid_fn(rnum: int) -> bool:
             if rnum in self.checked:
@@ -362,15 +386,14 @@ class SelectFrameWorker(QObject):
             rtime = v.frame_to_time(rnum)
             sources = core.std.Splice([c.clip[c.time_to_frame(rtime)] for c in other_clips], mismatch=True)
             node_frames = base_clip.std.CopyFrameProps(sources, props=["_PictType", "_Combed"])
+            frame_pict_types = dict[int, str]()
 
-            for f in node_frames.frames(close=True):
+            for c, f in zip(other_clips, node_frames.frames(close=True)):
                 if self.is_cancelled:
                     raise CancelledError("Select frames cancelled")
 
-                is_pict_type_not_selected = (
-                    self.cfg.should_check_pict
-                    and get_prop(f, "_PictType", str, default="", func="__vsview__") not in self.cfg.pict_types
-                )
+                pict_type = get_prop(f, "_PictType", str, default="?", func="__vsview__")
+                is_pict_type_not_selected = self.cfg.should_check_pict and pict_type not in self.cfg.pict_types
                 is_combed = (
                     self.cfg.should_check_combed  # No format
                     and get_prop(f, "_Combed", int, default=0, func="__vsview__")
@@ -385,15 +408,19 @@ class SelectFrameWorker(QObject):
                         is_combed,
                     )
                     return False
+
+                frame_pict_types[c.vs_index] = pict_type
+
+            pending_pict_types[rnum] = frame_pict_types
             return True
 
-        selected_times = list[Time]()
+        selected_frames = list[tuple[Time, dict[int, str]]]()
 
         def on_sample_added(rnum: int) -> None:
             self.checked.append(rnum)
-            selected_times.append(v.frame_to_time(rnum))
+            selected_frames.append((v.frame_to_time(rnum), pending_pict_types.pop(rnum, {})))
             logger.log(DEBUG - 1, "Valid frame found: %s", rnum)
-            self.progress_cb(value=len(selected_times))
+            self.progress_cb(value=len(selected_frames))
 
         self._itss_sample(
             count=count,
@@ -405,7 +432,7 @@ class SelectFrameWorker(QObject):
             on_sample_added=on_sample_added,
         )
 
-        return selected_times
+        return selected_frames
 
     def _itss_sample(
         self,
@@ -448,7 +475,7 @@ class SelectFrameWorker(QObject):
         avg_levels: list[float],
         curve_params: tuple[float, float, float],
         progress_fmt: str,
-    ) -> list[Time]:
+    ) -> list[tuple[Time, dict[int, str]]]:
         weights = [asymmetric_gaussian(level, *curve_params) for level in avg_levels]
         cdf, total_weight = build_cdf(weights)
 

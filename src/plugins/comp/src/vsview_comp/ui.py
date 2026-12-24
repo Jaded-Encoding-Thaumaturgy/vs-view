@@ -2,10 +2,9 @@ from __future__ import annotations
 
 import math
 from collections import deque
-from collections.abc import Generator, Sequence
+from collections.abc import Callable, Generator, Mapping, Sequence
 from concurrent.futures import wait
 from contextlib import contextmanager
-from dataclasses import dataclass
 from functools import partial
 from logging import getLogger
 from pathlib import Path
@@ -45,6 +44,7 @@ from PySide6.QtGui import (
     QPalette,
     QPen,
     QPixmap,
+    QShowEvent,
     QSinglePointEvent,
     QWheelEvent,
 )
@@ -97,12 +97,13 @@ from vsview.api import (
     VideoOutputProxy,
     WidgetMetadata,
     from_thread,
+    loading_icon,
     run_in_loop,
     to_thread_in_lane,
     to_thread_scoped,
 )
 
-from .models import FrameSourceProvider, TMDBTitle
+from .models import ExtractedOutput, FrameSourceProvider, TMDBTitle
 
 logger = getLogger(__name__)
 
@@ -269,40 +270,35 @@ TIME_ROLE = Qt.ItemDataRole.UserRole
 
 
 class ThumbnailItem(QListWidgetItem):
-    @dataclass(slots=True)
-    class Metadata:
-        icon: QPixmap | QImage
-        pict_type: str
-
     def __init__(
         self,
         time: Time,
         frame: int,
         src_provider: FrameSourceProvider,
+        pict_types: Mapping[int, str] | None = None,
     ) -> None:
         self.time = time
         self.frame = frame
         self.src_provider = src_provider
-        self.metadata = dict[int, ThumbnailItem.Metadata]()
+        self.thumbnails = dict[int, QPixmap]()
+        self.pict_types = dict[int, str](pict_types or ())
 
         super().__init__(self._get_text("?"))
 
         self.setData(TIME_ROLE, time)
         self.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setIcon(loading_icon())
         self._update_tooltip("?")
 
-    def update_metadata(self, idx: int) -> None:
-        pict_type = "?"
-
-        if idx in self.metadata:
-            data = self.metadata[idx]
-            pict_type = data.pict_type
-            self.setText(self._get_text(pict_type))
-            if not isinstance(data.icon, QPixmap):
-                data.icon = QPixmap.fromImage(data.icon)
-            self.setIcon(data.icon)
-
+    def update_display(self, idx: int, *, show_thumbnail: bool = True) -> None:
+        pict_type = self.pict_types.get(idx, "?")
+        self.setText(self._get_text(pict_type))
         self._update_tooltip(pict_type)
+
+        if show_thumbnail and (pixmap := self.thumbnails.get(idx)) is not None:
+            self.setIcon(pixmap)
+        else:
+            self.setIcon(loading_icon())
 
     def _update_tooltip(self, pict_type: str) -> None:
         base_text = f"{self.time.to_ts('{H:01d}:{M:02d}:{S:02d}.{ms:03d}')} ({self.frame})"
@@ -327,14 +323,26 @@ class FrameThumbnailList(QListWidget):
     listSizeChanged = Signal(int)  # delta
     thumbnailProgress = Signal(int, int)  # (pending, total)
 
-    def __init__(self, api: PluginAPI, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        api: PluginAPI,
+        parent: QWidget | None = None,
+        thumbnails_enabled: Callable[[], bool] = lambda: True,
+    ) -> None:
         super().__init__(parent)
         self.api = api
         self.included_outputs = list[VideoOutputProxy]()
+        self._thumbnails_enabled = thumbnails_enabled
+        self._active_vs_index: int | None = None
+        self._render_generation = 0
+        self._thumbnail_clips = dict[int, VideoNode]()
+        self._clips_lock = Lock()
         self._max_thumbnail_tasks = max(1, QThreadPool.globalInstance().maxThreadCount() // 2)
         self._stop_thumbnails = Event()
         self._thumbnails_cond = Condition(Lock())
-        self._queued_thumbnails = deque[ThumbnailItem]()
+        self._queued_thumbnails = deque[tuple[ThumbnailItem, Time, VideoOutputProxy, int]]()
+        self._queued_keys = set[tuple[int, int]]()
+        self._inflight_keys = set[tuple[int, int]]()
         self._running_thumbnails = 0
         self._total_thumbnail_batch = 0
 
@@ -362,11 +370,14 @@ class FrameThumbnailList(QListWidget):
 
     @override
     def clear(self) -> None:
-        with self._thumbnails_cond:
-            self._queued_thumbnails.clear()
-            self._total_thumbnail_batch = self._running_thumbnails
-        self._schedule_thumbnails()
+        self._active_vs_index = None
+        self.cancel_queued_thumbnails()
         super().clear()
+
+    @override
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        self.refresh_thumbnail_mode()
 
     @override
     def keyPressEvent(self, event: QKeyEvent) -> None:
@@ -376,38 +387,13 @@ class FrameThumbnailList(QListWidget):
         else:
             super().keyPressEvent(event)
 
-    @cachedproperty
-    def thumbnail_clips(self) -> dict[int, VideoNode]:
-        out = dict[int, VideoNode]()
-
-        for voutput in self.included_outputs:
-            ar = voutput.vs_output.clip.width / voutput.vs_output.clip.height
-
-            target_h = self.ICON_SIZE.height()
-            target_w = round(target_h * ar)
-
-            if target_w > self.ICON_SIZE.width():
-                target_w = self.ICON_SIZE.width()
-                target_h = round(target_w * 1 / ar)
-
-            downscaled = core.resize.Bilinear(
-                voutput.vs_output.clip,
-                target_w,
-                target_h,
-                format=voutput.packer_sdr.format.vs,
-            )
-            packed = voutput.packer_sdr.to_rgb_packed(downscaled, alpha=None)
-
-            out[voutput.vs_index] = packed
-
-        return out
-
     @Slot()
     @Slot(bool)
     def add_item(
         self,
         frame: int | None = None,
         src_provider: FrameSourceProvider = FrameSourceProvider.MANUAL,
+        pict_types: Mapping[int, str] | None = None,
     ) -> None:
         if frame is not None:
             time = self.api.current_voutput.frame_to_time(frame)
@@ -421,25 +407,48 @@ class FrameThumbnailList(QListWidget):
                 self.setCurrentRow(i)
                 return
 
-        item = ThumbnailItem(time, frame, src_provider)
-        # Ensure the item has space for the icon before it's loaded
-        item.setSizeHint(QSize(self.ICON_SIZE.width() + self.spacing() * 2, 92))
+        self.add_items([(time, frame, src_provider, pict_types)])
 
-        # Find sorted insertion position
-        insert_idx = self.count()
-        for i in range(insert_idx):
-            if self.item(i).data(TIME_ROLE) > time:
-                insert_idx = i
-                break
+    def add_items(self, entries: Sequence[tuple[Time, int, FrameSourceProvider, Mapping[int, str] | None]]) -> None:
+        if not entries:
+            return
 
-        self.insertItem(insert_idx, item)
-        self.scrollToItem(item)
-        self.listSizeChanged.emit(1)
+        existing_times = {self.item(i).data(TIME_ROLE) for i in range(self.count())}
+        show_thumbnail = self._thumbnails_enabled()
+        active_idx = self._active_vs_index
+        added = 0
+        last_item: ThumbnailItem | None = None
 
-        with self._thumbnails_cond:
-            self._queued_thumbnails.append(item)
-            self._total_thumbnail_batch += 1
-        self._schedule_thumbnails()
+        for time, frame, src_provider, pict_types in entries:
+            if time in existing_times:
+                continue
+            existing_times.add(time)
+
+            item = ThumbnailItem(time, frame, src_provider, pict_types)
+            # Ensure the item has space for the icon before it's loaded
+            item.setSizeHint(QSize(self.ICON_SIZE.width() + self.spacing() * 2, 92))
+
+            if active_idx is not None:
+                item.update_display(active_idx, show_thumbnail=show_thumbnail)
+
+            insert_idx = self.count()
+            for i in range(insert_idx):
+                if self.item(i).data(TIME_ROLE) > time:
+                    insert_idx = i
+                    break
+
+            self.insertItem(insert_idx, item)
+            last_item = item
+            added += 1
+
+        if added == 0:
+            return
+
+        if last_item is not None:
+            self.scrollToItem(last_item)
+
+        self.listSizeChanged.emit(added)
+        self._queue_missing_thumbnails()
 
     @Slot()
     def remove_selected(self) -> None:
@@ -484,17 +493,50 @@ class FrameThumbnailList(QListWidget):
 
         QApplication.clipboard().setText(str(frame_numbers))
 
-    def get_data(self) -> list[tuple[Time, dict[int, ThumbnailItem.Metadata], FrameSourceProvider]]:
+    def get_data(self) -> list[tuple[Time, FrameSourceProvider]]:
         return [
-            (it.time, it.metadata, it.src_provider)
-            for i in range(self.count())
-            if isinstance(it := self.item(i), ThumbnailItem)
+            (it.time, it.src_provider) for i in range(self.count()) if isinstance(it := self.item(i), ThumbnailItem)
         ]
 
+    def update_pict_types(self, extracted: Sequence[ExtractedOutput], voutputs: Sequence[VideoOutputProxy]) -> None:
+        show_thumbnail = self._thumbnails_enabled()
+        for i in range(self.count()):
+            if not isinstance(it := self.item(i), ThumbnailItem):
+                continue
+            for out in extracted:
+                if (vout := next((v for v in voutputs if v.vs_index == out.vs_index), None)) is None:
+                    continue
+                frame_no = vout.time_to_frame(it.time)
+                if (pict_type := out.pict_types.get(frame_no)) is not None:
+                    it.pict_types[out.vs_index] = pict_type
+            if self._active_vs_index is not None:
+                it.update_display(self._active_vs_index, show_thumbnail=show_thumbnail)
+
     def update_thumbnails(self, idx: int) -> None:
+        self._active_vs_index = idx
+        self.cancel_queued_thumbnails()
+
+        show_thumbnail = self._thumbnails_enabled()
         for i in range(self.count()):
             if isinstance(it := self.item(i), ThumbnailItem):
-                it.update_metadata(idx)
+                it.update_display(idx, show_thumbnail=show_thumbnail)
+
+        self._queue_missing_thumbnails()
+
+    def refresh_thumbnail_mode(self) -> None:
+        if self._active_vs_index is None:
+            return
+
+        show_thumbnail = self._thumbnails_enabled()
+        if not show_thumbnail:
+            self.cancel_queued_thumbnails()
+
+        for i in range(self.count()):
+            if isinstance(it := self.item(i), ThumbnailItem):
+                it.update_display(self._active_vs_index, show_thumbnail=show_thumbnail)
+
+        if show_thumbnail:
+            self._queue_missing_thumbnails()
 
     @Slot(QPoint)
     def show_context_menu(self, pos: QPoint) -> None:
@@ -518,105 +560,163 @@ class FrameThumbnailList(QListWidget):
         menu.exec(self.mapToGlobal(pos))
         menu.deleteLater()
 
-    def has_pending_thumbnails(self) -> bool:
+    def cancel_queued_thumbnails(self) -> None:
         with self._thumbnails_cond:
-            return bool(self._queued_thumbnails or self._running_thumbnails)
+            self._render_generation += 1
+            self._queued_thumbnails.clear()
+            self._queued_keys.clear()
+            self._total_thumbnail_batch = self._running_thumbnails
+        self._schedule_thumbnails()
 
-    def wait_for_pending_thumbnails(self) -> UnifiedFuture[None]:
-        return to_thread_in_lane(TaskLane.WAITER, self, "WaitThumbnails", self._wait_thumbnails)
+    def _get_thumbnail_clip(self, voutput: VideoOutputProxy) -> VideoNode:
+        with self._clips_lock:
+            if (cached := self._thumbnail_clips.get(voutput.vs_index)) is not None:
+                return cached
 
-    def cancel_pending_thumbnails(self, timeout: float) -> None:
-        self._stop_thumbnails.set()
-        try:
-            with self._thumbnails_cond:
-                self._queued_thumbnails.clear()
-            self._wait_thumbnails(timeout)
-        finally:
-            self._stop_thumbnails.clear()
+        ar = voutput.vs_output.clip.width / voutput.vs_output.clip.height
 
-    def _wait_thumbnails(self, timeout: float | None = None) -> None:
+        target_h = self.ICON_SIZE.height()
+        target_w = round(target_h * ar)
+
+        if target_w > self.ICON_SIZE.width():
+            target_w = self.ICON_SIZE.width()
+            target_h = round(target_w * 1 / ar)
+
+        downscaled = core.resize.Bilinear(
+            voutput.vs_output.clip,
+            target_w,
+            target_h,
+            format=voutput.packer_sdr.format.vs,
+        )
+        packed = voutput.packer_sdr.to_rgb_packed(downscaled, alpha=None)
+
+        with self._clips_lock:
+            return self._thumbnail_clips.setdefault(voutput.vs_index, packed)
+
+    def _queue_missing_thumbnails(self) -> None:
+        if not self._thumbnails_enabled() or not self.isVisible() or self._active_vs_index is None:
+            return
+
+        voutput = next((v for v in self.included_outputs if v.vs_index == self._active_vs_index), None)
+        if voutput is None:
+            return
+
+        enqueued = 0
         with self._thumbnails_cond:
-            self._thumbnails_cond.wait_for(
-                lambda: not (self._queued_thumbnails or self._running_thumbnails),
-                timeout,
-            )
+            gen = self._render_generation
+            for i in range(self.count()):
+                if (not isinstance(it := self.item(i), ThumbnailItem)) or voutput.vs_index in it.thumbnails:
+                    continue
+                key = (id(it), voutput.vs_index)
+                if key in self._queued_keys or key in self._inflight_keys:
+                    continue
+                self._queued_keys.add(key)
+                self._queued_thumbnails.append((it, it.time, voutput, gen))
+                enqueued += 1
+            self._total_thumbnail_batch += enqueued
+
+        if enqueued > 0:
+            self._schedule_thumbnails()
 
     def _schedule_thumbnails(self) -> None:
-        to_start = list[ThumbnailItem]()
+        to_start = list[tuple[ThumbnailItem, Time, VideoOutputProxy, int]]()
         with self._thumbnails_cond:
             while self._queued_thumbnails and self._running_thumbnails < self._max_thumbnail_tasks:
+                entry = self._queued_thumbnails.popleft()
+                key = (id(entry[0]), entry[2].vs_index)
+                self._queued_keys.discard(key)
+                self._inflight_keys.add(key)
                 self._running_thumbnails += 1
-                to_start.append(self._queued_thumbnails.popleft())
+                to_start.append(entry)
 
             if not (pending := len(self._queued_thumbnails) + self._running_thumbnails):
                 self._total_thumbnail_batch = 0
                 self._thumbnails_cond.notify_all()
             total_batch = self._total_thumbnail_batch
 
-        for item in to_start:
-            fut = to_thread_scoped(self, "FetchThumbnail", self._fetch_thumbnail, item)
-            fut.add_done_callback(self._on_thumbnail_done)
+        def on_thumbnail_done(_: UnifiedFuture[None], *, key: tuple[int, int]) -> None:
+            with self._thumbnails_cond:
+                self._inflight_keys.discard(key)
+                self._running_thumbnails -= 1
+            self._schedule_thumbnails()
+
+        for item, item_time, voutput, generation in to_start:
+            key = (id(item), voutput.vs_index)
+            fut = to_thread_scoped(self, "FetchThumbnail", self._fetch_thumbnail, item, item_time, voutput, generation)
+            fut.add_done_callback(partial(on_thumbnail_done, key=key))
 
         self.thumbnailProgress.emit(pending, total_batch)
 
-    def _fetch_thumbnail(self, item: ThumbnailItem) -> None:
-        voutputs = {v.vs_index: v for v in self.included_outputs}
+    def _fetch_thumbnail(
+        self,
+        item: ThumbnailItem,
+        item_time: Time,
+        voutput: VideoOutputProxy,
+        generation: int,
+    ) -> None:
+        if self._stop_thumbnails.is_set() or generation != self._render_generation:
+            return
 
-        def apply_metadata(idx: int) -> None:
-            if Shiboken.isValid(self) and self.row(item) != -1:
-                item.update_metadata(idx)
+        idx = voutput.vs_index
+        frame_no = voutput.time_to_frame(item_time)
 
-        def on_success(frame: VideoFrame, idx: int) -> None:
-            if not (voutput := voutputs.get(idx)):
+        def apply_metadata(image: QImage, pict_type: str) -> None:
+            if not Shiboken.isValid(self) or self.row(item) == -1:
                 return
+            item.thumbnails[idx] = QPixmap.fromImage(image)
+            item.pict_types[idx] = pict_type
+            if idx == self._active_vs_index:
+                item.update_display(idx, show_thumbnail=self._thumbnails_enabled())
+
+        def on_success(frame: VideoFrame) -> None:
             with frame:
                 image = voutput.packer_sdr.frame_to_qimage(frame)
                 pict_type = get_prop(frame, "_PictType", str, default="?", func=self._fetch_thumbnail)
-            item.metadata[idx] = ThumbnailItem.Metadata(image, pict_type)
-
-            if idx == self.api.current_voutput.vs_index:
-                from_thread(apply_metadata, idx)
+            from_thread(apply_metadata, image, pict_type)
 
         def remove_failed_item() -> None:
-            if Shiboken.isValid(self) and (row := self.row(item)) != -1:
+            if Shiboken.isValid(self) and generation == self._render_generation and (row := self.row(item)) != -1:
                 self.takeItem(row)
+                self.listSizeChanged.emit(-1)
 
-        def on_error(e: BaseException, idx: int) -> None:
-            logger.warning("Failed to fetch thumbnail for output %d at frame %d: %s", idx, item.frame, e)
-            from_thread(remove_failed_item)
+        def on_error(e: BaseException) -> None:
+            logger.warning("Failed to fetch thumbnail for output %d at frame %d: %s", idx, frame_no, e)
+            if not self._stop_thumbnails.is_set() and generation == self._render_generation:
+                from_thread(remove_failed_item)
 
-        futs = list[UnifiedFuture[Any]]()
         with self.api.vs_context():
-            for i, tclip in self.thumbnail_clips.items():
-                if self._stop_thumbnails.is_set():
-                    return
-                s = partial(on_success, idx=i)
-                e = partial(on_error, idx=i)
-                f = vsengine.video.frame(tclip, item.frame).map(s).catch(e)
-                f.add_done_callback(lambda _: get_loop().next_cycle())
-                futs.append(f)
-        wait(futs)
-
-    def _on_thumbnail_done(self, _: UnifiedFuture[None]) -> None:
-        with self._thumbnails_cond:
-            self._running_thumbnails -= 1
-        self._schedule_thumbnails()
+            if self._stop_thumbnails.is_set() or generation != self._render_generation:
+                return
+            tclip = self._get_thumbnail_clip(voutput)
+            f = vsengine.video.frame(tclip, frame_no).map(on_success).catch(on_error)
+            f.add_done_callback(lambda _: get_loop().next_cycle())
+        wait([f])
 
     def _on_environment_clear(self) -> UnifiedFuture[None] | None:
         with self._thumbnails_cond:
+            self._render_generation += 1
             self._queued_thumbnails.clear()
+            self._queued_keys.clear()
             if not self._running_thumbnails:
-                cachedproperty.clear_cache(self)
+                with self._clips_lock:
+                    self._thumbnail_clips.clear()
                 self.included_outputs = []
+                self._active_vs_index = None
                 return None
             self._stop_thumbnails.set()
 
         def wait_and_clear() -> None:
             try:
-                self._wait_thumbnails(timeout=10)
+                with self._thumbnails_cond:
+                    self._thumbnails_cond.wait_for(
+                        lambda: not (self._queued_thumbnails or self._running_thumbnails),
+                        timeout=10,
+                    )
             finally:
-                cachedproperty.clear_cache(self)
+                with self._clips_lock:
+                    self._thumbnail_clips.clear()
                 self.included_outputs = []
+                self._active_vs_index = None
                 self._stop_thumbnails.clear()
 
         return to_thread_in_lane(TaskLane.WAITER, self, "CancelWaitThumbnails", wait_and_clear)

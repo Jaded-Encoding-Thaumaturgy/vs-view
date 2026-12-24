@@ -67,6 +67,7 @@ from .models import (
     ExtractedOutput,
     ExtractFramesConfig,
     FrameSourceProvider,
+    SelectedFrame,
     SelectFrameConfig,
     SlowPicsSources,
     TMDBTitle,
@@ -81,7 +82,6 @@ from .ui import (
     ProgressBar,
     TagsLineEdit,
     TagsListPopup,
-    ThumbnailItem,
     TMDBListPopup,
 )
 from .utils import demote_ssl_socket_logs
@@ -155,6 +155,14 @@ class GlobalSettings(BaseModel):
             tooltip="Automatically restore the selected frame list across script reloads.",
         ),
     ] = False
+    generate_thumbnails: Annotated[
+        bool,
+        Checkbox(
+            label="Generate thumbnails",
+            text="",
+            tooltip="Generate frame preview thumbnails for the active output.",
+        ),
+    ] = True
     auto_copy_slowpics_url: Annotated[
         bool,
         Checkbox(
@@ -345,7 +353,11 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
 
         toolbar.addWidget(self.frames_status_stack)
 
-        self.frames_list = FrameThumbnailList(self.api, frame_widget)
+        self.frames_list = FrameThumbnailList(
+            self.api,
+            frame_widget,
+            thumbnails_enabled=lambda: self.settings.global_.generate_thumbnails,
+        )
         self.frames_list.setToolTip("Double-click to seek to frame. Use 'Delete' to remove.")
         self.frames_list.itemDoubleClicked.connect(
             lambda item: self.api.playback.seek(
@@ -630,7 +642,7 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
             light=light,
             voutputs=self.selected_voutputs,
             curve_points=self.curve_points,
-            checked=[int(v.time_to_frame(t)) for t, *_ in self.frames_list.get_data()],
+            checked=[int(v.time_to_frame(t)) for t, _ in self.frames_list.get_data()],
             pict_types=pict_types,
             should_check_pict=len(pict_types) < 3 and self.pict_types_supported,
             should_check_combed=not self.combed_cb.isChecked(),
@@ -651,7 +663,7 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
 
         return ExtractFramesConfig(
             storage=storage,
-            frames_data=self.frames_list.get_data(),
+            frames_data=[t for t, _ in self.frames_list.get_data()],
             voutputs=self.selected_voutputs,
             dither_type=dither_type,
         )
@@ -722,9 +734,7 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
 
         if self._pending_restore_data:
             pending, self._pending_restore_data = self._pending_restore_data, None
-            v = self.api.current_voutput
-            for t, provider in pending:
-                self.frames_list.add_item(frame=v.time_to_frame(t), src_provider=provider)
+            self.frames_list.add_items([(t, voutput.time_to_frame(t), provider, None) for t, provider in pending])
 
         self.frames_list.update_thumbnails(voutput.vs_index)
 
@@ -768,7 +778,7 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
         self._update_frames_count()
 
         if self.settings.global_.auto_load_frames:
-            self._current_data = [(d[0], d[2]) for d in self.frames_list.get_data()]
+            self._current_data = self.frames_list.get_data()
         else:
             self._current_data = None
 
@@ -840,9 +850,11 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
             )
             return
 
+        v = self.api.current_voutput
+        valid_entries = list[tuple[Time, int, FrameSourceProvider, None]]()
         for f in frames:
-            if f in range(self.api.current_voutput.info.total_frames):
-                self.frames_list.add_item(frame=f)
+            if f in range(v.info.total_frames):
+                valid_entries.append((v.frame_to_time(f), f, FrameSourceProvider.MANUAL, None))
             else:
                 self.api.notify(
                     f"Skipping invalid frame number: {f}",
@@ -850,6 +862,7 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
                     self.display_name,
                     f"{self.identifier}.frame_list",
                 )
+        self.frames_list.add_items(valid_entries)
 
     @Slot()
     def on_select_frames_clicked(self) -> None:
@@ -875,10 +888,11 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
             self._pending_select_frames = None
             self._select_frames_worker = None
 
-        def on_success(times: list[tuple[Time, FrameSourceProvider]]) -> None:
+        def on_success(selected: list[SelectedFrame]) -> None:
             v = self.api.current_voutput
-            for t, src_provider in times:
-                self.frames_list.add_item(frame=v.time_to_frame(t), src_provider=src_provider)
+            self.frames_list.add_items(
+                [(sf.time, v.time_to_frame(sf.time), sf.src_provider, sf.pict_types) for sf in selected]
+            )
 
         def on_error(exc: BaseException) -> None:
             if isinstance(exc, CancelledError):
@@ -910,10 +924,12 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
                 self.progress_stack.hide()
                 self._pending_extract_frames = None
                 self._extract_frames_worker = None
+                self.frames_list.refresh_thumbnail_mode()
 
             def on_success(extracted: list[ExtractedOutput]) -> list[ExtractedOutput]:
                 self._extracted = extracted
                 self._extraction_finished = True
+                self.frames_list.update_pict_types(extracted, self.selected_voutputs)
                 return extracted
 
             def on_error(exc: BaseException) -> list[ExtractedOutput]:
@@ -930,6 +946,7 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
 
             self._extraction_finished = False
             self._extracted = None
+            self.frames_list.cancel_queued_thumbnails()
 
             worker = ExtractFramesWorker(self.api, self._extract_frames_config, self.progress_bar.update_progress, self)
             self._extract_frames_worker = worker
@@ -941,18 +958,12 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
             )
             self._update_buttons_state()
 
-        def execute_extract(*_: Any) -> None:
-            if self.frames_list.has_pending_thumbnails():
-                self.frames_list.wait_for_pending_thumbnails().then(prepare_and_extract, on_loop=True)
-            else:
-                prepare_and_extract()
-
         self.clip_section.setDisabled(True)
 
         if self._pending_select_frames:
-            self._pending_select_frames.map(execute_extract, on_loop=True)
+            self._pending_select_frames.map(prepare_and_extract, on_loop=True)
         else:
-            execute_extract()
+            prepare_and_extract()
 
     @Slot(str)
     def on_tmdb_text_changed(self, text: str) -> None:
@@ -1102,7 +1113,7 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
     @run_in_background(name="PrepareAndUpload")
     def _prepare_and_upload(
         self,
-        data: list[tuple[Time, dict[int, ThumbnailItem.Metadata], FrameSourceProvider]],
+        data: list[tuple[Time, FrameSourceProvider]],
         voutputs: dict[int, VideoOutputProxy],
         labels: dict[int, str],
     ) -> None:
@@ -1114,7 +1125,7 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
 
     def _start_upload(
         self,
-        data: list[tuple[Time, dict[int, ThumbnailItem.Metadata], FrameSourceProvider]],
+        data: list[tuple[Time, FrameSourceProvider]],
         voutputs: dict[int, VideoOutputProxy],
         labels: dict[int, str],
     ) -> None:
@@ -1128,7 +1139,7 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
             self._on_upload_error()
             return
 
-        src_providers = [src_provider for _, _, src_provider in data]
+        src_providers = [src_provider for _, src_provider in data]
         autogenerated_count = len([p for p in src_providers if p.name.startswith("RANDOM")])
 
         if len(src_providers) > 100:
@@ -1153,7 +1164,7 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
             images = list[ComparisonImage]()
             output = voutputs[extracted.vs_index]
 
-            for time, metadata, _ in data:
+            for time, _ in data:
                 frame = output.time_to_frame(time)
                 image_path = extracted.images.get(frame)
 
@@ -1167,7 +1178,8 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
                     self._on_upload_error()
                     return
 
-                images.append(ComparisonImage(image_path, metadata[output.vs_index].pict_type, frame, time.to_ts()))
+                pict_type = extracted.pict_types.get(frame, "?")
+                images.append(ComparisonImage(image_path, pict_type, frame, time.to_ts()))
 
             sources.append(ComparisonSource(labels[extracted.vs_index], images))
 
