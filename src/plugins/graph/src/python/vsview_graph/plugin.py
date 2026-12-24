@@ -1,18 +1,19 @@
 from __future__ import annotations
 
 import base64
-import threading
 from functools import partial
 from logging import getLogger
 from pathlib import Path
 from typing import Any, Literal, NamedTuple, assert_never, cast, override
 
-import vsengine
+import vapoursynth as vs
 import vsgraph
 from jetpytools import fallback
 from PySide6.QtCore import QUrl, QUrlQuery, Slot
 from PySide6.QtGui import QCursor, QImage, QShowEvent
 from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QVBoxLayout, QWidget
+from shiboken6 import Shiboken
+from vsengine import Cancelled
 from vsengine.futures import UnifiedFuture
 
 from vsview.api import (
@@ -20,8 +21,10 @@ from vsview.api import (
     PluginAPI,
     VideoOutputProxy,
     WidgetPluginBase,
+    assert_main_thread,
+    assert_not_main_thread,
     run_in_background,
-    run_in_loop,
+    to_thread_scoped,
 )
 from vsview.env import getenv_bool
 
@@ -69,7 +72,6 @@ class GraphPlugin(WidgetPluginBase[GraphSettings, None]):
         self._generation = 0
         self._sent_key: tuple[int, int] | None = None
         self._last_sent_timings = dict[str, int]()
-        self._load_lock = threading.RLock()
 
         self._load_ready = False
 
@@ -178,8 +180,8 @@ class GraphPlugin(WidgetPluginBase[GraphSettings, None]):
         self.update_outputs()
         self.update_graph(force_layout=True)
 
-    @run_in_loop(return_future=False)
     def update_outputs(self) -> None:
+        assert_main_thread("GraphPlugin.update_outputs")
         if not self.view.bridge.is_ready:
             return
 
@@ -203,35 +205,23 @@ class GraphPlugin(WidgetPluginBase[GraphSettings, None]):
         )
 
     def update_graph(self, *, force_layout: bool = False, refresh: bool = False) -> UnifiedFuture[None]:
+        assert_main_thread("GraphPlugin.update_graph")
         if not self.view.bridge.is_ready:
             return UnifiedFuture.resolve(None)
 
-        return self._update_graph(force_layout=force_layout, refresh=refresh)
-
-    @run_in_background(name="UpdateGraph")
-    def _update_graph(self, *, force_layout: bool, refresh: bool) -> None:
-        if self.api.is_playing or (not force_layout and not vsengine.from_thread(self.isVisible).result()):
+        if self.api.is_playing or (not force_layout and not self.isVisible()):
             self._is_dirty = True
-            return
+            return UnifiedFuture.resolve(None)
 
         self._is_dirty = False
+        generation = self._generation
+        key = self._current_output_key()
 
-        with self._load_lock:
-            generation = self._generation
-            key = self._current_output_key()
+        if refresh:
+            self._graph_cache.pop(key, None)
 
-            cached = self._load_graph(key, refresh=refresh)
-
-            if generation != self._generation:
-                return
-
-            if cached is None:
-                self.view.bridge.dispatch(
-                    PyToJsCommand.SET_ERROR,
-                    {"message": f"Failed to inspect the dependency graph of output {key}. See the log for details."},
-                )
-                return
-
+        def apply_graph(cached: CachedGraph) -> None:
+            assert_main_thread("GraphPlugin._apply_graph_on_main")
             node_ids = {n.id for n in cached.graph.nodes}
             sent_key = (generation, key)
             must_send_data = force_layout or sent_key != self._sent_key
@@ -267,6 +257,29 @@ class GraphPlugin(WidgetPluginBase[GraphSettings, None]):
 
             self._last_sent_timings = timings_map
             self.view.bridge.dispatch(PyToJsCommand.UPDATE_TIMINGS, {"timings": timings})
+
+        def dispatch_error() -> None:
+            self.view.bridge.dispatch(
+                PyToJsCommand.SET_ERROR,
+                {"message": f"Failed to inspect the dependency graph of output {key}. See the log for details."},
+            )
+
+        if (cached := self._graph_cache.get(key)) is not None:
+            return UnifiedFuture.from_call(apply_graph, cached)
+
+        if (source_clip := self._resolve_source_clip(key)) is None:
+            return UnifiedFuture.from_call(dispatch_error)
+
+        def finish(cached: CachedGraph | None) -> None:
+            if not Shiboken.isValid(self) or generation != self._generation:
+                return
+            if cached is None:
+                dispatch_error()
+                return
+            self._graph_cache[key] = cached
+            apply_graph(cached)
+
+        return to_thread_scoped(self, "ExtractGraph", self._extract_graph, key, source_clip).map(finish, on_loop=True)
 
     @Slot()
     def _on_web_ready(self) -> None:
@@ -387,8 +400,8 @@ class GraphPlugin(WidgetPluginBase[GraphSettings, None]):
         ]
         self.view.bridge.dispatch(PyToJsCommand.SET_KEYBINDINGS, {"keybindings": rules})
 
-    @run_in_loop(return_future=False)
     def _load_page(self) -> None:
+        assert_main_thread("GraphPlugin._load_page")
         tokens = extract_theme_tokens(self.palette())
         query = QUrlQuery()
         query.addQueryItem("windowColorRole", tokens["bg"])
@@ -403,74 +416,116 @@ class GraphPlugin(WidgetPluginBase[GraphSettings, None]):
         url.setQuery(query)
         self.view.load(url)
 
-    @run_in_background(name="CopyNodeInfo")
     def _copy_node_info(self, node_id: str, target: NodeCopyTarget, frame_idx: int = 0) -> None:
+        assert_main_thread("GraphPlugin._copy_node_info")
         if target == NodeCopyTarget.ID:
-            vsengine.from_thread(lambda: QApplication.clipboard().setText(node_id))
+            QApplication.clipboard().setText(node_id)
             self.api.statusMessage.emit(f"Copied {target.description}")
             return
 
-        if (cached := self._load_graph(self._current_output_key())) is None:
+        generation = self._generation
+        key = self._current_output_key()
+        cached = self._graph_cache.get(key)
+        source_clip: vs.VideoNode | None = None
+        if cached is None and (source_clip := self._resolve_source_clip(key)) is None:
             return
 
-        if (node := cached.graph.nodes_by_id.get(node_id)) is None:
-            self.api.notify(
-                f"Cannot copy {target.description}: node '{node_id}' not found in current graph.",
-                NotificationSeverity.WARNING,
-                self.display_name,
-            )
-            return
+        @run_in_background(name="CopyNodeInfo", owner=self)
+        def build_info() -> tuple[CachedGraph, str] | None:
+            nonlocal cached
+            if cached is None and (source_clip is None or (cached := self._extract_graph(key, source_clip)) is None):
+                return None
 
-        with self.api.vs_context():
-            match target:
-                case NodeCopyTarget.CALL:
-                    text = build_filter_call(node, frame_idx)
-                case NodeCopyTarget.REPORT:
-                    text = build_node_report(node, is_root=node.id == cached.graph.root_id)
-                case _:
-                    assert_never(target)
+            if (node := cached.graph.nodes_by_id.get(node_id)) is None:
+                self.api.notify(
+                    f"Cannot copy {target.description}: node '{node_id}' not found in current graph.",
+                    NotificationSeverity.WARNING,
+                    self.display_name,
+                )
+                return None
 
-        vsengine.from_thread(lambda: QApplication.clipboard().setText(text))
-        self.api.statusMessage.emit(f"Copied {target.description}")
+            with self.api.vs_context():
+                match target:
+                    case NodeCopyTarget.CALL:
+                        text = build_filter_call(node, frame_idx)
+                    case NodeCopyTarget.REPORT:
+                        text = build_node_report(node, is_root=node.id == cached.graph.root_id)
+                    case _:
+                        assert_never(target)
 
-    @run_in_background(name="ExportGraph")
+            return cached, text
+
+        def on_done(result: tuple[CachedGraph, str] | None) -> None:
+            if not Shiboken.isValid(self) or result is None:
+                return
+            extracted, text = result
+            if generation == self._generation:
+                self._graph_cache[key] = extracted
+            QApplication.clipboard().setText(text)
+            self.api.statusMessage.emit(f"Copied {target.description}")
+
+        build_info().map(on_done, on_loop=True)
+
     def _export_graph(self, fmt: ExportFormat, clipboard: bool) -> None:
-        if (cached := self._load_graph(self._current_output_key())) is None:
+        assert_main_thread("GraphPlugin._export_graph")
+        selected_path: str | None = None
+        if not clipboard:
+            selected, _ = QFileDialog.getSaveFileName(
+                self,
+                "Export Dependency Graph",
+                str(self.default_export_dir / f"{self.default_export_stem}-graph{fmt.suffix}"),
+                fmt.file_filter,
+            )
+            if not selected:
+                return
+            selected_path = selected
+
+        generation = self._generation
+        key = self._current_output_key()
+        cached = self._graph_cache.get(key)
+        source_clip: vs.VideoNode | None = None
+        if cached is None and (source_clip := self._resolve_source_clip(key)) is None:
             return
 
         direction = fallback(self._view_direction, self.settings.global_.direction)
 
-        with self.api.vs_context():
-            match fmt:
-                case ExportFormat.DOT:
-                    text = cached.graph.to_dot(direction=direction)
-                case ExportFormat.MERMAID:
-                    text = cached.graph.to_mermaid()
-                case ExportFormat.ASCII:
-                    text = cached.graph.to_ascii()
-                case ExportFormat.JSON:
-                    text = cached.graph.to_json(indent=2)
-                case _:
-                    assert_never(fmt)
+        @run_in_background(name="ExportGraph", owner=self)
+        def get_graph() -> tuple[CachedGraph, str] | None:
+            nonlocal cached
+            if cached is None and (source_clip is None or (cached := self._extract_graph(key, source_clip)) is None):
+                return None
 
-        if clipboard:
-            vsengine.from_thread(lambda: QApplication.clipboard().setText(text))
-            self.api.statusMessage.emit(f"Copied dependency graph as {fmt.upper()}")
-            return
+            with self.api.vs_context():
+                match fmt:
+                    case ExportFormat.DOT:
+                        text = cached.graph.to_dot(direction=direction)
+                    case ExportFormat.MERMAID:
+                        text = cached.graph.to_mermaid()
+                    case ExportFormat.ASCII:
+                        text = cached.graph.to_ascii()
+                    case ExportFormat.JSON:
+                        text = cached.graph.to_json(indent=2)
+                    case _:
+                        assert_never(fmt)
 
-        selected, _ = vsengine.from_thread(
-            QFileDialog.getSaveFileName,
-            self,
-            "Export Dependency Graph",
-            str(self.default_export_dir / f"{self.default_export_stem}-graph{fmt.suffix}"),
-            fmt.file_filter,
-        ).result()
+            if selected_path is not None:
+                Path(selected_path).write_text(text, encoding="utf-8")
 
-        if not selected:
-            return
+            return cached, text
 
-        Path(selected).write_text(text, encoding="utf-8")
-        self.api.statusMessage.emit(f"Saved dependency graph to {selected}")
+        def on_done(result: tuple[CachedGraph, str] | None) -> None:
+            if not Shiboken.isValid(self) or result is None:
+                return
+            extracted, text = result
+            if generation == self._generation:
+                self._graph_cache[key] = extracted
+            if clipboard:
+                QApplication.clipboard().setText(text)
+                self.api.statusMessage.emit(f"Copied dependency graph as {fmt.upper()}")
+            elif selected_path is not None:
+                self.api.statusMessage.emit(f"Saved dependency graph to {selected_path}")
+
+        get_graph().map(on_done, on_loop=True)
 
     def _reload(self) -> None:
         self.update_outputs()
@@ -479,49 +534,48 @@ class GraphPlugin(WidgetPluginBase[GraphSettings, None]):
     def _current_output_key(self) -> int:
         return fallback(self._selected_idx, self.api.current_voutput.vs_index)
 
-    def _load_graph(self, key: int, *, refresh: bool = False) -> CachedGraph | None:
-        with self._load_lock:
-            if refresh:
-                self._graph_cache.pop(key, None)
+    def _resolve_source_clip(self, key: int) -> vs.VideoNode | None:
+        assert_main_thread("GraphPlugin._resolve_source_clip")
+        if (voutput := next((v for v in self.api.voutputs if v.vs_index == key), None)) is None:
+            self.api.notify(
+                f"Failed to extract graph: output {key} does not exist",
+                NotificationSeverity.ERROR,
+                self.display_name,
+            )
+            return None
+        return voutput.source_clip
 
-            if (cached := self._graph_cache.get(key)) is not None:
-                return cached
-
-            if (voutput := next((v for v in self.api.voutputs if v.vs_index == key), None)) is None:
-                self.api.notify(
-                    f"Failed to extract graph: output {key} does not exist",
-                    NotificationSeverity.ERROR,
-                    self.display_name,
-                )
+    def _extract_graph(self, key: int, source_clip: vs.VideoNode) -> CachedGraph | None:
+        assert_not_main_thread("GraphPlugin._extract_graph")
+        with self.api.vs_context():
+            try:
+                graph = vsgraph.get_graph(source_clip)
+                return CachedGraph(graph=graph, payload=enrich_cytoscape_payload(graph, graph.to_cytoscape()))
+            except Exception as e:
+                self.api.notify(f"Failed to extract graph from output {key}: {e}", "error", self.display_name)
+                logger.debug("Full traceback:", exc_info=e)
                 return None
 
-            generation = self._generation
-
-            with self.api.vs_context():
-                try:
-                    graph = vsgraph.get_graph(voutput.source_clip)
-                    cached = CachedGraph(graph=graph, payload=enrich_cytoscape_payload(graph, graph.to_cytoscape()))
-                except Exception as e:
-                    self.api.notify(f"Failed to extract graph from output {key}: {e}", "error", self.display_name)
-                    logger.debug("Full traceback:", exc_info=e)
-                    return None
-
-            self._graph_cache[key] = cached
-            if generation != self._generation:
-                self._graph_cache.pop(key, None)
-
-            return cached
-
-    @run_in_background(name="CopyImage")
     def _copy_image(self, data_base64: str) -> None:
-        encoded = data_base64.split(",", 1)[-1].strip()
-        image = QImage()
-        if not image.loadFromData(base64.b64decode(encoded, validate=True), "PNG"):
-            self.api.notify("Failed to copy graph image: the image is empty or invalid", "error", self.display_name)
-            return
-        vsengine.from_thread(lambda: QApplication.clipboard().setImage(image))
-        self.api.statusMessage.emit("Copied graph image to clipboard")
-        logger.info("Copied graph image to clipboard")
+        assert_main_thread("GraphPlugin._copy_image")
+
+        @run_in_background(name="DecodeImage", owner=self)
+        def decode_image() -> QImage:
+            encoded = data_base64.split(",", 1)[-1].strip()
+            image = QImage()
+            if not image.loadFromData(base64.b64decode(encoded, validate=True), "PNG"):
+                self.api.notify("Failed to copy graph image: the image is empty or invalid", "error", self.display_name)
+                raise Cancelled
+            return image
+
+        def on_decoded(image: QImage) -> None:
+            if not Shiboken.isValid(self):
+                return
+            QApplication.clipboard().setImage(image)
+            self.api.statusMessage.emit("Copied graph image to clipboard")
+            logger.info("Copied graph image to clipboard")
+
+        decode_image().map(on_decoded, on_loop=True)
 
     @run_in_background(name="SaveImage")
     def _save_image(self, path: str, data_base64: str) -> None:
