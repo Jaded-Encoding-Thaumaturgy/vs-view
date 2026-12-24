@@ -91,7 +91,7 @@ class PendingAudioNode:
 
 # FrameBuffer Tests
 def test_frame_buffer_register_plugin_node(video_output: VideoOutput, env: ManagedEnvironment) -> None:
-    fb = FrameBuffer(video_output, env)
+    fb = FrameBuffer(video_output)
     with env.use():
         plugin_node = env.core.std.BlankClip(format=vs.RGB24, width=64, height=64, length=10)
 
@@ -116,7 +116,7 @@ def test_frame_buffer_register_plugin_node(video_output: VideoOutput, env: Manag
 
 
 def test_frame_buffer_register_plugin_node_allow_shorter(video_output: VideoOutput, env: ManagedEnvironment) -> None:
-    fb = FrameBuffer(video_output, env)
+    fb = FrameBuffer(video_output)
     with env.use():
         short_node = env.core.std.BlankClip(format=vs.RGB24, width=64, height=64, length=3)
 
@@ -135,7 +135,7 @@ def test_frame_buffer_register_plugin_node_allow_shorter(video_output: VideoOutp
     assert seen == {1: True, 2: True, 3: False, 4: False}
 
     # Starting past the shorter clip's end still succeeds cleanly.
-    fb_past = FrameBuffer(video_output, env)
+    fb_past = FrameBuffer(video_output)
     fb_past.register_plugin_node("short_plugin", short_node, allow_shorter=True)
     fb_past.allocate(range(4, 7))
     fb_past.wait_for_first_frame()
@@ -151,7 +151,7 @@ def test_frame_buffer_register_plugin_node_allow_shorter(video_output: VideoOutp
 def test_frame_buffer_register_plugin_node_strict_fails_out_of_range(
     video_output: VideoOutput, env: ManagedEnvironment
 ) -> None:
-    fb = FrameBuffer(video_output, env)
+    fb = FrameBuffer(video_output)
     with env.use():
         short_node = env.core.std.BlankClip(format=vs.RGB24, width=64, height=64, length=2)
 
@@ -162,8 +162,8 @@ def test_frame_buffer_register_plugin_node_strict_fails_out_of_range(
         fb.wait_for_first_frame()
 
 
-def test_frame_buffer_allocate_normal_range(video_output: VideoOutput, env: ManagedEnvironment) -> None:
-    fb = FrameBuffer(video_output, env)
+def test_frame_buffer_allocate_normal_range(video_output: VideoOutput) -> None:
+    fb = FrameBuffer(video_output)
 
     # Frame 0 is skipped by _create_play_frames, so range(0, 10) yields frames 1..9 (9 frames total).
     fb.allocate(range(10))
@@ -177,7 +177,7 @@ def test_frame_buffer_allocate_normal_range(video_output: VideoOutput, env: Mana
     assert fb.get_next_frame() is None
 
     # Test with range larger than default buffer size (range(0, 30) -> 29 frames total)
-    fb2 = FrameBuffer(video_output, env)
+    fb2 = FrameBuffer(video_output)
     fb2.allocate(range(30))
 
     drained_frames2 = list[int]()
@@ -189,8 +189,8 @@ def test_frame_buffer_allocate_normal_range(video_output: VideoOutput, env: Mana
     assert fb2.get_next_frame() is None
 
 
-def test_frame_buffer_allocate_loop(video_output: VideoOutput, env: ManagedEnvironment) -> None:
-    fb = FrameBuffer(video_output, env)
+def test_frame_buffer_allocate_loop(video_output: VideoOutput) -> None:
+    fb = FrameBuffer(video_output)
     buffer_size = SettingsManager.global_settings.playback.buffer_size
 
     # range(0, 3) skips initial frame 0 on start, then loops [0, 1, 2] cyclically.
@@ -206,8 +206,8 @@ def test_frame_buffer_allocate_loop(video_output: VideoOutput, env: ManagedEnvir
     assert drained_frames == expected_frames
 
 
-def test_frame_buffer_allocate_when_invalidated(video_output: VideoOutput, env: ManagedEnvironment) -> None:
-    fb = FrameBuffer(video_output, env)
+def test_frame_buffer_allocate_when_invalidated(video_output: VideoOutput) -> None:
+    fb = FrameBuffer(video_output)
     fut = fb.invalidate()
     fut.result()
 
@@ -216,7 +216,7 @@ def test_frame_buffer_allocate_when_invalidated(video_output: VideoOutput, env: 
 
 
 def test_frame_buffer_get_next_frame_normal(video_output: VideoOutput, env: ManagedEnvironment) -> None:
-    fb = FrameBuffer(video_output, env)
+    fb = FrameBuffer(video_output)
     with env.use():
         plugin_node = env.core.std.BlankClip(format=vs.RGB24, width=64, height=64, length=50)
     fb.register_plugin_node("plugin_a", plugin_node)
@@ -258,13 +258,13 @@ def test_frame_buffer_get_next_frame_normal(video_output: VideoOutput, env: Mana
     assert isinstance(plugin_frames2["plugin_a"], vs.VideoFrame)
 
 
-def test_frame_buffer_get_next_frame_empty(video_output: VideoOutput, env: ManagedEnvironment) -> None:
-    fb = FrameBuffer(video_output, env)
+def test_frame_buffer_get_next_frame_empty(video_output: VideoOutput) -> None:
+    fb = FrameBuffer(video_output)
     assert fb.get_next_frame() is None
 
 
-def test_frame_buffer_get_next_frame_invalidated(video_output: VideoOutput, env: ManagedEnvironment) -> None:
-    fb = FrameBuffer(video_output, env)
+def test_frame_buffer_get_next_frame_invalidated(video_output: VideoOutput) -> None:
+    fb = FrameBuffer(video_output)
     fb.allocate(range(10))
     fut = fb.invalidate()
     fut.result()
@@ -275,7 +275,7 @@ def test_frame_buffer_get_next_frame_invalidated(video_output: VideoOutput, env:
 def test_frame_buffer_get_next_frame_main_error_closes_plugin_futures(
     video_output: VideoOutput, env: ManagedEnvironment
 ) -> None:
-    fb = FrameBuffer(video_output, env)
+    fb = FrameBuffer(video_output)
     with env.use():
         base_clip = env.core.std.BlankClip(format=vs.RGB24, width=64, height=64, length=10)
         video_output.prepared_clip = env.core.std.FrameEval(
@@ -305,7 +305,7 @@ def test_frame_buffer_get_next_frame_main_error_closes_plugin_futures(
 def test_frame_buffer_get_next_frame_main_and_plugin_error_exception_group(
     video_output: VideoOutput, env: ManagedEnvironment
 ) -> None:
-    fb = FrameBuffer(video_output, env)
+    fb = FrameBuffer(video_output)
     with env.use():
         base_clip = env.core.std.BlankClip(format=vs.RGB24, width=64, height=64, length=10)
         video_output.prepared_clip = env.core.std.FrameEval(
@@ -333,7 +333,7 @@ def test_frame_buffer_get_next_frame_main_and_plugin_error_exception_group(
 def test_frame_buffer_get_next_frame_skips_a_failed_plugin_frame(
     video_output: VideoOutput, env: ManagedEnvironment
 ) -> None:
-    fb = FrameBuffer(video_output, env)
+    fb = FrameBuffer(video_output)
     with env.use():
         base_clip = env.core.std.BlankClip(format=vs.RGB24, width=64, height=64, length=10)
         failing_plugin = env.core.std.FrameEval(
@@ -353,8 +353,8 @@ def test_frame_buffer_get_next_frame_skips_a_failed_plugin_frame(
     assert plugin_frames == {}
 
 
-def test_frame_buffer_wait_for_first_frame_normal(video_output: VideoOutput, env: ManagedEnvironment) -> None:
-    fb = FrameBuffer(video_output, env)
+def test_frame_buffer_wait_for_first_frame_normal(video_output: VideoOutput) -> None:
+    fb = FrameBuffer(video_output)
     fb.allocate(range(5))
 
     stall_called = False
@@ -379,7 +379,7 @@ def test_frame_buffer_wait_for_first_frame_timeout_stall_cb(video_output: VideoO
             lambda n: (event.wait(timeout=5.0), base_clip)[1],
         )
 
-    fb = FrameBuffer(video_output, env)
+    fb = FrameBuffer(video_output)
     fb.allocate(range(2))
 
     stall_called = False
@@ -396,10 +396,8 @@ def test_frame_buffer_wait_for_first_frame_timeout_stall_cb(video_output: VideoO
     assert is_stall_called() is True
 
 
-def test_frame_buffer_wait_for_first_frame_empty_or_invalidated(
-    video_output: VideoOutput, env: ManagedEnvironment
-) -> None:
-    fb = FrameBuffer(video_output, env)
+def test_frame_buffer_wait_for_first_frame_empty_or_invalidated(video_output: VideoOutput) -> None:
+    fb = FrameBuffer(video_output)
     stall_called = False
 
     def is_stall_called() -> bool:
@@ -422,7 +420,7 @@ def test_frame_buffer_wait_for_first_frame_empty_or_invalidated(
 
 
 def test_frame_buffer_invalidate_and_clear(video_output: VideoOutput, env: ManagedEnvironment) -> None:
-    fb = FrameBuffer(video_output, env)
+    fb = FrameBuffer(video_output)
     with env.use():
         plugin_node = env.core.std.BlankClip(format=vs.RGB24, width=64, height=64, length=20)
     fb.register_plugin_node("plug", plugin_node)
@@ -443,13 +441,12 @@ def test_frame_buffer_invalidate_and_clear(video_output: VideoOutput, env: Manag
 
 def test_frame_buffer_clear_does_not_block_on_frames_that_never_finish(
     video_output: VideoOutput,
-    env: ManagedEnvironment,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     unresolved_fut = Future[vs.VideoFrame]()
     monkeypatch.setattr(video_output, "prepared_clip", PendingVideoNode(video_output.prepared_clip, unresolved_fut))
 
-    fb = FrameBuffer(video_output, env)
+    fb = FrameBuffer(video_output)
     fb.allocate(range(2))
 
     def fake_wait(fs: Any, timeout: float | None = None) -> tuple[set[Any], set[Any]]:
@@ -466,8 +463,8 @@ def test_frame_buffer_clear_does_not_block_on_frames_that_never_finish(
 
 
 # AudioBuffer Tests
-def test_audio_buffer_allocate(audio_output: AudioOutput, env: ManagedEnvironment) -> None:
-    ab = AudioBuffer(audio_output, env)
+def test_audio_buffer_allocate(audio_output: AudioOutput) -> None:
+    ab = AudioBuffer(audio_output)
 
     # AudioBuffer does not skip the first frame
     ab.allocate(range(5))
@@ -479,7 +476,7 @@ def test_audio_buffer_allocate(audio_output: AudioOutput, env: ManagedEnvironmen
     assert isinstance(res[1], vs.AudioFrame)
 
     # Test loop=True
-    ab_loop = AudioBuffer(audio_output, env)
+    ab_loop = AudioBuffer(audio_output)
     ab_loop.allocate(range(2), loop=True)
 
     ab_loop.wait_for_first_frame(timeout=5.0)
@@ -498,15 +495,15 @@ def test_audio_buffer_allocate(audio_output: AudioOutput, env: ManagedEnvironmen
     assert res_loop[0] == 0
 
     # Test already invalidated
-    ab_inv = AudioBuffer(audio_output, env)
+    ab_inv = AudioBuffer(audio_output)
     fut = ab_inv.invalidate()
     fut.result()
     ab_inv.allocate(range(10))
     assert ab_inv.get_next_frame() is None
 
 
-def test_audio_buffer_get_next_frame_normal(audio_output: AudioOutput, env: ManagedEnvironment) -> None:
-    ab = AudioBuffer(audio_output, env)
+def test_audio_buffer_get_next_frame_normal(audio_output: AudioOutput) -> None:
+    ab = AudioBuffer(audio_output)
     ab.allocate(range(10))
 
     # Wait for the first future to be done so get_next_frame returns it
@@ -535,7 +532,7 @@ def test_audio_buffer_get_next_frame_not_done(
     pending_fut = Future[vs.AudioFrame]()
     monkeypatch.setattr(audio_output, "playback_audio", PendingAudioNode(raw_audio, pending_fut))
 
-    ab = AudioBuffer(audio_output, env)
+    ab = AudioBuffer(audio_output)
     ab.allocate(range(1))
 
     # If future is not done, returns None and does not pop
@@ -554,8 +551,8 @@ def test_audio_buffer_get_next_frame_not_done(
     assert ab.get_next_frame() is None
 
 
-def test_audio_buffer_get_next_frame_empty_and_invalidated(audio_output: AudioOutput, env: ManagedEnvironment) -> None:
-    ab = AudioBuffer(audio_output, env)
+def test_audio_buffer_get_next_frame_empty_and_invalidated(audio_output: AudioOutput) -> None:
+    ab = AudioBuffer(audio_output)
     assert ab.get_next_frame() is None
 
     ab.allocate(range(5))
@@ -564,17 +561,13 @@ def test_audio_buffer_get_next_frame_empty_and_invalidated(audio_output: AudioOu
     assert ab.get_next_frame() is None
 
 
-def test_audio_buffer_get_next_frame_exception(
-    audio_output: AudioOutput,
-    env: ManagedEnvironment,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_audio_buffer_get_next_frame_exception(audio_output: AudioOutput, monkeypatch: pytest.MonkeyPatch) -> None:
     raw_audio = audio_output.playback_audio
     err_fut = Future[vs.AudioFrame]()
     err_fut.set_exception(RuntimeError("Audio frame error"))
     monkeypatch.setattr(audio_output, "playback_audio", PendingAudioNode(raw_audio, err_fut))
 
-    ab = AudioBuffer(audio_output, env)
+    ab = AudioBuffer(audio_output)
     ab.allocate(range(3, 4))
 
     res = ab.get_next_frame()
@@ -582,10 +575,8 @@ def test_audio_buffer_get_next_frame_exception(
     assert res is None
 
 
-def test_audio_buffer_wait_for_first_frame(
-    audio_output: AudioOutput, env: ManagedEnvironment, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    ab = AudioBuffer(audio_output, env)
+def test_audio_buffer_wait_for_first_frame(audio_output: AudioOutput, monkeypatch: pytest.MonkeyPatch) -> None:
+    ab = AudioBuffer(audio_output)
     ab.allocate(range(5))
 
     stall_called = False
@@ -601,7 +592,7 @@ def test_audio_buffer_wait_for_first_frame(
     assert is_stall_called() is False
 
     # Empty buffer: returns immediately
-    ab_empty = AudioBuffer(audio_output, env)
+    ab_empty = AudioBuffer(audio_output)
     stall_called_empty = False
 
     def is_stall_called_empty() -> bool:
@@ -619,9 +610,7 @@ def test_audio_buffer_wait_for_first_frame(
     pending_fut = Future[vs.AudioFrame]()
     monkeypatch.setattr(audio_output, "playback_audio", PendingAudioNode(raw_audio, pending_fut))
 
-    with env.use():
-        real_frame = raw_audio.get_frame(0)
-
+    real_frame = raw_audio.get_frame(0)
     stall_called_timeout = False
 
     def is_stall_called_timeout() -> bool:
@@ -632,14 +621,14 @@ def test_audio_buffer_wait_for_first_frame(
         stall_called_timeout = True
         pending_fut.set_result(real_frame)
 
-    ab_stall = AudioBuffer(audio_output, env)
+    ab_stall = AudioBuffer(audio_output)
     ab_stall.allocate(range(1))
     ab_stall.wait_for_first_frame(timeout=0.001, stall_cb=stall_cb_timeout)
     assert is_stall_called_timeout() is True
 
 
-def test_audio_buffer_invalidate_and_clear(audio_output: AudioOutput, env: ManagedEnvironment) -> None:
-    ab = AudioBuffer(audio_output, env)
+def test_audio_buffer_invalidate_and_clear(audio_output: AudioOutput) -> None:
+    ab = AudioBuffer(audio_output)
     ab.allocate(range(5))
 
     ab.wait_for_first_frame(timeout=5.0)
@@ -656,13 +645,12 @@ def test_audio_buffer_invalidate_and_clear(audio_output: AudioOutput, env: Manag
 
 def test_audio_buffer_clear_does_not_block_on_frames_that_never_finish(
     audio_output: AudioOutput,
-    env: ManagedEnvironment,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     unresolved_fut = Future[vs.AudioFrame]()
     monkeypatch.setattr(audio_output, "playback_audio", PendingAudioNode(audio_output.playback_audio, unresolved_fut))
 
-    ab = AudioBuffer(audio_output, env)
+    ab = AudioBuffer(audio_output)
     ab.allocate(range(1))
 
     def fake_wait(fs: Any, timeout: float | None = None) -> tuple[set[Any], set[Any]]:

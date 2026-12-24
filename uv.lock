@@ -3520,7 +3520,7 @@ requires-dist = [
     { name = "pyside6", specifier = ">=6.11.0" },
     { name = "rich", specifier = ">=15.0.0" },
     { name = "typing-extensions", marker = "python_full_version < '3.13'", specifier = ">=4.15.0" },
-    { name = "vapoursynth", specifier = ">=78" },
+    { name = "vapoursynth", specifier = ">=80" },
     { name = "vapoursynth-bestsource", specifier = ">=17.0" },
     { name = "vsjetengine", specifier = ">=2.2.0" },
     { name = "vspackrgb", editable = "src/vspackrgb" },

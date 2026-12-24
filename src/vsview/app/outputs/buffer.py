@@ -12,7 +12,6 @@ from typing import TYPE_CHECKING, Any, NamedTuple, override
 
 import vapoursynth as vs
 from vsengine import UnifiedFuture
-from vsengine.policy import ManagedEnvironment
 
 from ...vsenv import TaskLane, run_in_background
 from ..settings import SettingsManager
@@ -48,10 +47,9 @@ def on_error(e: BaseException, msg: str) -> None:
 class _BaseBuffer[B, Ctx](ABC):
     """Shared thread-safe prefetch buffer machinery for video and audio playback."""
 
-    __slots__ = ("_abandoned", "_bundles", "_idle", "_in_flight", "_invalidated", "_play_frames", "_size", "env")
+    __slots__ = ("_abandoned", "_bundles", "_idle", "_in_flight", "_invalidated", "_play_frames", "_size")
 
-    def __init__(self, env: ManagedEnvironment, size: int) -> None:
-        self.env = env
+    def __init__(self, size: int) -> None:
         self._size = size
         self._bundles = deque[B]()
         self._abandoned = list[B]()
@@ -200,8 +198,8 @@ class _BaseBuffer[B, Ctx](ABC):
 class FrameBuffer(_BaseBuffer[FrameBundle, tuple[tuple[str, _PluginNode], ...]]):
     __slots__ = ("_plugin_nodes", "video_output")
 
-    def __init__(self, video_output: VideoOutput, env: ManagedEnvironment) -> None:
-        super().__init__(env, SettingsManager.global_settings.playback.buffer_size)
+    def __init__(self, video_output: VideoOutput) -> None:
+        super().__init__(SettingsManager.global_settings.playback.buffer_size)
         self.video_output = video_output
         self._plugin_nodes = dict[str, _PluginNode]()
 
@@ -278,14 +276,12 @@ class FrameBuffer(_BaseBuffer[FrameBundle, tuple[tuple[str, _PluginNode], ...]])
 
     def _request_bundle(self, n: int, ctx: tuple[tuple[str, _PluginNode], ...]) -> FrameBundle:
         plugin_futures = dict[str, Future[vs.VideoFrame]]()
+        main_future = self.video_output.prepared_clip.get_frame_async(n)
 
-        with self.env.use():
-            main_future = self.video_output.prepared_clip.get_frame_async(n)
-
-            for identifier, plugin_node in ctx:
-                if plugin_node.allow_shorter and n >= plugin_node.node.num_frames:
-                    continue
-                plugin_futures[identifier] = plugin_node.node.get_frame_async(n)
+        for identifier, plugin_node in ctx:
+            if plugin_node.allow_shorter and n >= plugin_node.node.num_frames:
+                continue
+            plugin_futures[identifier] = plugin_node.node.get_frame_async(n)
 
         return FrameBundle(n, main_future, plugin_futures)
 
@@ -312,8 +308,8 @@ class FrameBuffer(_BaseBuffer[FrameBundle, tuple[tuple[str, _PluginNode], ...]])
 class AudioBuffer(_BaseBuffer[AudioBundle, None]):
     __slots__ = ("audio_output",)
 
-    def __init__(self, audio_output: AudioOutput, env: ManagedEnvironment) -> None:
-        super().__init__(env, SettingsManager.global_settings.playback.audio_buffer_size)
+    def __init__(self, audio_output: AudioOutput) -> None:
+        super().__init__(SettingsManager.global_settings.playback.audio_buffer_size)
         self.audio_output = audio_output
 
     @override
@@ -350,9 +346,7 @@ class AudioBuffer(_BaseBuffer[AudioBundle, None]):
         return None
 
     def _request_bundle(self, n: int, ctx: None) -> AudioBundle:
-        with self.env.use():
-            future = self.audio_output.playback_audio.get_frame_async(n)
-        return AudioBundle(n, future)
+        return AudioBundle(n, self.audio_output.playback_audio.get_frame_async(n))
 
     def _bundle_futures(self, bundle: AudioBundle) -> Sequence[Future[Any]]:
         return (bundle.future,)

@@ -55,7 +55,7 @@ classifiers = [
 ]
 dependencies = [
     "cyclopts>=5.1.0",
-    "vapoursynth>=78",
+    "vapoursynth>=80",
     "vapoursynth-bestsource>=17.0",
     "vsjetengine>=2.2.0",
     "vspackrgb>=2.0.0",

@@ -37,7 +37,6 @@ pytestmark = [pytest.mark.unit, pytest.mark.qt, pytest.mark.vpy("unique-core")]
 def test_playback_state_reset(
     qapp: QApplication,
     qt_event_loop: QtEventLoop,
-    vpy_env: ManagedEnvironment,
     create_test_video_output: Callable[[int], VideoOutput],
     create_test_audio_output: Callable[[int], AudioOutput],
 ) -> None:
@@ -57,11 +56,11 @@ def test_playback_state_reset(
     assert state.audio_timer.isActive()
 
     voutput = create_test_video_output(100)
-    video_buffer = FrameBuffer(voutput, vpy_env)
+    video_buffer = FrameBuffer(voutput)
     state.buffer = video_buffer
 
     aoutput = create_test_audio_output(1000)
-    audio_buffer = AudioBuffer(aoutput, vpy_env)
+    audio_buffer = AudioBuffer(aoutput)
     state.audio_buffer = audio_buffer
 
     state.reset()
@@ -86,7 +85,6 @@ def test_playback_state_reset(
 def test_playback_state_reset_audio(
     qapp: QApplication,
     qt_event_loop: QtEventLoop,
-    vpy_env: ManagedEnvironment,
     create_test_audio_output: Callable[[int], AudioOutput],
 ) -> None:
     state = PlaybackState(qapp)
@@ -97,7 +95,7 @@ def test_playback_state_reset_audio(
     assert state.audio_timer.isActive()
 
     aoutput = create_test_audio_output(1000)
-    audio_buffer = AudioBuffer(aoutput, vpy_env)
+    audio_buffer = AudioBuffer(aoutput)
     state.audio_buffer = audio_buffer
 
     state.reset_audio()
@@ -113,7 +111,6 @@ def test_playback_state_reset_audio(
 def test_playback_state_wait_for_cleanup(
     qapp: QApplication,
     qt_event_loop: QtEventLoop,
-    vpy_env: ManagedEnvironment,
     create_test_video_output: Callable[[int], VideoOutput],
     mocker: MockerFixture,
 ) -> None:
@@ -126,7 +123,7 @@ def test_playback_state_wait_for_cleanup(
 
     # 2. Reset real buffer and wait for cleanup without stalling
     voutput = create_test_video_output(10)
-    state.buffer = FrameBuffer(voutput, vpy_env)
+    state.buffer = FrameBuffer(voutput)
     state.reset()
     assert state.buffer is None
 
@@ -154,7 +151,7 @@ def test_playback_state_wait_for_cleanup(
         stall_triggered = True
         undone_fut.set_result(None)
 
-    slow_buffer = FrameBuffer(voutput, vpy_env)
+    slow_buffer = FrameBuffer(voutput)
     mocker.patch.object(FrameBuffer, "invalidate", return_value=undone_fut)
     state.buffer = slow_buffer
     state.reset()
@@ -309,7 +306,7 @@ def test_playback_manager_volume_and_mute(
     create_test_audio_output: Callable[[int], AudioOutput],
     mocker: MockerFixture,
 ) -> None:
-    manager, env, _, mock_outputs, _, tbar = playback_manager_setup
+    manager, _, _, mock_outputs, _, tbar = playback_manager_setup
 
     mock_aoutput = MagicMock()
     mock_outputs.current_aoutput = mock_aoutput
@@ -329,7 +326,7 @@ def test_playback_manager_volume_and_mute(
     mock_outputs.current_aoutput = mock_aoutput
     mock_outputs.aoutputs = [mock_aoutput]
     aoutput = create_test_audio_output(10000)
-    real_audio_buffer = AudioBuffer(aoutput, env)
+    real_audio_buffer = AudioBuffer(aoutput)
     spy_invalidate = mocker.spy(AudioBuffer, "invalidate")
     manager.state.audio_buffer = real_audio_buffer
     manager.state.audio_timer.start(100)
@@ -567,7 +564,7 @@ def test_playback_manager_buffered_audio_backpressure(
     mocker: MockerFixture,
     qtbot: QtBot,
 ) -> None:
-    manager, env, _, mock_outputs, _, _ = playback_manager_setup
+    manager, _, _, mock_outputs, _, _ = playback_manager_setup
     aoutput = create_test_audio_output(100)
     mock_outputs.current_aoutput = aoutput
 
@@ -576,7 +573,7 @@ def test_playback_manager_buffered_audio_backpressure(
     mock_sink.bytesFree.return_value = aoutput.bytes_per_frame - 1
     aoutput.sink = mock_sink
 
-    audio_buffer = AudioBuffer(aoutput, env)
+    audio_buffer = AudioBuffer(aoutput)
     manager.state.audio_buffer = audio_buffer
     manager.state.is_playing = True
     manager.state.audio_frame_interval_ns = 20_000_000
@@ -604,7 +601,7 @@ def test_playback_manager_buffered_audio_buffer_exhaustion(
     mocker: MockerFixture,
     qtbot: QtBot,
 ) -> None:
-    manager, env, _, mock_outputs, _, _ = playback_manager_setup
+    manager, _, _, mock_outputs, _, _ = playback_manager_setup
     aoutput = create_test_audio_output(100)
     mock_outputs.current_aoutput = aoutput
 
@@ -614,7 +611,7 @@ def test_playback_manager_buffered_audio_buffer_exhaustion(
     aoutput.sink = mock_sink
 
     # Real AudioBuffer with no buffered frames (get_next_frame returns None)
-    audio_buffer = AudioBuffer(aoutput, env)
+    audio_buffer = AudioBuffer(aoutput)
     assert audio_buffer.get_next_frame() is None
 
     manager.state.audio_buffer = audio_buffer

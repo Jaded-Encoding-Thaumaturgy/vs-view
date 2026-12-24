@@ -387,41 +387,38 @@ class PlaybackManager(QObject):
         failed = False
         error_msg = ""
 
-        with self._env.use():
-            if self.state.is_playing:
-                logger.warning("Slow rendering path; this shouldn't happen")
-            else:
-                self.statusLoadingStarted.emit(f"Rendering frame {n}...")
+        if self.state.is_playing:
+            logger.warning("Slow rendering path; this shouldn't happen")
+        else:
+            self.statusLoadingStarted.emit(f"Rendering frame {n}...")
+
+        try:
+            with voutput.prepared_clip.get_frame(n) as frame:
+                logger.debug("Frame %d rendered", n)
+                image = voutput.packer.frame_to_qimage(frame)
+        except Exception as e:
+            if (
+                isinstance(e, (TimeoutError, ConnectionError))  # no fmt
+                # Check the string representations if the error was emitted from VapourSynth
+                or any(err in str(e) for err in ("TimeoutError", "ConnectionError"))
+            ):
+                raise
 
             try:
-                with voutput.prepared_clip.get_frame(n) as frame:
-                    logger.debug("Frame %d rendered", n)
-                    image = voutput.packer.frame_to_qimage(frame)
-            except Exception as e:
-                if (
-                    isinstance(e, (TimeoutError, ConnectionError))  # no fmt
-                    # Check the string representations if the error was emitted from VapourSynth
-                    or any(err in str(e) for err in ("TimeoutError", "ConnectionError"))
-                ):
-                    raise
+                voutput.vs_output.clip.get_frame(n).close()
+            except Exception as exc_user:
+                raise exc_user from None
 
-                try:
-                    voutput.vs_output.clip.get_frame(n).close()
-                except Exception as exc_user:
-                    raise exc_user from None
+            error_msg = f"An error occurred during rendering or packing of frame {n}:\n({e.__class__.__qualname__}) {e}"
+            image = create_failed_image(str(e), voutput.vs_output.clip.width, voutput.vs_output.clip.height)
+            logger.error(error_msg)
+            failed = True
 
-                error_msg = (
-                    f"An error occurred during rendering or packing of frame {n}:\n({e.__class__.__qualname__}) {e}"
-                )
-                image = create_failed_image(str(e), voutput.vs_output.clip.width, voutput.vs_output.clip.height)
-                logger.error(error_msg)
-                failed = True
+        if notify_plugins and epoch == self._render_epoch:
+            self._controller.on_current_frame_changed(n, None)
 
-            if notify_plugins and epoch == self._render_epoch:
-                self._controller.on_current_frame_changed(n, None)
-
-            if not self.state.is_playing:
-                self.statusLoadingFinished.emit("Completed")
+        if not self.state.is_playing:
+            self.statusLoadingFinished.emit("Completed")
 
         self._show_rendered_frame(epoch, image, n, self._get_sar_from_props(n, voutput))
 
@@ -683,7 +680,7 @@ class PlaybackManager(QObject):
                     audio_num_samples = aoutput.playback_audio.num_samples
                     audio_sample_rate = aoutput.prepared_audio.sample_rate
                     audio_speed = audio_prep.speed
-                    audio_buffer = AudioBuffer(aoutput, self._env)
+                    audio_buffer = AudioBuffer(aoutput)
                     audio_buffer.allocate(play_range=range(audio_num_frames), loop=loop)
                 else:
                     logger.info("Playback starts past the end of the audio, no audio will be played")
@@ -925,7 +922,7 @@ class PlaybackManager(QObject):
                         "Both '_DurationNum' and '_DurationDen' props need to be available for VFR playback"
                     )
 
-        buffer = FrameBuffer(video_output=voutput, env=self._env)
+        buffer = FrameBuffer(video_output=voutput)
         self._controller.register_plugin_nodes_to_buffer(buffer)
 
         logger.debug(

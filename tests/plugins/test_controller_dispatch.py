@@ -334,7 +334,8 @@ def test_each_visible_plugin_view_gets_its_own_frames_from_the_buffer(
     views[2].hide()
     workspace.plugins = [shown, hidden]
     with env.use():
-        buffer = FrameBuffer(create_test_video_output(10), env)
+        video_output = create_test_video_output(10)
+    buffer = FrameBuffer(video_output)
 
     controller.register_plugin_nodes_to_buffer(buffer)
     buffer.allocate(range(3))
@@ -394,8 +395,8 @@ def test_plugin_playback_nodes_dispatch_on_playback_frame_instead_of_frame_chang
     workspace.plugins = [synced, hidden, plain]
 
     with env.use():
-        buffer = FrameBuffer(create_test_video_output(10), env)
-
+        video_output = create_test_video_output(10)
+    buffer = FrameBuffer(video_output)
     controller.register_plugin_nodes_to_buffer(buffer)
     buffer.allocate(range(5))
 
