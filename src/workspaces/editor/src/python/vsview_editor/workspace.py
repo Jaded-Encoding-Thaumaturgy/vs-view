@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
 )
 from shiboken6 import Shiboken
 from vsengine import UnifiedFuture
+from vsengine.loops import Cancelled
 
 from vsview.api import (
     ActionDefinition,
@@ -535,7 +536,7 @@ class MonacoEditorDock(QDockWidget, IconReloadMixin):
             return
 
         @run_in_background(name="RuffFormat", owner=self)
-        def run_ruff() -> None:
+        def run_ruff() -> str:
             res = subprocess.run(
                 [ruff_binary, "format", "-"],
                 input=content.encode("utf-8"),
@@ -544,16 +545,23 @@ class MonacoEditorDock(QDockWidget, IconReloadMixin):
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
 
-            if (formatted := res.stdout.decode("utf-8")) and formatted != content:
-                payload: ApplyFormatPayload = {"uri": tab_uri, "versionId": version_id, "text": formatted}
-                self.loop.from_thread(self.editor.bridge.dispatch, PyToJsCommand.APPLY_FORMAT, payload).result(1.0)
-                logger.debug("Formatted with Ruff")
+            if (formatted := res.stdout.decode("utf-8")) != content:
+                return formatted
+            raise Cancelled
 
-        (
-            run_ruff()
-            .catch(lambda e: self.api.notify(f"Error formatting code: {e}", "error", title="Editor", exc_info=e))
-            .add_loop_callback(lambda _: self.format_btn.setEnabled(True))
-        )
+        def on_formatted(formatted: str) -> None:
+            payload: ApplyFormatPayload = {"uri": tab_uri, "versionId": version_id, "text": formatted}
+            self.editor.bridge.dispatch(PyToJsCommand.APPLY_FORMAT, payload)
+            logger.debug("Formatted with Ruff")
+
+        def on_error(e: BaseException) -> None:
+            if not isinstance(e, Cancelled):
+                self.api.notify(f"Error formatting code: {e}", "error", title="Editor", exc_info=e)
+
+        def on_done(*_: Any) -> None:
+            self.format_btn.setEnabled(True)
+
+        run_ruff().then(on_formatted, on_error).add_loop_callback(on_done)
 
     @Slot()
     def _on_new_clicked(self) -> None:
