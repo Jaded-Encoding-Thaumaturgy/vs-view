@@ -28,7 +28,7 @@ from vsview_remote.workspace import RemoteWorkspace
 from vsview.app.plugins.manager import PluginManager
 from vsview.app.settings.secrets import SecretsManager
 from vsview.app.settings.shortcuts import ShortcutManager
-from vsview.vsenv.loop import QtEventLoop
+from vsview.vsenv.loop import QtEventLoop, get_qt_loop
 
 pytestmark = [pytest.mark.qt, pytest.mark.integration, pytest.mark.vpy("no-core")]
 
@@ -527,10 +527,8 @@ def _record_close_threads(remote_client: MagicMock, error: Exception | None = No
 
 
 def _join_close_threads() -> None:
-    # A thread join, not a Qt wait: processing a deferred delete here would leave qtbot a dead widget at teardown.
-    for thread in threading.enumerate():
-        if thread.name == "CloseRemoteClient":
-            thread.join(5)
+    # A pool wait, not a Qt wait: processing a deferred delete here would leave qtbot a dead widget at teardown.
+    get_qt_loop()._cleanup_pool.waitForDone(5000)
 
 
 def test_deleting_the_workspace_closes_the_client_off_the_gui_thread(

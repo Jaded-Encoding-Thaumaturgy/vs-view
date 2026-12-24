@@ -565,54 +565,46 @@ class PlaybackManager(QObject):
 
         self._work.increment()
         if self.state.has_pending_cleanup:
-            fut = self._wait_for_cleanup_bg()
-            fut.add_done_callback(
-                self._resume_startup_on_main(
-                    epoch,
-                    lambda _: self._prepare_and_buffer(epoch, play_range, loop),
-                    release_work_on_success=False,
-                )
+            self._continue_startup(
+                self._wait_for_cleanup_bg(),
+                epoch,
+                lambda _: self._prepare_and_buffer(epoch, play_range, loop),
+                release_work_on_success=False,
             )
         else:
             self._prepare_and_buffer(epoch, play_range, loop)
 
-    def _resume_startup_on_main[R](
+    def _continue_startup[R](
         self,
+        fut: UnifiedFuture[R],
         epoch: int,
         on_ok: Callable[[R], None],
         *,
         release_work_on_success: bool = True,
-    ) -> Callable[[Future[R]], None]:
-        def on_done(done_fut: Future[R]) -> None:
-            def resume() -> None:
-                if not Shiboken.isValid(self):
-                    self._work.decrement()
-                    return
+    ) -> None:
+        handed_off = False
 
-                succeeded = False
-                try:
-                    if done_fut.cancelled():
-                        return
-                    if (exc := done_fut.exception()) is not None:
-                        raise exc
-                    on_ok(done_fut.result())
-                    succeeded = True
-                except Exception:
-                    logger.warning("Playback startup failed", exc_info=True)
-                    if self._is_playback_current(epoch):
-                        self._stop_playback()
-                finally:
-                    if not succeeded or release_work_on_success:
-                        self._work.decrement()
+        def handle_ok(result: R) -> None:
+            nonlocal handed_off
+            if not Shiboken.isValid(self):
+                return
+            on_ok(result)
+            handed_off = not release_work_on_success
 
-            def finalize(lf: UnifiedFuture[Any]) -> None:
-                if not lf.cancelled() and lf.exception() is not None:
-                    self._work.decrement()
+        def handle_error(exc: BaseException) -> None:
+            if not isinstance(exc, Exception):
+                raise exc
+            if not Shiboken.isValid(self):
+                return
+            logger.warning("Playback startup failed", exc_info=exc)
+            if self._is_playback_current(epoch):
+                self._stop_playback()
 
-            loop_fut = self._loop.from_thread(resume)
-            loop_fut.add_done_callback(finalize)
+        def release_work(_: UnifiedFuture[Any]) -> None:
+            if not handed_off:
+                self._work.decrement()
 
-        return on_done
+        fut.map(handle_ok, on_loop=True).catch(handle_error, on_loop=True).add_done_callback(release_work)
 
     @run_in_background(name="StartPlayback", lane=TaskLane.WAITER)
     def _wait_for_cleanup_bg(self) -> None:
@@ -648,8 +640,11 @@ class PlaybackManager(QObject):
                 self._stop_playback()
             return
 
-        f = self._buffer_playback_bg(video_buffer, resolved_range, loop, audio_prep)
-        f.add_done_callback(self._resume_startup_on_main(epoch, lambda buff: self._finish_playback_start(epoch, buff)))
+        self._continue_startup(
+            self._buffer_playback_bg(video_buffer, resolved_range, loop, audio_prep),
+            epoch,
+            lambda buff: self._finish_playback_start(epoch, buff),
+        )
 
     @run_in_background(name="StartPlayback")
     def _buffer_playback_bg(

@@ -255,11 +255,12 @@ class RemoteConnectionDialog(QDialog):
 
     def _load_secrets(self) -> None:
         self._secrets_generation += 1
+        generation = self._secrets_generation
         self.token_edit.clear()
         self.curve_secret_key_edit.clear()
         self._set_secrets_ready(False)
 
-        def on_secrets_read(secrets: tuple[str | None, str | None], generation: int) -> None:
+        def on_secrets_read(secrets: tuple[str | None, str | None]) -> None:
             if generation != self._secrets_generation:
                 return
             auth_token, curve_secret_key = secrets
@@ -267,7 +268,7 @@ class RemoteConnectionDialog(QDialog):
             self.curve_secret_key_edit.setText(curve_secret_key or "")
             self._set_secrets_ready(True)
 
-        self._read_secrets().map(lambda secrets: on_secrets_read(secrets, self._secrets_generation), on_loop=True)
+        self._read_secrets().map(on_secrets_read, on_loop=True)
 
     def _set_secrets_ready(self, ready: bool) -> None:
         self._secrets_ready = ready

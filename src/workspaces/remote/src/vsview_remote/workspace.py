@@ -22,7 +22,7 @@ from vsremote import (
     VSRemoteError,
 )
 
-from vsview.api import ActionDefinition, IconName, NotificationSeverity, run_in_loop
+from vsview.api import ActionDefinition, IconName, NotificationSeverity, TaskLane, run_in_loop, to_thread_in_lane
 from vsview.api.workspace import PluginWorkspace
 from vsview.app.error import StackFrame, show_error
 from vsview.app.outputs import VideoMetadata
@@ -59,7 +59,7 @@ class RemoteWorkspace(PythonScriptWorkspace, PluginWorkspace[GlobalSettings, Non
         super().__init__(parent)
         self._client: RemoteClient | None = None
         self._client_config: ConnectionConfig | None = None
-        self._client_lock = threading.RLock()
+        self._client_lock = threading.Lock()
         self._config: ConnectionConfig | None = None
         self._session_secrets = SessionSecrets(self.secrets, self._on_secrets_error)
         self.dialog = RemoteConnectionDialog(self, self.settings, self._session_secrets)
@@ -84,41 +84,61 @@ class RemoteWorkspace(PythonScriptWorkspace, PluginWorkspace[GlobalSettings, Non
 
     @property
     def client(self) -> RemoteClient:
+        old_client: RemoteClient | None = None
+        was_stopped = False
+
         with self._client_lock:
             if (config := self._config) is None:
                 raise RuntimeError("This shouldn't happen")
 
             if self._client and not self._client.is_running:
-                self.api.notify(
-                    "Remote client transport is not running; reconnecting.",
-                    NotificationSeverity.WARNING,
-                    title="Remote",
-                    key="vsview_remote.transport",
-                )
-                self._discard_client()
+                old_client, self._client = self._client, None
+                self._client_config = None
+                was_stopped = True
             elif self._client and self._client_config != config:
-                self._discard_client()
-
-            if self._client:
+                old_client, self._client = self._client, None
+                self._client_config = None
+            elif self._client:
                 return self._client
 
-            logger.info("Connecting to vsremote server at %s...", config.address)
-            curve_server_key, curve_public_key, curve_secret_key = config.active_curve_keys
-            self._client = RemoteClient(
-                config.address,
-                compression=config.compression,
-                auth_token=config.auth_token,
-                curve_server_key=curve_server_key,
-                curve_public_key=curve_public_key,
-                curve_secret_key=curve_secret_key,
-                forward_logs=config.forward_logs,
-                subscribe_streams=config.subscribe_streams,
-                replay_history=False,
-                hwm=config.effective_hwm,
-                tcp_keepalive=config.tcp_keepalive,
+        if was_stopped:
+            self.api.notify(
+                "Remote client transport is not running; reconnecting.",
+                NotificationSeverity.WARNING,
+                title="Remote",
+                key="vsview_remote.transport",
             )
-            self._client_config = config
-            return self._client.start()
+        if old_client is not None:
+            self._close_client_async(old_client)
+
+        logger.info("Connecting to vsremote server at %s...", config.address)
+        curve_server_key, curve_public_key, curve_secret_key = config.active_curve_keys
+        new_client = RemoteClient(
+            config.address,
+            compression=config.compression,
+            auth_token=config.auth_token,
+            curve_server_key=curve_server_key,
+            curve_public_key=curve_public_key,
+            curve_secret_key=curve_secret_key,
+            forward_logs=config.forward_logs,
+            subscribe_streams=config.subscribe_streams,
+            replay_history=False,
+            hwm=config.effective_hwm,
+            tcp_keepalive=config.tcp_keepalive,
+        )
+        started = new_client.start()
+
+        with self._client_lock:
+            if self._client is None and self._config == config:
+                self._client = new_client
+                self._client_config = config
+                return started
+            existing = self._client if self._client is not None and self._client_config == config else None
+
+        self._close_client_async(new_client)
+        if existing is not None:
+            return existing
+        raise RuntimeError("Remote connection configuration changed while connecting")
 
     @override
     def dropEvent(self, event: QDropEvent) -> None:
@@ -232,12 +252,14 @@ class RemoteWorkspace(PythonScriptWorkspace, PluginWorkspace[GlobalSettings, Non
     def _discard_client(self) -> None:
         with self._client_lock:
             client, self._client = self._client, None
+            self._client_config = None
 
-        if client is None:
-            return
+        if client is not None:
+            self._close_client_async(client)
 
-        # Closes the client in a fire and forget background task so the GUI thread does not wait for it
-        threading.Thread(target=client.close, name="CloseRemoteClient", daemon=True).start()
+    def _close_client_async(self, client: RemoteClient) -> None:
+        # Closes the client off the GUI thread on the CLEANUP lane so teardown does not block UI or DEFAULT workers.
+        to_thread_in_lane(TaskLane.CLEANUP, self, "CloseRemoteClient", client.close)
 
     @Slot()
     @override
