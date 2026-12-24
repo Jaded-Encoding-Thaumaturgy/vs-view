@@ -17,7 +17,7 @@ from vsengine.futures import UnifiedFuture
 
 from ...assets import get_monospace_font
 from ...types import Frame, Time
-from ...vsenv import TaskLane, assert_main_thread, assert_not_main_thread, run_in_background, run_in_loop
+from ...vsenv import TaskLane, assert_main_thread, run_in_background, run_in_loop, to_thread_in_lane
 from ..garbage import GarbageCollector
 from ..outputs import AudioBuffer, FrameBuffer
 from ..settings import SettingsManager
@@ -566,7 +566,16 @@ class PlaybackManager(QObject):
         self._work.increment()
         if self.state.has_pending_cleanup:
             self._continue_startup(
-                self._wait_for_cleanup_bg(),
+                to_thread_in_lane(
+                    TaskLane.WAITER,
+                    self,
+                    "StartPlayback",
+                    # Wait for any pending buffer cleanup before creating new buffer
+                    # This prevents accumulation of buffers when user spams play/pause
+                    self.state.wait_for_cleanup,
+                    timeout=1.0,
+                    stall_cb=lambda: self.statusLoadingStarted.emit("Clearing buffer..."),
+                ),
                 epoch,
                 lambda _: self._prepare_and_buffer(epoch, play_range, loop),
                 release_work_on_success=False,
@@ -606,16 +615,6 @@ class PlaybackManager(QObject):
 
         fut.map(handle_ok, on_loop=True).catch(handle_error, on_loop=True).add_done_callback(release_work)
 
-    @run_in_background(name="StartPlayback", lane=TaskLane.WAITER)
-    def _wait_for_cleanup_bg(self) -> None:
-        assert_not_main_thread("PlaybackManager._wait_for_cleanup_bg")
-        # Wait for any pending buffer cleanup before creating new buffer
-        # This prevents accumulation of buffers when user spams play/pause
-        self.state.wait_for_cleanup(
-            timeout=1.0,
-            stall_cb=lambda: self.statusLoadingStarted.emit("Clearing buffer..."),
-        )
-
     def _prepare_and_buffer(self, epoch: int, play_range: range | None, loop: bool) -> None:
         assert_main_thread("PlaybackManager._prepare_and_buffer")
 
@@ -641,29 +640,27 @@ class PlaybackManager(QObject):
             return
 
         self._continue_startup(
-            self._buffer_playback_bg(video_buffer, resolved_range, loop, audio_prep),
+            self._buffer_playback(video_buffer, resolved_range, loop, audio_prep),
             epoch,
             lambda buff: self._finish_playback_start(epoch, buff),
         )
 
     @run_in_background(name="StartPlayback")
-    def _buffer_playback_bg(
+    def _buffer_playback(
         self,
-        video_buffer: FrameBuffer,
+        v_buffer: FrameBuffer,
         play_range: range,
         loop: bool,
         audio_prep: _PreparedAudio | None,
     ) -> _BufferedPlayback:
-        assert_not_main_thread("PlaybackManager._buffer_playback_bg")
-
-        audio_buffer: AudioBuffer | None = None
+        abuffer: AudioBuffer | None = None
         audio_num_frames = 0
         audio_num_samples = 0
-        audio_sample_rate = 0
+        audio_sr = 0
         audio_speed = 1.0
 
         try:
-            video_buffer.allocate(play_range=play_range, loop=loop)
+            v_buffer.allocate(play_range=play_range, loop=loop)
 
             if audio_prep is not None:
                 aoutput = audio_prep.aoutput
@@ -673,38 +670,30 @@ class PlaybackManager(QObject):
                 if has_audio:
                     audio_num_frames = aoutput.playback_audio.num_frames
                     audio_num_samples = aoutput.playback_audio.num_samples
-                    audio_sample_rate = aoutput.prepared_audio.sample_rate
+                    audio_sr = aoutput.prepared_audio.sample_rate
                     audio_speed = audio_prep.speed
-                    audio_buffer = AudioBuffer(aoutput)
-                    audio_buffer.allocate(play_range=range(audio_num_frames), loop=loop)
+                    abuffer = AudioBuffer(aoutput)
+                    abuffer.allocate(play_range=range(audio_num_frames), loop=loop)
                 else:
                     logger.info("Playback starts past the end of the audio, no audio will be played")
 
-            if audio_buffer is not None:
-                audio_buffer.wait_for_first_frame(
+            if abuffer is not None:
+                abuffer.wait_for_first_frame(
                     timeout=0.25,
                     stall_cb=lambda: self.statusLoadingStarted.emit("Buffering audio..."),
                 )
 
-            video_buffer.wait_for_first_frame(
+            v_buffer.wait_for_first_frame(
                 timeout=0.25,
                 stall_cb=lambda: self.statusLoadingStarted.emit("Buffering..."),
             )
         except BaseException:
-            self.state.track_cleanup(video_buffer.invalidate())
-            if audio_buffer is not None:
-                self.state.track_cleanup(audio_buffer.invalidate())
+            self.state.track_cleanup(v_buffer.invalidate())
+            if abuffer is not None:
+                self.state.track_cleanup(abuffer.invalidate())
             raise
 
-        return _BufferedPlayback(
-            video_buffer=video_buffer,
-            audio_buffer=audio_buffer,
-            audio_num_frames=audio_num_frames,
-            audio_num_samples=audio_num_samples,
-            audio_sample_rate=audio_sample_rate,
-            audio_speed=audio_speed,
-            loop=loop,
-        )
+        return _BufferedPlayback(v_buffer, abuffer, audio_num_frames, audio_num_samples, audio_sr, audio_speed, loop)
 
     def _finish_playback_start(self, epoch: int, buffered: _BufferedPlayback) -> None:
         assert_main_thread("PlaybackManager._finish_playback_start")
@@ -964,7 +953,7 @@ class PlaybackManager(QObject):
             return None
 
         return _PreparedAudio(
-            aoutput=aoutput,
+            aoutput,
             start_s=voutput.frame_to_time(play_range.start).total_seconds(),
             stop_s=voutput.frame_to_time(play_range.stop).total_seconds(),
             speed=speed,
