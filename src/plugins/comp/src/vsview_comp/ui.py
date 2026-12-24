@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from functools import partial
 from logging import getLogger
 from pathlib import Path
-from threading import Condition, Event
+from threading import Condition, Event, Lock
 from typing import Any, NamedTuple, Self, overload, override
 from uuid import uuid4
 
@@ -92,10 +92,13 @@ from vsview.api import (
     LineEdit,
     NonClosingMenu,
     PluginAPI,
+    TaskLane,
     Time,
     VideoOutputProxy,
     WidgetMetadata,
+    from_thread,
     run_in_loop,
+    to_thread_in_lane,
     to_thread_scoped,
 )
 
@@ -330,7 +333,7 @@ class FrameThumbnailList(QListWidget):
         self.included_outputs = list[VideoOutputProxy]()
         self._max_thumbnail_tasks = max(1, QThreadPool.globalInstance().maxThreadCount() // 2)
         self._stop_thumbnails = Event()
-        self._thumbnails_cond = Condition()
+        self._thumbnails_cond = Condition(Lock())
         self._queued_thumbnails = deque[ThumbnailItem]()
         self._running_thumbnails = 0
         self._total_thumbnail_batch = 0
@@ -362,7 +365,7 @@ class FrameThumbnailList(QListWidget):
         with self._thumbnails_cond:
             self._queued_thumbnails.clear()
             self._total_thumbnail_batch = self._running_thumbnails
-            self._schedule_thumbnails()
+        self._schedule_thumbnails()
         super().clear()
 
     @override
@@ -436,7 +439,7 @@ class FrameThumbnailList(QListWidget):
         with self._thumbnails_cond:
             self._queued_thumbnails.append(item)
             self._total_thumbnail_batch += 1
-            self._schedule_thumbnails()
+        self._schedule_thumbnails()
 
     @Slot()
     def remove_selected(self) -> None:
@@ -488,7 +491,6 @@ class FrameThumbnailList(QListWidget):
             if isinstance(it := self.item(i), ThumbnailItem)
         ]
 
-    @run_in_loop(return_future=False)
     def update_thumbnails(self, idx: int) -> None:
         for i in range(self.count()):
             if isinstance(it := self.item(i), ThumbnailItem):
@@ -521,7 +523,7 @@ class FrameThumbnailList(QListWidget):
             return bool(self._queued_thumbnails or self._running_thumbnails)
 
     def wait_for_pending_thumbnails(self) -> UnifiedFuture[None]:
-        return to_thread_scoped(self, "WaitThumbnails", self._wait_thumbnails)
+        return to_thread_in_lane(TaskLane.WAITER, self, "WaitThumbnails", self._wait_thumbnails)
 
     def cancel_pending_thumbnails(self, timeout: float) -> None:
         self._stop_thumbnails.set()
@@ -534,24 +536,35 @@ class FrameThumbnailList(QListWidget):
 
     def _wait_thumbnails(self, timeout: float | None = None) -> None:
         with self._thumbnails_cond:
-            self._thumbnails_cond.wait_for(lambda: not self.has_pending_thumbnails(), timeout)
+            self._thumbnails_cond.wait_for(
+                lambda: not (self._queued_thumbnails or self._running_thumbnails),
+                timeout,
+            )
 
     def _schedule_thumbnails(self) -> None:
+        to_start = list[ThumbnailItem]()
         with self._thumbnails_cond:
             while self._queued_thumbnails and self._running_thumbnails < self._max_thumbnail_tasks:
                 self._running_thumbnails += 1
-                item = self._queued_thumbnails.popleft()
-                fut = to_thread_scoped(self, "FetchThumbnail", self._fetch_thumbnail, item)
-                fut.add_done_callback(self._on_thumbnail_done)
+                to_start.append(self._queued_thumbnails.popleft())
 
             if not (pending := len(self._queued_thumbnails) + self._running_thumbnails):
                 self._total_thumbnail_batch = 0
                 self._thumbnails_cond.notify_all()
+            total_batch = self._total_thumbnail_batch
 
-            self.thumbnailProgress.emit(pending, self._total_thumbnail_batch)
+        for item in to_start:
+            fut = to_thread_scoped(self, "FetchThumbnail", self._fetch_thumbnail, item)
+            fut.add_done_callback(self._on_thumbnail_done)
+
+        self.thumbnailProgress.emit(pending, total_batch)
 
     def _fetch_thumbnail(self, item: ThumbnailItem) -> None:
         voutputs = {v.vs_index: v for v in self.included_outputs}
+
+        def apply_metadata(idx: int) -> None:
+            if Shiboken.isValid(self) and self.row(item) != -1:
+                item.update_metadata(idx)
 
         def on_success(frame: VideoFrame, idx: int) -> None:
             if not (voutput := voutputs.get(idx)):
@@ -562,13 +575,15 @@ class FrameThumbnailList(QListWidget):
             item.metadata[idx] = ThumbnailItem.Metadata(image, pict_type)
 
             if idx == self.api.current_voutput.vs_index:
-                vsengine.from_thread(item.update_metadata, idx)
+                from_thread(apply_metadata, idx)
 
-        @run_in_loop
-        def on_error(e: BaseException, idx: int) -> None:
-            logger.warning("Failed to fetch thumbnail for output %d at frame %d: %s", idx, item.frame, e)
+        def remove_failed_item() -> None:
             if Shiboken.isValid(self) and (row := self.row(item)) != -1:
                 self.takeItem(row)
+
+        def on_error(e: BaseException, idx: int) -> None:
+            logger.warning("Failed to fetch thumbnail for output %d at frame %d: %s", idx, item.frame, e)
+            from_thread(remove_failed_item)
 
         futs = list[UnifiedFuture[Any]]()
         with self.api.vs_context():
@@ -585,7 +600,7 @@ class FrameThumbnailList(QListWidget):
     def _on_thumbnail_done(self, _: UnifiedFuture[None]) -> None:
         with self._thumbnails_cond:
             self._running_thumbnails -= 1
-            self._schedule_thumbnails()
+        self._schedule_thumbnails()
 
     def _on_environment_clear(self) -> UnifiedFuture[None] | None:
         with self._thumbnails_cond:
@@ -604,7 +619,7 @@ class FrameThumbnailList(QListWidget):
                 self.included_outputs = []
                 self._stop_thumbnails.clear()
 
-        return to_thread_scoped(self, "CancelWaitThumbnails", wait_and_clear)
+        return to_thread_in_lane(TaskLane.WAITER, self, "CancelWaitThumbnails", wait_and_clear)
 
 
 class ProgressBar(QProgressBar):
