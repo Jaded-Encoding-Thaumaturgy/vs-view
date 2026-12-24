@@ -432,6 +432,7 @@ def init_plugin_manager() -> Generator[PluginManager]:
         f = Future[None]()
         f.set_result(None)
         pm._load_future = f
+    pm._notifier.notify()
     try:
         yield pm
     finally:

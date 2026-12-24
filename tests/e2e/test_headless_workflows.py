@@ -1,11 +1,9 @@
 from __future__ import annotations
 
 import math
-import pkgutil
-from collections.abc import Callable, Generator
-from concurrent.futures import Future
-from importlib import import_module
+from collections.abc import Callable, Generator, Sequence
 from pathlib import Path
+from typing import Any
 
 import pytest
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, Qt
@@ -13,10 +11,8 @@ from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import QApplication
 from pytestqt.qtbot import QtBot
 
-from vsview.app import tools
 from vsview.app.main import MainWindow
 from vsview.app.outputs.video import VideoOutput
-from vsview.app.plugins import specs
 from vsview.app.plugins.manager import PluginManager
 from vsview.app.tools.colorpicker.plugin import ColorPickerPlugin
 from vsview.app.tools.cropping.plugin import RegionSelectorPlugin
@@ -29,21 +25,15 @@ pytestmark = [pytest.mark.integration, pytest.mark.qt, pytest.mark.vpy("no-polic
 
 
 @pytest.fixture
-def plugin_manager() -> PluginManager:
+def plugin_manager(
+    qt_event_loop: QtEventLoop,
+    fake_entry_points: Callable[[str, Sequence[Any]], None],
+) -> PluginManager:
     """Initialize PluginManager and register all first-party tool docks and panels."""
+    fake_entry_points("vsview", ())
     pm = PluginManager()
-    pm._entry_points_loaded = True
-    if not hasattr(pm.manager.hook, "vsview_get_video_processor"):
-        pm.manager.add_hookspecs(specs)
-    for _, name, _ in pkgutil.iter_modules(tools.__path__):
-        if not name.startswith("_"):
-            mod = import_module(f"vsview.app.tools.{name}")
-            if not pm.manager.is_registered(mod):
-                pm.manager.register(mod, name=name)
-    if pm._load_future is None:
-        f = Future[None]()
-        f.set_result(None)
-        pm._load_future = f
+    pm.load()
+    pm.wait_for_loaded()
     return pm
 
 
