@@ -37,7 +37,7 @@ from vsview.api import (
     Spin,
     VideoOutputProxy,
     WidgetPluginBase,
-    run_in_loop,
+    assert_main_thread,
 )
 from vsview.assets.utils import get_monospace_font
 
@@ -228,7 +228,6 @@ class ColorPickerPlugin(WidgetPluginBase[GlobalSettings], IconReloadMixin):
             self.groups_layout.setDirection(QBoxLayout.Direction.TopToBottom)
 
     # Plugin hooks
-    @run_in_loop(return_future=False)
     @override
     def on_current_voutput_changed(self, voutput: VideoOutputProxy, tab_index: int) -> None:
         # TODO: Add support for HDR
@@ -321,8 +320,8 @@ class ColorPickerPlugin(WidgetPluginBase[GlobalSettings], IconReloadMixin):
             grid.addWidget(copy_btn, row_idx, self.COL_VALUES_START + num_cols)
             copy_btns_dict[name] = copy_btn
 
-    @run_in_loop
     def update_labels(self, local_pos: QPoint | None = None) -> None:
+        assert_main_thread("ColorPickerPlugin.update_labels")
         with (
             self.api.vs_context(),
             self.api.current_voutput.vs_output.clip.get_frame(self.api.current_frame) as vsframe,
@@ -341,8 +340,8 @@ class ColorPickerPlugin(WidgetPluginBase[GlobalSettings], IconReloadMixin):
             self._update_source_labels(pos, vsframe)
             self._update_rgb_labels(pos, image)
 
-    @run_in_loop(return_future=False)
     def update_format_strings(self, frame: vs.VideoFrame) -> None:
+        assert_main_thread("ColorPickerPlugin.update_format_strings")
         # Read format on VideoFrame to gracefully support variable format clips
         self.src_group.setTitle(f"Source ({frame.format.name})")
 
@@ -372,10 +371,10 @@ class ColorPickerPlugin(WidgetPluginBase[GlobalSettings], IconReloadMixin):
         self.src_norm_fmt = f"{{:.{self.settings.global_.decimals_nb}f}}"
 
     # Internal methods
-    @run_in_loop(return_future=False)
     def _refresh_tracking(self) -> None:
+        assert_main_thread("ColorPickerPlugin._refresh_tracking")
         self.api.current_view.viewport.set_cursor(Qt.CursorShape.CrossCursor)
-        self.update_labels().result()
+        self.update_labels()
 
     def _update_source_labels(self, pos: QPoint, frame: vs.VideoFrame) -> None:
         src_vals = self._extract_pixel_values(frame, pos)

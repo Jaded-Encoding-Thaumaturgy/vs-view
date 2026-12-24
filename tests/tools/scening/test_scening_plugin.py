@@ -526,7 +526,8 @@ def test_serialize_exported_scene_writes_the_selected_scene(
     plugin.scenes_view.selectRow(0)
     target = tmp_path / "export.txt"
 
-    fut = plugin.serialize_exported_scene(str(target), serializer, end_offset)
+    scene = plugin.scenes_view.selectionModel().selectedRows()[0].data(plugin.scenes_model.SceneRowRole)
+    fut = plugin.serialize_exported_scene(scene, str(target), serializer, end_offset)
     qtbot.waitUntil(fut.done, timeout=5000)
     fut.result()
 

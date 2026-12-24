@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from shiboken6 import Shiboken
 from vsengine.futures import UnifiedFuture
 from vstools import DitherType
 
@@ -588,12 +589,10 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
         main.add_section(actions_widget)
 
     @property
-    @run_in_loop(return_future=False)
     def pict_types_supported(self) -> bool:
         return self.pict_type_i_cb.isEnabled() and self.pict_type_p_cb.isEnabled() and self.pict_type_b_cb.isEnabled()
 
     @pict_types_supported.setter
-    @run_in_loop(return_future=False)
     def pict_types_supported(self, value: bool) -> None:
         self.pict_type_i_cb.setEnabled(value)
         self.pict_type_p_cb.setEnabled(value)
@@ -671,7 +670,6 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
         return super().eventFilter(watched, event)
 
     @override
-    @run_in_loop(return_future=False)
     def on_workspace_loaded(self) -> None:
         if not (voutputs := self.comp_voutputs):
             return
@@ -715,7 +713,6 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
         self._update_buttons_state()
 
     @override
-    @run_in_loop(return_future=False)
     def on_workspace_destroy(self) -> None:
         self._on_environment_clear()
 
@@ -1085,6 +1082,7 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
         voutputs = {v.vs_index: v for v in self.selected_voutputs}
         labels = {o.vs_index: o.label for o in self.outputs_dropdown.included_outputs}
 
+        self._is_upload_cancelled = False
         self._pending_upload = self._prepare_and_upload(data, voutputs, labels)
         self._update_buttons_state()
 
@@ -1093,7 +1091,7 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
         self.on_extract_btn_clicked()
 
         def after_extract() -> None:
-            if self._extraction_finished:
+            if Shiboken.isValid(self) and self._extraction_finished:
                 self.on_upload_btn_clicked()
 
         if self._pending_extract_frames:
@@ -1179,9 +1177,9 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
             return
 
         # Run the upload
-        self._is_upload_cancelled = False
-
         def on_cookies_success(cookies: dict[str, str]) -> None:
+            if not Shiboken.isValid(self):
+                return
             if self._is_upload_cancelled:
                 self._on_upload_error()
                 return
@@ -1199,11 +1197,15 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
 
             # Once the upload is finished, reset the progress bar and update the buttons state
             def on_done(_: Any) -> None:
+                if not Shiboken.isValid(self):
+                    return
                 self.progress_bar.reset_progress()
                 self.progress_stack.hide()
                 self._pending_upload = None
 
             def on_upload_success(url: str) -> None:
+                if not Shiboken.isValid(self):
+                    return
                 self.api.notify(
                     f"Upload complete: {url}",
                     NotificationSeverity.SUCCESS,
@@ -1221,6 +1223,8 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
                 self.upload_btn.setDisabled(True)
 
             def on_upload_error(exc: BaseException) -> None:
+                if not Shiboken.isValid(self):
+                    return
                 if isinstance(exc, asyncio.CancelledError):
                     self.api.notify(
                         "Upload cancelled",
@@ -1249,6 +1253,8 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
 
     @run_in_loop(return_future=False)
     def _on_upload_error(self, message: SupportsString | None = None) -> None:
+        if not Shiboken.isValid(self):
+            return
         # Helper to cleanup UI on failure from background
         self.progress_bar.reset_progress()
         self.progress_stack.hide()

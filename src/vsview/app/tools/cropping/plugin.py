@@ -17,7 +17,7 @@ from vsview.api import (
     PluginAPI,
     VideoOutputProxy,
     WidgetPluginBase,
-    run_in_loop,
+    assert_main_thread,
 )
 
 from .settings import GlobalSettings
@@ -189,9 +189,9 @@ class RegionSelectorPlugin(WidgetPluginBase[GlobalSettings], IconReloadMixin):
         if self.enable_btn.isChecked():
             self.enable_btn.setChecked(False)
 
-    @run_in_loop(return_future=False)
     @override
     def on_current_voutput_changed(self, voutput: VideoOutputProxy, tab_index: int) -> None:
+        assert_main_thread("RegionSelectorPlugin.on_current_voutput_changed")
         # TODO: Add support for HDR
         if voutput.packer.hdr:
             self.setDisabled(True)
@@ -251,8 +251,8 @@ class RegionSelectorPlugin(WidgetPluginBase[GlobalSettings], IconReloadMixin):
             "rect_id": self.RECT_SELECTION_ID,
         }
 
-    @run_in_loop(return_future=False)
     def _apply_view_selection(self, rect: QRect, force: bool = False) -> None:
+        assert_main_thread("RegionSelectorPlugin._apply_view_selection")
         clip = self.api.current_voutput.vs_output.clip
         image_size = CustomSize.from_clip(clip)
 

@@ -91,7 +91,7 @@ class ConsoleStreamRedirector:
 
 class GlobalConsoleHub(Singleton):
     def __init__(self) -> None:
-        self._lock = threading.RLock()
+        self._lock = threading.Lock()
         self._bridges = QObjectSet[MonacoBridge]()
         self._bridge_widths = dict[MonacoBridge, int]()
         self._stdout_redirector = ConsoleStreamRedirector("stdout")
@@ -118,15 +118,15 @@ class GlobalConsoleHub(Singleton):
 
     @inject_self
     def register(self, bridge: MonacoBridge) -> None:
+        self._bridges.add(bridge)
         with self._lock:
-            self._bridges.add(bridge)
             if not self._installed:
                 self._install_global_hooks()
 
     @inject_self
     def unregister(self, bridge: MonacoBridge) -> None:
+        self._bridges.discard(bridge)
         with self._lock:
-            self._bridges.discard(bridge)
             self._bridge_widths.pop(bridge, None)
             if not self._bridges and self._installed:
                 self._uninstall_global_hooks()

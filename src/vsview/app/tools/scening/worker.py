@@ -51,6 +51,11 @@ class ExportQueueManager:
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
 
+    @property
+    def is_running(self) -> bool:
+        with self._lock:
+            return self._thread is not None and self._thread.is_alive()
+
     def enqueue(
         self,
         ranges: list[AbstractRange[Any]],

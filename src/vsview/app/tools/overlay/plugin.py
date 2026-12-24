@@ -24,7 +24,8 @@ from vsview.api import (
     PluginAPI,
     VideoOutputProxy,
     WidgetPluginBase,
-    run_in_loop,
+    assert_main_thread,
+    from_thread,
 )
 
 from .constants import DEFAULT_SELECTION_WIDTH, SELECTION_WIDTH_MAX, SELECTION_WIDTH_MIN, BlendMode
@@ -187,8 +188,8 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
 
     # Plugin hooks
     @override
-    @run_in_loop(return_future=False)
     def on_workspace_loaded(self) -> None:
+        assert_main_thread("OverlayPlugin.on_workspace_loaded")
         # Settings sync
         self._packed.clear()
         self._playback_sources.clear()
@@ -227,8 +228,8 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
             self._apply_to_view()
 
     @override
-    @run_in_loop(return_future=False)
     def on_current_voutput_changed(self, voutput: VideoOutputProxy, tab_index: int) -> None:
+        assert_main_thread("OverlayPlugin.on_current_voutput_changed")
         if voutput.packer.hdr:
             self._hdr_active = True
             self.setDisabled(True)
@@ -248,7 +249,7 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
 
     @override
     def on_current_frame_changed(self, n: int) -> None:
-        self._render_frame(n)
+        from_thread(self._render_frame, n)
 
     @override
     def get_playback_nodes(self) -> dict[str, vs.VideoNode]:
@@ -280,11 +281,11 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         for key, frame in frames.items():
             if (source := self._playback_sources.get(key)) is not None:
                 images[key] = source.packer_sdr.frame_to_qimage(frame)
-        self._apply_playback_images(images)
+        from_thread(self._apply_playback_images, images)
 
     @override
-    @run_in_loop(return_future=False)
     def on_playback_stopped(self) -> None:
+        assert_main_thread("OverlayPlugin.on_playback_stopped")
         self._playback_sources.clear()
         if not self.sync_btn.isChecked():
             self._render_frame(self.api.current_frame)
@@ -401,8 +402,8 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         self._sync_pending_ui()
 
     # Frame pipeline
-    @run_in_loop(return_future=False)
     def _render_frame(self, n: int) -> None:
+        assert_main_thread("OverlayPlugin._render_frame")
         if not Shiboken.isValid(self) or not self.enable_btn.isChecked() or self._hdr_active or not self._is_shown:
             return
 
@@ -470,8 +471,8 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
 
         self._sync_pending_ui()
 
-    @run_in_loop(return_future=False)
     def _apply_playback_images(self, images: dict[str, QImage]) -> None:
+        assert_main_thread("OverlayPlugin._apply_playback_images")
         if not Shiboken.isValid(self) or not self.enable_btn.isChecked() or self._hdr_active or not self._is_shown:
             return
 

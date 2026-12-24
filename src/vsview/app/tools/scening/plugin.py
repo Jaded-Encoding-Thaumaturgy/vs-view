@@ -12,7 +12,6 @@ from typing import Annotated, Any, Literal, Self, override
 from uuid import UUID, uuid4
 
 import pluggy
-import vsengine
 from jetpytools import cachedproperty, classproperty, to_arr
 from pathvalidate import sanitize_filename
 from pydantic import BaseModel, ConfigDict, Field
@@ -31,6 +30,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from shiboken6 import Shiboken
 
 from vsview.api import (
     ActionDefinition,
@@ -45,11 +45,13 @@ from vsview.api import (
     NotificationSeverity,
     PluginAPI,
     ScriptScene,
+    TaskLane,
     Time,
     VideoOutputProxy,
     WidgetPluginBase,
+    assert_main_thread,
     run_in_background,
-    run_in_loop,
+    to_thread_in_lane,
 )
 
 from ...plugins.entrypoints import collect_hook_results, load_entrypoints
@@ -184,7 +186,7 @@ class SceningPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
 
         self.api.globalSettingsChanged.connect(self._update_toolbar_style)
         self.api.globalSettingsChanged.connect(self.ranges_model.refresh)
-        self.api.register_on_destroy(self.export_manager.shutdown)
+        self.api.register_on_destroy(self.shutdown_exports)
 
         self._update_toolbar_style()
         self._update_action_labels()
@@ -442,19 +444,15 @@ class SceningPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
 
     @override
     def on_workspace_loaded(self) -> None:
-        # The loader calls this on a worker thread. The scenes are read here, because the next run replaces them.
-        self._on_workspace_loaded(self.api.script_scenes)
-
-    # The scene table reads output_map on the main thread.
-    @run_in_loop(return_future=False)
-    def _on_workspace_loaded(self, script_scenes: tuple[ScriptScene, ...]) -> None:
+        assert_main_thread("SceningPlugin.on_workspace_loaded")
         self.output_map.clear()
         self.output_map.update((out.vs_index, out.vs_name) for out in self.api.voutputs)
-        self._sync_script_scenes(script_scenes)
+        self._sync_script_scenes(self.api.script_scenes)
 
     @override
     def on_workspace_destroy(self) -> None:
-        self.export_manager.cancel_all(wait=True)
+        assert_main_thread("SceningPlugin.on_workspace_destroy")
+        self.export_manager.cancel_all(wait=False)
 
     @override
     def on_current_voutput_changed(self, voutput: VideoOutputProxy, tab_index: int) -> None:
@@ -468,6 +466,10 @@ class SceningPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         cachedproperty.clear_cache(self.scenes_delegate)
         self.scenes_view.viewport().update()
         self._update_action_labels()
+
+    def shutdown_exports(self) -> Any:
+        if self.export_manager.is_running:
+            to_thread_in_lane(TaskLane.WAITER, self, "ShutdownSceningExport", self.export_manager.shutdown)
 
     @Slot()
     def on_new_scene(self) -> None:
@@ -497,6 +499,8 @@ class SceningPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
             return
 
         def on_success(result: tuple[list[SceneRow], list[str], list[str]]) -> None:
+            if not Shiboken.isValid(self):
+                return
             scenes, failed, without_ranges = result
             self.scenes_model.add_scene(scenes)
 
@@ -514,6 +518,8 @@ class SceningPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
             )
 
         def on_error(exc: BaseException) -> None:
+            if not Shiboken.isValid(self):
+                return
             self.api.notify(f"Importing {', '.join(files)} failed: {exc}", NotificationSeverity.ERROR)
 
         self.parse_imported_files(
@@ -579,19 +585,15 @@ class SceningPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
             logger.info("Export aborted")
             return
 
-        self.serialize_exported_scene(file, filters[selected_filter], self.ranges_model.end_offset).then(
+        scene: SceneRow = self.scenes_view.selectionModel().selectedRows()[0].data(self.scenes_model.SceneRowRole)
+        self.serialize_exported_scene(scene, file, filters[selected_filter], self.ranges_model.end_offset).then(
             lambda _: self.api.notify(f"Exporting {file} completed", NotificationSeverity.SUCCESS),
             lambda exc: self.api.notify(f"Exporting {file} failed: {exc}", NotificationSeverity.ERROR),
         )
 
     @run_in_background(name="SerializeExportedScene")
-    def serialize_exported_scene(self, file: str, serializer: Serializer, end_offset: int = 0) -> None:
-        scene: SceneRow = vsengine.from_thread(
-            lambda: self.scenes_view.selectionModel().selectedRows()[0].data(self.scenes_model.SceneRowRole)
-        ).result()
-
+    def serialize_exported_scene(self, scene: SceneRow, file: str, serializer: Serializer, end_offset: int = 0) -> None:
         v = self.api.current_voutput
-
         ranges = (UnifiedRange(r, v.frame_to_time, v.time_to_frame) for r in scene.ranges)
 
         if end_offset and isinstance(serializer, PythonListFramesSerializer):

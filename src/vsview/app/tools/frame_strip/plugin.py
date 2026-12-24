@@ -36,6 +36,7 @@ from PySide6.QtWidgets import (
     QWidget,
     QWidgetAction,
 )
+from shiboken6 import Shiboken
 
 from vsview.api import (
     BaseGraphicsView,
@@ -45,9 +46,10 @@ from vsview.api import (
     PluginAPI,
     VideoOutputProxy,
     WidgetPluginBase,
+    assert_main_thread,
     cache_clip,
+    from_thread,
     load_icon,
-    run_in_loop,
 )
 
 from .constants import (
@@ -319,7 +321,7 @@ class FrameStripPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconRelo
 
     @override
     def on_current_frame_changed(self, n: int) -> None:
-        self._fetch_neighbor_frames(n)
+        from_thread(self._fetch_neighbor_frames, n)
 
     @override
     def on_playback_stopped(self) -> None:
@@ -468,9 +470,9 @@ class FrameStripPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconRelo
                 self.outputs[voutput] = cache_clip(packed, self.neighbor_count * 2 + 1)
         return voutput
 
-    @run_in_loop
     def _fetch_neighbor_frames(self, n: int | None = None, *, skip_valid: bool = False) -> None:
-        if not self.isVisible() or self.api.is_playing:
+        assert_main_thread("FrameStripPlugin._fetch_neighbor_frames")
+        if not Shiboken.isValid(self) or not self.isVisible() or self.api.is_playing:
             return
 
         try:
@@ -499,7 +501,7 @@ class FrameStripPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconRelo
         ) -> None:
             with frame:
                 qimage = vo.packer_sdr.frame_to_qimage(frame)
-            self._on_frame_rendered(slot, frame_num, request_gen, vo, qimage)
+            from_thread(self._on_frame_rendered, slot, frame_num, request_gen, vo, qimage)
 
         def on_frame_error(
             e: BaseException,
@@ -515,7 +517,7 @@ class FrameStripPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconRelo
                 f"{self.identifier}.frame_error.{slot.offset}",
                 exc_info=e,
             )
-            self._on_frame_rendered(slot, frame_num, request_gen, vo, None)
+            from_thread(self._on_frame_rendered, slot, frame_num, request_gen, vo, None)
 
         for offset, slot in list(self.slots.items()):
             target_frame = current_frame + offset * self.step
@@ -538,7 +540,6 @@ class FrameStripPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconRelo
 
         self._start_loading_debounce()
 
-    @run_in_loop
     def _on_frame_rendered(
         self,
         slot: FrameSlotView,
@@ -547,7 +548,8 @@ class FrameStripPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconRelo
         vo: VideoOutputProxy,
         image: QImage | None,
     ) -> None:
-        if slot.request_gen != request_gen or self.api.current_voutput != vo:
+        assert_main_thread("FrameStripPlugin._on_frame_rendered")
+        if not Shiboken.isValid(self) or slot.request_gen != request_gen or self.api.current_voutput != vo:
             return
         slot.set_frame_image(image, frame_num) if image is not None else slot.set_frame_error(frame_num)
         self._check_loading_finished()

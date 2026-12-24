@@ -28,7 +28,16 @@ from PySide6.QtGui import QImage
 from vapoursynth import GRAY8, VideoNode
 from vstools import clip_data_gather, core, depth, get_prop, remap_frames, vs
 
-from vsview.api import NotificationSeverity, Packer, PluginAPI, PluginSecrets, PluginSettings, Time, run_in_background
+from vsview.api import (
+    NotificationSeverity,
+    Packer,
+    PluginAPI,
+    PluginSecrets,
+    PluginSettings,
+    TaskLane,
+    Time,
+    run_in_background,
+)
 
 from ._metadata import COOKIE_KEY, LOGIN_CONTEXT, PLUGIN_DISPLAY, PLUGIN_ID
 from .models import (
@@ -91,7 +100,7 @@ class ExtractFramesWorker(QObject):
     def is_cancelled(self) -> bool:
         return self._cancel_event.is_set()
 
-    @run_in_background(name="ExtractFrames")
+    @run_in_background(name="ExtractFrames", lane=TaskLane.WAITER)
     def run(self) -> list[ExtractedOutput]:
         with self.api.vs_context(), self.api.blocker():
             return self._extract()
@@ -158,7 +167,7 @@ class ExtractFramesWorker(QObject):
                     raise CancelledError("Extract frames cancelled")
                 self.progress_cb(increment=1)
 
-    @run_in_background(name="ExtractQt")
+    @run_in_background(name="ExtractQt", lane=TaskLane.WAITER)
     def _qt_extract(self, clip: VideoNode, alpha: VideoNode | None, path: Path, frames: Sequence[int]) -> None:
         with self.api.vs_context():
             clip = self.packer.to_rgb_packed(clip, alpha)

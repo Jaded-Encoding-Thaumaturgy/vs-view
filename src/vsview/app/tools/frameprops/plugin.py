@@ -44,6 +44,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from shiboken6 import Shiboken
 from vspackrgb.helpers import get_plane_buffer, packrgb
 
 from vsview.api import (
@@ -59,7 +60,8 @@ from vsview.api import (
     PluginSettings,
     VideoOutputProxy,
     WidgetPluginBase,
-    run_in_loop,
+    assert_main_thread,
+    from_thread,
 )
 
 from ...plugins.entrypoints import collect_hook_results, load_entrypoints
@@ -327,8 +329,8 @@ class FramePropsTreeView(QTreeView, FramePropsViewMixin):
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.customContextMenuRequested.connect(self._show_context_menu)
 
-    @run_in_loop(return_future=False)
     def update_props(self, props: Mapping[str, Any], *, auto_resize_0: bool = False) -> None:
+        assert_main_thread("FramePropsTreeView.update_props")
         self.current_model.load_props(props)
         self.expandAll()
 
@@ -458,8 +460,8 @@ class FramePropsTableView(QTableView, FramePropsViewMixin):
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.customContextMenuRequested.connect(self._show_context_menu)
 
-    @run_in_loop(return_future=False)
     def update_props(self, props: Mapping[str, Any]) -> None:
+        assert_main_thread("FramePropsTableView.update_props")
         self.current_model.load_props(props)
 
     def filter_props(self, text: str) -> None:
@@ -722,7 +724,7 @@ class FramePropsPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconRelo
 
     @override
     def on_current_frame_changed(self, n: int) -> None:
-        self.update_history_ui(n)
+        from_thread(self.update_history_ui, n)
 
     @override
     def on_playback_started(self) -> None:
@@ -735,9 +737,9 @@ class FramePropsPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconRelo
         self.history_combo.setEnabled(True)
         self.update_nav_buttons()
 
-    @run_in_loop(return_future=False)
     def update_history_ui(self, current_frame: int) -> None:
-        if current_frame not in (props_cache := self.api.current_voutput.props):
+        assert_main_thread("FramePropsPlugin.update_history_ui")
+        if not Shiboken.isValid(self) or current_frame not in (props_cache := self.api.current_voutput.props):
             return
 
         available_frames = list(props_cache.keys())
@@ -871,8 +873,8 @@ class FramePropsPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconRelo
         self.splitter.setSizes([int(self.splitter.height() * 0.6), int(self.splitter.height() * 0.4)])
 
     @Slot()
-    @run_in_loop(return_future=False)
     def _hide_preview(self) -> None:
+        assert_main_thread("FramePropsPlugin._hide_preview")
         self.splitter.setSizes([1, 0])
         self.preview_view.reset_scene()
         self.current_preview_key = None
