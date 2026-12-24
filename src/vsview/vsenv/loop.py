@@ -222,7 +222,6 @@ class QtEventLoop(QObject, EventLoop):
         # Pass `wrapper` directly rather than `QRunnable.create(wrapper)`:
         # `QRunnable.create` registers a Shiboken wrapper whose C++ object is auto-deleted off-thread
         # without invalidating Shiboken's pointer map, causing pointer-reuse type corruption.
-        # self._pool_for(lane).start(wrapper)
         pool.start(wrapper)
         return fut
 
