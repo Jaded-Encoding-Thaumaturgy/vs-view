@@ -2,9 +2,8 @@ from __future__ import annotations
 
 import math
 from collections import deque
-from collections.abc import Callable, Generator, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import wait
-from contextlib import contextmanager
 from functools import partial
 from logging import getLogger
 from pathlib import Path
@@ -16,9 +15,7 @@ import jinja2
 import vsengine.video
 from jetpytools import cachedproperty, clamp
 from PySide6.QtCore import (
-    QBuffer,
     QEvent,
-    QIODevice,
     QObject,
     QPoint,
     QPointF,
@@ -935,8 +932,9 @@ class TMDBListPopup(AnchoredListPopup):
             reply.deleteLater()
             return
 
+        data = reply.readAll()
         pixmap = QPixmap()
-        pixmap.loadFromData(reply.readAll())
+        pixmap.loadFromData(data)
 
         if pixmap.isNull():
             reply.deleteLater()
@@ -954,7 +952,11 @@ class TMDBListPopup(AnchoredListPopup):
         if payload.row < self.count():
             item = self.item(payload.row)
             item.setIcon(icon)
-            item.setToolTip(self._get_tmdb_tooltip(item.data(Qt.ItemDataRole.UserRole), pixmap_data_uri(pixmap)))
+            mime = reply.header(QNetworkRequest.KnownHeaders.ContentTypeHeader) or "image/jpeg"
+            b64_str = str(data.toBase64(), "ascii")  # type: ignore[pyrefly:bad-argument-type,ty:invalid-argument-type]
+            item.setToolTip(
+                self._get_tmdb_tooltip(item.data(Qt.ItemDataRole.UserRole), f"data:{mime};base64,{b64_str}")
+            )
 
         reply.deleteLater()
 
@@ -981,25 +983,6 @@ class TMDBListPopup(AnchoredListPopup):
     def _cleanup_event_filters(self, *_: Any) -> None:
         self._cancel_poster_requests()
         super()._cleanup_event_filters()
-
-
-@contextmanager
-def open_qbuffer(mode: QIODevice.OpenModeFlag = QIODevice.OpenModeFlag.WriteOnly) -> Generator[QBuffer]:
-    buffer = QBuffer()
-    buffer.open(mode)
-    try:
-        yield buffer
-    finally:
-        buffer.close()
-
-
-def pixmap_data_uri(pixmap: QPixmap) -> str:
-    with open_qbuffer() as buffer:
-        pixmap.save(buffer, "PNG", 100)
-
-    b64_str = str(buffer.data().toBase64(), "ascii")  # type: ignore[pyrefly:bad-argument-type,ty:invalid-argument-type]
-
-    return f"data:image/png;base64,{b64_str}"
 
 
 class FlowLayout(QLayout):
