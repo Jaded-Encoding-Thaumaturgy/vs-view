@@ -9,6 +9,7 @@ from ...assets import IconName
 from ...types import Frame, Time
 from ..icon import IconReloadMixin
 from ..settings.models import ZoneSettings
+from ..whats_this import format_whats_this
 from .components import FrameEdit, StepSpinBox, TimeEdit
 
 
@@ -27,7 +28,15 @@ class ZoneEditor(QWidget, IconReloadMixin):
         self._cache_range: range | None = None
 
         self.follow_checkbox = QCheckBox(self)
-        self.follow_checkbox.setToolTip("Play Length frames from the current frame (backwards with a negative step)")
+        self.follow_checkbox.setToolTip("Follow current frame using Length")
+        self.follow_checkbox.setWhatsThis(
+            format_whats_this(
+                "When checked, zone playback starts from the current playhead frame and plays <b>Length</b> frames "
+                "(or backwards when <b>Play Step</b> is negative) instead of using fixed Start and End bounds.",
+                title="Follow Current Frame",
+                doc_path="usage/workspaces/workspace/#zone-playback",
+            )
+        )
         self.follow_checkbox.toggled.connect(self._on_follow_toggled)
 
         self.start_time_edit, self.start_frame_edit = TimeEdit(self), FrameEdit(self)
@@ -35,32 +44,95 @@ class ZoneEditor(QWidget, IconReloadMixin):
         self.start_frame_edit.frameChanged.connect(self._on_start_frame_changed)
         self.start_here_btn = self.make_tool_button(IconName.CROSSHAIR, "Set Start to the current frame", self)
         self.start_here_btn.clicked.connect(self._on_start_here_clicked)
+        for widget in (self.start_time_edit, self.start_frame_edit, self.start_here_btn):
+            widget.setWhatsThis(
+                format_whats_this(
+                    "First frame (inclusive) of the playback zone. "
+                    "Disabled while <b>Current</b> follow mode is enabled.",
+                    title="Zone Start",
+                    doc_path="usage/workspaces/workspace/#zone-playback",
+                )
+            )
 
         self.end_time_edit, self.end_frame_edit = TimeEdit(self), FrameEdit(self)
         self.end_time_edit.valueChanged.connect(self._on_end_time_changed)
         self.end_frame_edit.frameChanged.connect(self._on_end_frame_changed)
         self.end_here_btn = self.make_tool_button(IconName.CROSSHAIR, "Set End to the current frame", self)
         self.end_here_btn.clicked.connect(self._on_end_here_clicked)
+        for widget in (self.end_time_edit, self.end_frame_edit, self.end_here_btn):
+            widget.setWhatsThis(
+                format_whats_this(
+                    "Last frame (inclusive) of the playback zone. "
+                    "Disabled while <b>Current</b> follow mode is enabled.",
+                    title="Zone End",
+                    doc_path="usage/workspaces/workspace/#zone-playback",
+                )
+            )
 
         self.length_time_edit, self.length_frame_edit = TimeEdit(self), FrameEdit(self)
         self.length_frame_edit.setMinimum(1)
         self.length_time_edit.valueChanged.connect(self._on_length_time_changed)
         self.length_frame_edit.frameChanged.connect(self._on_length_frame_changed)
+        for widget in (self.length_time_edit, self.length_frame_edit):
+            widget.setWhatsThis(
+                format_whats_this(
+                    "Number of frames (or duration) covered by the playback zone. "
+                    "Adjusting Length updates the zone's End frame when fixed.",
+                    title="Zone Length",
+                    doc_path="usage/workspaces/workspace/#zone-playback",
+                )
+            )
 
         self.step_spinbox = StepSpinBox(self, minimum=-1_000_000, maximum=1_000_000, value=1)
         self.step_spinbox.setMaximumWidth(self.length_time_edit.width())
-        self.step_spinbox.setToolTip("Step size (negative values play backwards)")
+        self.step_spinbox.setToolTip("Frame step per tick (negative plays backwards)")
+        self.step_spinbox.setWhatsThis(
+            format_whats_this(
+                "Frame increment between consecutive playback ticks in the zone. "
+                "Use values greater than <code>1</code> to skip frames, or negative values to play backwards.",
+                title="Play Step",
+                doc_path="usage/workspaces/workspace/#zone-playback",
+            )
+        )
         self.step_spinbox.valueChanged.connect(self._on_step_changed)
 
         self.from_cache_btn = self._make_text_button("From cache", "Use the render cache range as the zone")
+        self.from_cache_btn.setWhatsThis(
+            format_whats_this(
+                "Copies the active output's render-cache range into this playback zone.",
+                title="Load Zone From Render Cache",
+                doc_path="usage/workspaces/workspace/#render-cache",
+            )
+        )
         self.from_cache_btn.clicked.connect(self._on_from_cache_clicked)
         self.to_cache_btn = self._make_text_button("To cache", "Set the render cache range to the zone")
+        self.to_cache_btn.setWhatsThis(
+            format_whats_this(
+                "Sets the active output's render-cache range to match the current playback zone bounds.",
+                title="Send Zone To Render Cache",
+                doc_path="usage/workspaces/workspace/#render-cache",
+            )
+        )
         self.to_cache_btn.clicked.connect(self.zoneToCacheRequested)
 
         self.loop_checkbox = QCheckBox("Loop", self)
+        self.loop_checkbox.setWhatsThis(
+            format_whats_this(
+                "Continuously repeats playback within the configured zone until paused.",
+                title="Loop Zone",
+                doc_path="usage/workspaces/workspace/#zone-playback",
+            )
+        )
         self.loop_checkbox.toggled.connect(self._on_loop_toggled)
 
         self.play_btn = self.make_tool_button(IconName.PLAY, "Play zone", self)
+        self.play_btn.setWhatsThis(
+            format_whats_this(
+                "Starts playback across the configured zone bounds and closes this popup.",
+                title="Play Zone",
+                doc_path="usage/workspaces/workspace/#zone-playback",
+            )
+        )
         self.play_btn.clicked.connect(self.playRequested)
 
         separator = QFrame(self)

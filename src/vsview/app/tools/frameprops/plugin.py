@@ -61,6 +61,7 @@ from vsview.api import (
     VideoOutputProxy,
     WidgetPluginBase,
     assert_main_thread,
+    format_whats_this,
     from_thread,
 )
 
@@ -71,6 +72,7 @@ from .builtins.metrics import METRICS_CATEGORY, METRICS_FORMATTERS
 from .builtins.video import VIDEO_CATEGORY, VIDEO_FORMATTERS
 from .categories import CategoryMatcher, CategoryRegistry
 from .formatters import FormatterProperty, FormatterRegistry
+from .utils import category_whats_this, frameprop_whats_this
 
 # Item roles and types
 ROLE_ITEM_TYPE = Qt.ItemDataRole.UserRole + 1
@@ -222,6 +224,18 @@ class FramePropsModel(QStandardItemModel):
             FIELD_FORMATTERS,
             collect_hook_results(manager.hook.vsview_frameprops_register_formatter_properties, FormatterProperty),
         )
+
+    @override
+    def data(self, index: QModelIndex | QPersistentModelIndex, role: int = Qt.ItemDataRole.DisplayRole) -> Any:
+        if role == Qt.ItemDataRole.WhatsThisRole and index.isValid():
+            name_index = self.index(index.row(), 0, index.parent())
+            item_type = name_index.data(ROLE_ITEM_TYPE)
+            if item_type == ITEM_TYPE_CATEGORY:
+                return category_whats_this(str(name_index.data(Qt.ItemDataRole.DisplayRole) or ""))
+            if (raw_key := name_index.data(ROLE_RAW_DATA)) is not None:
+                return frameprop_whats_this(str(raw_key))
+
+        return super().data(index, role)
 
     def add_prop(self, key: str, value: Any, category: str | None = None) -> None:
         raw_value_str = FormatterProperty.default_format(value)
@@ -408,6 +422,15 @@ class FramePropsTableModel(QStandardItemModel):
         super().__init__(parent)
         self.setHorizontalHeaderLabels(["Key", "Value"])
 
+    @override
+    def data(self, index: QModelIndex | QPersistentModelIndex, role: int = Qt.ItemDataRole.DisplayRole) -> Any:
+        if role == Qt.ItemDataRole.WhatsThisRole and index.isValid():
+            name_index = self.index(index.row(), 0, index.parent())
+            if (raw_key := name_index.data(ROLE_RAW_DATA)) is not None:
+                return frameprop_whats_this(str(raw_key))
+
+        return super().data(index, role)
+
     def load_props(self, props: Mapping[str, Any]) -> None:
         self.clear_rows()
 
@@ -531,12 +554,22 @@ class FramePropPreviewGraphicsView(BaseGraphicsView):
 
 
 class GlobalSettings(BaseModel):
+    __section_whats_this__ = format_whats_this(
+        "", title="Frame Props Settings", doc_path="plugins/first-party/#frame-properties"
+    )
+
     categorize: Annotated[
         bool,
         Checkbox(
             label="Categorize",
             text="Enable categorized display by default",
-            tooltip="Enable the categorized display by default",
+            tooltip="Group properties into categories by default",
+            whats_this=format_whats_this(
+                "Starts the Frame Properties panel in categorized tree mode (Video, Metrics, Field, Other) "
+                "instead of the flat raw key/value table.",
+                title="Categorize by Default",
+                doc_path="plugins/first-party/#frame-properties",
+            ),
         ),
     ] = True
     format: Annotated[
@@ -544,7 +577,13 @@ class GlobalSettings(BaseModel):
         Checkbox(
             label="Format",
             text="Enable formatted display by default",
-            tooltip="Enable the formatted display by default",
+            tooltip="Show human-readable formatted values by default",
+            whats_this=format_whats_this(
+                "Shows the extra <b>Formatted</b> column in categorized view by default, "
+                "decoding numeric VapourSynth enums into readable names.",
+                title="Formatted Column by Default",
+                doc_path="plugins/first-party/#frame-properties",
+            ),
         ),
     ] = True
 
@@ -589,10 +628,26 @@ class FramePropsPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconRelo
         self.categorize_toggle, cat_row = self._make_labeled_toggle(
             "Categorize", "Toggle between categorize and raw display", toggle_container
         )
+        cat_row.setWhatsThis(
+            format_whats_this(
+                "Switches between a grouped tree (<b>Video</b>, <b>Metrics</b>, <b>Field</b>, etc.) "
+                "and a flat raw key/value table.",
+                title="Categorized Display",
+                doc_path="plugins/first-party/#frame-properties",
+            )
+        )
         toggle_layout.addWidget(cat_row)
 
         self.formatted_toggle, fmt_row = self._make_labeled_toggle(
-            "Format", "Show formatted values in an additional row", toggle_container
+            "Format", "Show formatted values in an additional column", toggle_container
+        )
+        fmt_row.setWhatsThis(
+            format_whats_this(
+                "Shows or hides the <b>Formatted</b> column in categorized mode, "
+                "decoding numeric enum properties into human-readable labels.",
+                title="Formatted Values",
+                doc_path="plugins/first-party/#frame-properties",
+            )
         )
         self.formatted_toggle.setEnabled(False)  # Enabled only in categorize mode
         toggle_layout.addWidget(fmt_row)
@@ -603,6 +658,13 @@ class FramePropsPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconRelo
         self.search_box.setPlaceholderText("Filter properties...")
         self.search_box.setClearButtonEnabled(True)
         self.search_box.setMaximumWidth(180)
+        self.search_box.setWhatsThis(
+            format_whats_this(
+                "Filters visible frame properties by matching either the property key or value (case-insensitive).",
+                title="Filter Frame Properties",
+                doc_path="plugins/first-party/#frame-properties",
+            )
+        )
         self.search_box.textChanged.connect(self._on_search_text_changed)
         self.toolbar.addWidget(self.search_box)
 
@@ -617,10 +679,25 @@ class FramePropsPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconRelo
             icon_size=QSize(24, 24),
             icon_states=self.DEFAULT_ICON_STATES,
         )
+        self.prev_btn.setWhatsThis(
+            format_whats_this(
+                "Inspects the previous cached frame in the Frame Properties history without moving the main timeline.",
+                title="Previous Cached Frame",
+                doc_path="plugins/first-party/#frame-properties",
+            )
+        )
         self.prev_btn.clicked.connect(self._on_prev_clicked)
 
         self.history_combo = QComboBox(self)
         self.history_combo.setToolTip("Select a frame from history")
+        self.history_combo.setWhatsThis(
+            format_whats_this(
+                "Lets you revisit and compare frame properties from recently visited frames kept in the current "
+                "output's cache.",
+                title="Frame History",
+                doc_path="plugins/first-party/#frame-properties",
+            )
+        )
         self.history_combo.setMinimumWidth(150)
         self.history_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.history_combo.currentIndexChanged.connect(self._on_history_selected)
@@ -631,6 +708,13 @@ class FramePropsPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconRelo
             self,
             icon_size=QSize(24, 24),
             icon_states=self.DEFAULT_ICON_STATES,
+        )
+        self.next_btn.setWhatsThis(
+            format_whats_this(
+                "Inspects the next cached frame in the Frame Properties history without moving the main timeline.",
+                title="Next Cached Frame",
+                doc_path="plugins/first-party/#frame-properties",
+            )
         )
         self.next_btn.clicked.connect(self._on_next_clicked)
 
@@ -646,6 +730,16 @@ class FramePropsPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconRelo
 
         self.raw_table = FramePropsTableView(self.stack)
         self.categorize_tree = FramePropsTreeView(self.settings, self.stack)
+        for view in (self.raw_table, self.categorize_tree):
+            view.setWhatsThis(
+                format_whats_this(
+                    "Lists all VapourSynth frame properties for the active frame. "
+                    "Click any property row in <b>What's This?</b> mode to inspect its meaning, "
+                    "or right-click to copy or preview.",
+                    title="Frame Properties",
+                    doc_path="plugins/first-party/#frame-properties",
+                )
+            )
         self.raw_table.copyMessage.connect(self.status_message)
         self.categorize_tree.copyMessage.connect(self.status_message)
 
@@ -691,6 +785,14 @@ class FramePropsPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconRelo
         preview_layout.addWidget(preview_header)
 
         self.preview_view = FramePropPreviewGraphicsView(self.preview_container, self.api)
+        self.preview_view.setWhatsThis(
+            format_whats_this(
+                "Displays a frame embedded inside a frame property (such as <code>_Alpha</code>). "
+                "Right-click any <code>VideoFrame</code> property row and choose <b>Preview Frame</b> to open it here.",
+                title="Frame Property Preview",
+                doc_path="plugins/first-party/#frame-properties",
+            )
+        )
         self.preview_view.set_autofit(True)
         self.preview_view.setMinimumWidth(200)
         preview_layout.addWidget(self.preview_view)

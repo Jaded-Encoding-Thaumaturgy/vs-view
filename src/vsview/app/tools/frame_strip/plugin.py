@@ -48,6 +48,7 @@ from vsview.api import (
     WidgetPluginBase,
     assert_main_thread,
     cache_clip,
+    format_whats_this,
     from_thread,
     load_icon,
 )
@@ -87,6 +88,15 @@ class FrameSlotView(BaseGraphicsView):
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setFrameShape(QGraphicsView.Shape.NoFrame)
+        self.setWhatsThis(
+            format_whats_this(
+                "Displays a neighboring frame relative to the active playhead. "
+                "Click any neighboring slot to seek directly to that frame, "
+                "or right-click the strip to adjust neighbor count, frame step, or center frame.",
+                title="Frame Strip Slot",
+                doc_path="plugins/first-party/#frame-strip",
+            )
+        )
 
         self.context_menu.removeAction(self.slider_action)
         self.context_menu.removeAction(self.autofit_action)

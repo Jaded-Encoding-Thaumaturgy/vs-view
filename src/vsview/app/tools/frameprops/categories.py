@@ -5,7 +5,7 @@ Category matching system for frame properties.
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from jetpytools import Singleton, flatten, inject_self
 
@@ -31,6 +31,9 @@ class CategoryMatcher:
 
     suffixes: set[str] = field(default_factory=set)
     """Property key suffixes that belong to this category."""
+
+    description: str | None = None
+    """Optional explanation of this category for What's This help."""
 
     def matches(self, prop_key: str) -> bool:
         """Check if a property key matches this category."""
@@ -61,6 +64,8 @@ class CategoryRegistry(Singleton):
     @inject_self
     def register(self, *matcher: CategoryMatcher | IterCategoryMatcher) -> None:
         for m in flatten(matcher):
+            if (existing := next((e for e in self._matchers if e.name == m.name), None)) and m.description is None:
+                m = replace(m, description=existing.description)
             self._matchers = [existing for existing in self._matchers if existing.name != m.name]
             self._matchers.append(m)
         # Keep matchers sorted by priority (highest first)
@@ -80,6 +85,13 @@ class CategoryRegistry(Singleton):
             if matcher.name == category_name:
                 return matcher.order
         return 999  # Unknown categories go last
+
+    @inject_self
+    def get_category_description(self, category_name: str) -> str | None:
+        for matcher in self._matchers:
+            if matcher.name == category_name:
+                return matcher.description
+        return None
 
 
 CategoryRegistry()

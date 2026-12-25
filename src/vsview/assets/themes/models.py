@@ -101,8 +101,8 @@ class Theme(BaseModel):
 
         # Inactive
         palette.setColor(cg.Inactive, cr.Highlight, p.surface1)
-        palette.setColor(cg.Inactive, cr.Link, p.surface1)
-        palette.setColor(cg.Inactive, cr.LinkVisited, p.surface1)
+        palette.setColor(cg.Inactive, cr.Link, p.secondary)
+        palette.setColor(cg.Inactive, cr.LinkVisited, p.secondary)
 
         # Disabled
         palette.setColor(cg.Disabled, cr.WindowText, p.overlay1)

@@ -6,20 +6,27 @@ from typing import Annotated, Self, override
 from pydantic import BaseModel, model_validator
 from vapoursynth import AudioNode, Error, SampleType
 
-from vsview.api import Dropdown, NodeProcessor, NotificationSeverity, Spin
+from vsview.api import Dropdown, NodeProcessor, NotificationSeverity, Spin, format_whats_this
 
 logger = getLogger(__name__)
 
 
 class GlobalSettings(BaseModel):
+    __section_whats_this__ = format_whats_this(
+        "", title="Audio Convert Settings", doc_path="plugins/first-party/#audio-convert"
+    )
+
     bits: Annotated[
         int,
         Dropdown(
             label="Bitdepth",
             items=[(str(i), i) for i in [16, 24, 32]],
-            tooltip=(
-                "Output bits per sample.\n"  # no fmt
-                "Integer output accepts 16 to 32 bits and float output only accepts 32 bits."
+            tooltip="Output bits per sample (float always uses 32-bit)",
+            whats_this=format_whats_this(
+                "Target output bit depth per audio sample. "
+                "Integer formats support 16, 24, or 32 bits; float output always uses 32-bit.",
+                title="Audio Bitdepth",
+                doc_path="plugins/first-party/#audio-convert",
             ),
         ),
     ] = 32
@@ -28,7 +35,13 @@ class GlobalSettings(BaseModel):
         Dropdown(
             label="Sample type",
             items=[(s.name.title(), s) for s in SampleType],
-            tooltip="The sample type to convert to.",
+            tooltip="Target sample representation (Integer or Float)",
+            whats_this=format_whats_this(
+                "Audio sample representation passed to <code>std.AudioResample</code> "
+                "(Integer PCM or 32-bit IEEE Float).",
+                title="Sample Type",
+                doc_path="plugins/first-party/#audio-convert",
+            ),
         ),
     ] = SampleType.FLOAT
     sample_rate: Annotated[
@@ -39,7 +52,13 @@ class GlobalSettings(BaseModel):
             max=1_000_000,
             suffix=" Hz",
             min_text="None",
-            tooltip="Target sample rate to convert to.\n0 means no resampling is performed.",
+            tooltip="Target sample rate in Hz (0 disables resampling)",
+            whats_this=format_whats_this(
+                "Target audio sample rate in Hertz. "
+                "Leave at <code>0</code> (None) to keep the clip's original sample rate.",
+                title="Sample Rate",
+                doc_path="plugins/first-party/#audio-convert",
+            ),
             to_ui=lambda v: 0 if v is None else v,
             from_ui=lambda v: None if v <= 0 else v,
         ),
@@ -53,7 +72,14 @@ class GlobalSettings(BaseModel):
                 ("Rectangular", "rectangular"),
                 ("Triangular", "triangular"),
             ],
-            tooltip="The type of dither applied when converting to an integer format. Default is 'triangular'.",
+            tooltip="Dithering applied when converting to integer samples",
+            whats_this=format_whats_this(
+                "Dithering shape applied by <code>std.AudioResample</code> "
+                "when quantizing audio to an integer bit depth. "
+                "<b>Triangular</b> (TPDF) is recommended for general playback.",
+                title="Audio Dither Type",
+                doc_path="plugins/first-party/#audio-convert",
+            ),
         ),
     ] = "triangular"
 

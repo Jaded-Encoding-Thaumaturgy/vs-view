@@ -53,6 +53,7 @@ from ..views.components import BlockableWidget, CustomLoadingPage, DockButton
 from ..views.tab import TabViewWidget
 from ..views.timeline import CacheRenderAction, TimelineControlBar
 from ..views.video import GraphicsView, ViewState
+from ..whats_this import format_whats_this
 from .base import BaseWorkspace
 from .callbacks import CallbackHandle, CallbackRegistry
 from .lifecycle import Generation, LoadResult, Phase, StaleGenerationError
@@ -129,6 +130,14 @@ class LoaderWorkspace[T](BaseWorkspace):
         self.empty_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.load_btn = QPushButton(f"Load {self.title}")
         self.load_btn.setFixedSize(200, 50)
+        self.load_btn.setWhatsThis(
+            format_whats_this(
+                f"Opens a file chooser to load content into this {self.title} workspace. "
+                "You can also drag and drop a file onto the window.",
+                title=f"Load {self.title}",
+                doc_path="usage/workspaces/workspace/",
+            )
+        )
         self.empty_layout.addWidget(self.load_btn)
         self.stack.addWidget(self.empty_page)
 
@@ -138,10 +147,24 @@ class LoaderWorkspace[T](BaseWorkspace):
         self.error_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.reload_btn = QPushButton(f"Reload {self.title}")
         self.reload_btn.setFixedSize(200, 50)
+        self.reload_btn.setWhatsThis(
+            format_whats_this(
+                "Re-evaluates the previously failed script or source after you fix the error.",
+                title=f"Reload {self.title}",
+                doc_path="usage/workspaces/workspace/",
+            )
+        )
         self.reload_btn.clicked.connect(self._on_reload_failed)
         self.error_layout.addWidget(self.reload_btn)
         self.error_load_btn = QPushButton(f"Load {self.title}")
         self.error_load_btn.setFixedSize(200, 50)
+        self.error_load_btn.setWhatsThis(
+            format_whats_this(
+                f"Chooses a different file to load into this {self.title} workspace.",
+                title=f"Load {self.title}",
+                doc_path="usage/workspaces/workspace/",
+            )
+        )
         self.error_layout.addWidget(self.error_load_btn)
         self.stack.addWidget(self.error_page)
 
@@ -163,6 +186,13 @@ class LoaderWorkspace[T](BaseWorkspace):
 
         # Left dock toggle button styled as a splitter handle
         self.dock_toggle_btn = DockButton(self.content_area)
+        self.dock_toggle_btn.setWhatsThis(
+            format_whats_this(
+                "Shows or hides the workspace's tool docks. Manage individual docks from <b>View → Tool Docks</b>.",
+                title="Toggle Tool Docks",
+                doc_path="usage/workspaces/workspace/#5-tool-docks",
+            )
+        )
         self.dock_toggle_btn.raise_()
         self.dock_toggle_btn.toggled.connect(self._on_dock_toggle)
         self.content_layout.addWidget(self.dock_toggle_btn, alignment=Qt.AlignmentFlag.AlignRight)

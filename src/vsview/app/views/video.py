@@ -67,6 +67,7 @@ from shiboken6 import Shiboken
 from ...vsenv import run_in_background, run_in_loop
 from ..settings import ActionID, SettingsManager, ShortcutManager
 from ..themes import AppearanceManager
+from ..whats_this import format_whats_this
 
 if TYPE_CHECKING:
     from .hdr import HDRViewport
@@ -446,6 +447,17 @@ class BaseGraphicsView(QGraphicsView):
         self.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
         self.setFrameShape(QGraphicsView.Shape.NoFrame)
         self.setBackgroundRole(QPalette.ColorRole.Button)
+        self.setWhatsThis(
+            format_whats_this(
+                "Displays the active VapourSynth video output."
+                "<ul>"
+                "<li><b>Drag</b> to pan and use the <b>mouse wheel</b> to zoom around the cursor.</li>"
+                "<li><b>Right-click</b> for the zoom slider, Autofit, SAR toggle, and PNG save/clipboard actions.</li>"
+                "</ul>",
+                title="Frame Viewer",
+                doc_path="usage/workspaces/workspace/#2-frame-viewer",
+            )
+        )
 
         # HDR Support
         self._hdr_viewport: HDRViewport | None = None

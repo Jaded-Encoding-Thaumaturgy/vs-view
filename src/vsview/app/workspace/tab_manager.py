@@ -18,6 +18,7 @@ from ..icon import IconReloadMixin
 from ..settings import ActionID, SettingsManager, ShortcutManager
 from ..views import GraphicsView
 from ..views.tab import TabLabel, TabViewWidget
+from ..whats_this import format_whats_this
 
 if TYPE_CHECKING:
     from ..outputs import VideoOutput
@@ -69,6 +70,20 @@ class PlayHeadToolButton(QToolButton, IconReloadMixin):
 
         self.clicked.connect(self.set_state)
         self.rightClicked.connect(lambda clicked: self.set_state(clicked, (self.state - 1) % len(self.State)))
+        self.setWhatsThis(
+            format_whats_this(
+                "Controls how the playhead stays synchronized when switching between output tabs:"
+                "<ul>"
+                "<li><b>Unlink</b>: Each output tracks its own frame independently.</li>"
+                "<li><b>Adaptive</b>: Matches by time or frame depending on the active timeline mode.</li>"
+                "<li><b>Link by time</b>: Keeps timestamps aligned across outputs with different framerates.</li>"
+                "<li><b>Link by frame</b>: Keeps the exact frame index across outputs.</li>"
+                "</ul>"
+                "Left-click to cycle forward; right-click to cycle backward.",
+                title="Sync Playhead",
+                doc_path="usage/workspaces/workspace/#1-workspace-tabs",
+            )
+        )
         self._update_tooltip()
 
     @override
@@ -152,45 +167,80 @@ class TabManager(QWidget, IconReloadMixin):
         self.sync_playhead_btn = PlayHeadToolButton(self)
         self.sync_zoom_btn = self.make_tool_button(
             IconName.MAGNIFYING_GLASS,
-            "Link zoom between tabs.\nWhen enabled, zooming in one tab applies the same zoom level to all tabs.",
+            "Link zoom between tabs",
             self,
             checkable=True,
             checked=True,
             icon_states=self.DEFAULT_ICON_STATES,
+        )
+        self.sync_zoom_btn.setWhatsThis(
+            format_whats_this(
+                "When enabled, changing the zoom level in one output tab "
+                "applies the same zoom factor to all other output tabs.",
+                title="Sync Zoom",
+                doc_path="usage/workspaces/workspace/#1-workspace-tabs",
+            )
         )
         self.sync_scroll_btn = self.make_tool_button(
             IconName.ARROWS_OUT_CARDINAL,
-            "Link pan/scroll between tabs.\n"
-            "When enabled, moving the view in one tab updates the same position in all tabs.",
+            "Link pan/scroll between tabs",
             self,
             checkable=True,
             checked=True,
             icon_states=self.DEFAULT_ICON_STATES,
         )
+        self.sync_scroll_btn.setWhatsThis(
+            format_whats_this(
+                "When enabled, panning the frame viewer in one output tab "
+                "mirrors the viewport center across all other tabs.",
+                title="Sync Scroll",
+                doc_path="usage/workspaces/workspace/#1-workspace-tabs",
+            )
+        )
         self.autofit_btn = self.make_tool_button(
             IconName.FRAME_CORNERS,
-            "Auto-fit all tabs to the viewport.\n"
-            "When enabled, each tab automatically fits content to the available view size.",
+            "Auto-fit all tabs to viewport",
             self,
             checkable=True,
             checked=False,
             icon_states=self.DEFAULT_ICON_STATES,
+        )
+        self.autofit_btn.setWhatsThis(
+            format_whats_this(
+                "Automatically scales every output tab so the full frame fits inside the available viewport area.",
+                title="Auto-Fit All Tabs",
+                doc_path="usage/workspaces/workspace/#2-frame-viewer",
+            )
         )
         self.toggle_tooldock_btn = self.make_tool_button(
             IconName.SIDEBAR_LEFT,
-            "Show or hide the Plugin Tool Dock for the current workspace.",
+            "Toggle Plugin Tool Docks",
             self,
             checkable=True,
             checked=False,
             icon_states=self.DEFAULT_ICON_STATES,
         )
+        self.toggle_tooldock_btn.setWhatsThis(
+            format_whats_this(
+                "Shows or hides floating/docked tool panels for the current workspace.",
+                title="Toggle Tool Docks",
+                doc_path="usage/workspaces/workspace/#5-tool-docks",
+            )
+        )
         self.toggle_toolpanel_btn = self.make_tool_button(
             IconName.SIDEBAR_RIGHT,
-            "Show or hide the Plugin Tool Panel for the current workspace.",
+            "Toggle Plugin Tool Panel",
             self,
             checkable=True,
             checked=False,
             icon_states=self.DEFAULT_ICON_STATES,
+        )
+        self.toggle_toolpanel_btn.setWhatsThis(
+            format_whats_this(
+                "Expands or collapses the right-hand tabbed plugin panel (such as Histogram, Comp, or FFT Spectrum).",
+                title="Toggle Tool Panel",
+                doc_path="usage/workspaces/workspace/#6-tool-panels",
+            )
         )
         self.sync_zoom_btn.toggled.connect(self._on_sync_zoom_changed)
         self.autofit_btn.toggled.connect(self.set_global_autofit)

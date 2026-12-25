@@ -42,6 +42,7 @@ from ...types import VPath
 from ..cache.job import RenderJob
 from ..cache.storage import CUSTOM_ROOT_NAME, default_root
 from ..themes import AppearanceManager
+from ..whats_this import format_whats_this
 from .action import ActionID
 from .enums import Resizer
 from .metadata import (
@@ -77,6 +78,8 @@ class SettingEntry(NamedTuple, Generic[QWidgetT]):
     """UI section name (e.g., 'Timeline')."""
     metadata: WidgetMetadata[QWidgetT]
     """Widget metadata for this setting."""
+    section_whats_this: str | None = None
+    """Optional What's This help for the section containing this setting."""
 
     @property
     def name(self) -> str:
@@ -88,13 +91,16 @@ def extract_settings(
     prefix: str = "",
     section: str | None = None,
     section_prefix: str | None = None,
+    section_whats_this: str | None = None,
 ) -> list[SettingEntry]:
     result = list[SettingEntry]()
 
     if model_section_attr := getattr(model, "__section__", None):
         model_section = f"{section_prefix} - {model_section_attr}" if section_prefix else model_section_attr
+        model_section_whats_this = getattr(model, "__section_whats_this__", None)
     else:
         model_section = section or section_prefix
+        model_section_whats_this = getattr(model, "__section_whats_this__", None) or section_whats_this
 
     for field_name, field_info in model.model_fields.items():
         key = f"{prefix}{field_name}" if prefix else field_name
@@ -108,7 +114,15 @@ def extract_settings(
             # Check if it's a nested BaseModel
             inner_type = field_info.annotation
             if isinstance(inner_type, type) and issubclass(inner_type, BaseModel):
-                result.extend(extract_settings(inner_type, f"{key}.", model_section, section_prefix))
+                result.extend(
+                    extract_settings(
+                        inner_type,
+                        f"{key}.",
+                        model_section,
+                        section_prefix,
+                        model_section_whats_this,
+                    )
+                )
             elif _has_nested_widget_metadata(inner_type):
                 logger.warning(
                     "Ignoring the setting '%s': "  # no format
@@ -118,7 +132,14 @@ def extract_settings(
         else:
             if model_section is None:
                 raise ValueError(f"No section defined for setting '{key}'. Add __section__ to the model class.")
-            result.append(SettingEntry(key=key, section=model_section, metadata=metadata))
+            result.append(
+                SettingEntry(
+                    key=key,
+                    section=model_section,
+                    metadata=metadata,
+                    section_whats_this=model_section_whats_this,
+                )
+            )
 
     return result
 
@@ -195,16 +216,26 @@ class AppearanceSettings(BaseModel):
     """Settings for the application appearance."""
 
     __section__ = "Appearance"
+    __section_whats_this__ = format_whats_this(
+        "Customize VSView's color scheme, Qt widget style, builtin palette themes, "
+        "custom QSS stylesheets, icons, and tab bar visibility.",
+        title="Appearance Settings",
+        doc_path="usage/appearance/",
+    )
 
     theme: Annotated[
         Qt.ColorScheme | None,
         Dropdown(
             label="Color Scheme",
             items=[("System Default", None), ("Light", Qt.ColorScheme.Light), ("Dark", Qt.ColorScheme.Dark)],
-            tooltip=(
-                "Operating system color scheme preference.\n"
-                "Controls window title bars, standard dialogs, and platform menus.\n"
-                "You may have to restart the application for the changes to fully take effect."
+            tooltip="OS color scheme preference (may require restart)",
+            whats_this=format_whats_this(
+                "Selects the application color scheme preference for window title bars, "
+                "standard dialogs, and platform menus. "
+                "Also filters which Palette Themes are listed.\n\n"
+                "You may need to restart VSView for platform chrome changes to fully take effect.",
+                title="Color Scheme",
+                doc_path="usage/appearance/#color-scheme",
             ),
         ),
     ] = Qt.ColorScheme.Dark
@@ -214,11 +245,13 @@ class AppearanceSettings(BaseModel):
         Dropdown(
             label="Widget Style",
             items=_get_style,
-            tooltip=(
-                "Qt widget rendering style.\n"
-                "Controls primitive shapes, buttons, scrollbars. "
-                'Select "Fusion" for full compatibility with Palette Themes\n'
-                "You may have to restart the application for the changes to fully take effect."
+            tooltip="Qt widget rendering style (Fusion recommended for themes)",
+            whats_this=format_whats_this(
+                "Controls the Qt widget rendering style used for buttons, inputs, and scrollbars. "
+                "Select <b>Fusion</b> for the most consistent appearance with Palette Themes.\n\n"
+                "You may need to restart VSView for all widgets to update cleanly.",
+                title="Widget Style",
+                doc_path="usage/appearance/#widget-style",
             ),
         ),
     ] = None
@@ -230,11 +263,12 @@ class AppearanceSettings(BaseModel):
             depends_on="appearance.theme",
             items=_get_qt_themes_items,
             default_value=None,
-            tooltip=(
-                "Color palette theme. "
-                "Sets all UI color roles (buttons, backgrounds, highlights, and text).\n"
-                'It is also recommended to use the "Fusion" widget style,'
-                "as it provides the most consistent appearance across all controls."
+            tooltip="Builtin or custom Qt color palette theme",
+            whats_this=format_whats_this(
+                "Applies a color palette theme across all UI color roles (backgrounds, buttons, text, and accents). "
+                "Pairing a palette theme with the <b>Fusion</b> widget style is recommended for consistent contrast.",
+                title="Palette Theme",
+                doc_path="usage/appearance/#palette-theme",
             ),
         ),
     ] = None
@@ -245,7 +279,13 @@ class AppearanceSettings(BaseModel):
             label="Custom Stylesheet",
             file_filter="Stylesheets (*.qss)",
             dialog_title="Select QSS File",
-            tooltip="Path to a custom .qss stylesheet file to apply on top of the active style.",
+            tooltip="Optional .qss stylesheet applied on top of the active style",
+            whats_this=format_whats_this(
+                "Path to a custom Qt Style Sheet (<code>.qss</code>) file applied on top of the active widget style "
+                "and palette theme.",
+                title="Custom Stylesheet",
+                doc_path="usage/appearance/#custom-stylesheet",
+            ),
         ),
     ] = None
 
@@ -254,7 +294,12 @@ class AppearanceSettings(BaseModel):
         Dropdown(
             label="Icon Provider",
             items=[(provider.name, provider_id) for provider_id, provider in ICON_PROVIDERS.items()],
-            tooltip="Provider for icon rendering",
+            tooltip="Icon set used across menus and toolbars",
+            whats_this=format_whats_this(
+                "Chooses the icon family used for toolbar buttons, docks, and dialogs.",
+                title="Icon Provider",
+                doc_path="usage/appearance/#icons",
+            ),
         ),
     ] = "phosphor"
 
@@ -265,7 +310,12 @@ class AppearanceSettings(BaseModel):
             depends_on="appearance.icon_provider",
             items=_get_icon_weights,
             default_value="regular",
-            tooltip="Weight of icons",
+            tooltip="Stroke weight for the active icon provider",
+            whats_this=format_whats_this(
+                "Selects the visual weight or variant supported by the active Icon Provider.",
+                title="Icon Weight",
+                doc_path="usage/appearance/#icons",
+            ),
         ),
     ] = "regular"
 
@@ -277,7 +327,13 @@ class AppearanceSettings(BaseModel):
                 (style_name.replace("-", " ").replace("_", " ").title(), style_name)
                 for style_name in sorted(get_pygments_styles())
             ],
-            tooltip="Theme for the editor of the Quick Script workspace",
+            tooltip="Syntax highlighting theme for the Quick Script editor",
+            whats_this=format_whats_this(
+                "Selects the Pygments syntax highlighting color scheme used "
+                "inside the Quick Script workspace code editor.",
+                title="Editor Theme",
+                doc_path="usage/workspaces/quick-script/",
+            ),
         ),
     ] = "gruvbox-dark"
 
@@ -288,11 +344,16 @@ class AppearanceSettings(BaseModel):
         Checkbox(
             label="Tab Bar",
             text="Control the visibility of the tab bar",
-            tooltip=(
-                "Control the visibility of the tab bar.\n"
-                "- Checked: Always visible\n"
-                "- Unchecked: Always hidden\n"
-                "- Partially Checked: Visible only when multiple tabs are open"
+            tooltip="Output tab bar visibility (checked: always, unchecked: hidden, partial: multiple tabs)",
+            whats_this=format_whats_this(
+                "Controls when the output tab bar is shown:"
+                "<ul>"
+                "<li><b>Checked</b>: Always visible</li>"
+                "<li><b>Unchecked</b>: Always hidden</li>"
+                "<li><b>Partially checked</b>: Visible only when multiple outputs are open</li>"
+                "</ul>",
+                title="Tab Bar Visibility",
+                doc_path="usage/workspaces/workspace/#1-workspace-tabs",
             ),
             tristate=True,
         ),
@@ -306,13 +367,25 @@ class TimelineSettings(BaseModel):
     """Settings for the timeline component."""
 
     __section__ = "Timeline"
+    __section_whats_this__ = format_whats_this(
+        "Configure how the scrub timeline displays ticks, hover magnification, and fine frame-by-frame seeking.",
+        title="Timeline Settings",
+        doc_path="usage/workspaces/workspace/#4-timeline",
+    )
 
     mode: Annotated[
         Literal["frame", "time"],
         Dropdown(
             label="Display Mode",
             items=[("Frame", "frame"), ("Time", "time")],
-            tooltip="Display mode for the timeline",
+            tooltip="Default timeline tick unit (frame numbers or timestamps)",
+            whats_this=format_whats_this(
+                "Sets the default unit shown along the timeline ruler: 0-based <b>Frame</b> numbers or <b>Time</b> "
+                "(HH:MM:SS.mmm). "
+                "Can also be toggled per script from the timeline context menu.",
+                title="Display Mode",
+                doc_path="usage/workspaces/workspace/#mode",
+            ),
         ),
     ] = "frame"
 
@@ -324,7 +397,13 @@ class TimelineSettings(BaseModel):
             max=2.5,
             suffix="x",
             decimals=2,
-            tooltip="Display scale for the timeline",
+            tooltip="Height and font scaling factor for the timeline bar",
+            whats_this=format_whats_this(
+                "Scales the vertical size, notches, and labels of the timeline bar "
+                "for readability on high-DPI or wide displays.",
+                title="Display Scale",
+                doc_path="usage/workspaces/workspace/#4-timeline",
+            ),
         ),
     ] = 1.25
 
@@ -335,7 +414,13 @@ class TimelineSettings(BaseModel):
             min=1,
             max=100,
             suffix=" %",
-            tooltip="Margin for notches in the timeline",
+            tooltip="Minimum spacing margin between timeline ruler labels",
+            whats_this=format_whats_this(
+                "Controls the extra horizontal spacing required between neighboring tick labels "
+                "on the timeline ruler to prevent overlap.",
+                title="Label Notches Margin",
+                doc_path="usage/workspaces/workspace/#4-timeline",
+            ),
         ),
     ] = 10
 
@@ -346,7 +431,14 @@ class TimelineSettings(BaseModel):
             min=1,
             max=1_000_000,
             suffix=" frames",
-            tooltip="Default seek step for the timeline",
+            tooltip="Default frame jump size for step-forward / step-backward actions",
+            whats_this=format_whats_this(
+                "Default number of frames jumped when clicking the multi-frame seek buttons "
+                "or pressing the step shortcuts. "
+                "Can be overridden per script in the playback context menu.",
+                title="Default Seek Step",
+                doc_path="usage/workspaces/workspace/#3-playback-controls",
+            ),
         ),
     ] = 24
 
@@ -355,7 +447,13 @@ class TimelineSettings(BaseModel):
         Checkbox(
             label="Hover Preview",
             text="Show zoomed preview on hover",
-            tooltip="Show a zoomed preview of the timeline and notch labels when hovering.",
+            tooltip="Magnify the timeline area under the cursor on hover",
+            whats_this=format_whats_this(
+                "Displays a magnified floating preview of the timeline notches and markers around the cursor "
+                "when hovering over the scrub bar.",
+                title="Hover Preview",
+                doc_path="usage/workspaces/workspace/#4-timeline",
+            ),
         ),
     ] = True
 
@@ -367,7 +465,12 @@ class TimelineSettings(BaseModel):
             max=20.0,
             suffix="x",
             decimals=1,
-            tooltip="Magnification factor for the hover preview.",
+            tooltip="Magnification factor for the timeline hover preview",
+            whats_this=format_whats_this(
+                "Controls how strongly the timeline hover popup zooms in around the cursor position.",
+                title="Hover Zoom Factor",
+                doc_path="usage/workspaces/workspace/#4-timeline",
+            ),
         ),
     ] = 8.0
 
@@ -378,7 +481,12 @@ class TimelineSettings(BaseModel):
             min=10,
             max=500,
             suffix=" px",
-            tooltip="Radius of the zoomed area in pixels.",
+            tooltip="Width/radius of the timeline hover preview in pixels",
+            whats_this=format_whats_this(
+                "Sets the horizontal radius (in pixels) of the magnified region shown by the timeline hover preview.",
+                title="Hover Zoom Radius",
+                doc_path="usage/workspaces/workspace/#4-timeline",
+            ),
         ),
     ] = 100
 
@@ -389,9 +497,12 @@ class TimelineSettings(BaseModel):
             min=1,
             max=50,
             suffix=" px per frame",
-            tooltip=(
-                "Hold Shift over the timeline to seek frame by frame.\n"
-                "The mouse must move this many pixels to go to the next frame."
+            tooltip="Pixels per frame when holding Shift to fine-seek on the timeline",
+            whats_this=format_whats_this(
+                "Hold <b>Shift</b> while dragging on the timeline to scrub frame by frame with high precision. "
+                "This value sets how many horizontal pixels the cursor must travel to advance by one frame.",
+                title="Fine Seek Distance",
+                doc_path="usage/workspaces/workspace/#4-timeline",
             ),
         ),
     ] = 2
@@ -401,6 +512,12 @@ class PlaybackSettings(BaseModel):
     """Settings for the video playback stuff"""
 
     __section__ = "Playback"
+    __section_whats_this__ = format_whats_this(
+        "Configure video and audio buffering, in-memory frame cache, surround downmixing, "
+        "audio sync delay, and FPS measurement.",
+        title="Playback Settings",
+        doc_path="usage/workspaces/workspace/#3-playback-controls",
+    )
 
     buffer_size: Annotated[
         int,
@@ -409,7 +526,13 @@ class PlaybackSettings(BaseModel):
             min=1,
             max=120,
             suffix=" frames",
-            tooltip="Number of frames to buffer during playback",
+            tooltip="Number of upcoming video frames buffered during playback",
+            whats_this=format_whats_this(
+                "Number of decoded video frames requested ahead of the playhead during playback. "
+                "Higher values smooth out heavy filter chains at the cost of extra RAM and startup latency.",
+                title="Video Buffer Size",
+                doc_path="usage/workspaces/workspace/#3-playback-controls",
+            ),
         ),
     ] = 15
 
@@ -420,8 +543,13 @@ class PlaybackSettings(BaseModel):
             min=1,
             max=10,
             suffix=" frames",
-            tooltip="Number of audio frames to buffer both in memory and on the audio device.\n"
-            "3 is a good default. Increase it if you experience audio stuttering or dropouts.",
+            tooltip="Audio frames buffered in memory and on the output device",
+            whats_this=format_whats_this(
+                "Number of VapourSynth audio frames buffered both in memory and queued on the audio output device.\n\n"
+                "<b>3</b> is a good default. Increase this value if you experience audio stuttering or dropouts.",
+                title="Audio Buffer Size",
+                doc_path="usage/workspaces/workspace/#3-playback-controls",
+            ),
         ),
     ] = 3
 
@@ -432,7 +560,14 @@ class PlaybackSettings(BaseModel):
             min=0,
             max=1_000_000,
             suffix=" frames",
-            tooltip="Number of frames to cache",
+            tooltip="In-memory cache size for recently viewed packed frames",
+            whats_this=format_whats_this(
+                "Maximum number of recently displayed packed RGB frames kept in memory per output "
+                "for instant back-and-forth stepping. "
+                "Set to <code>0</code> to disable in-memory frame caching.",
+                title="Frame Cache Size",
+                doc_path="usage/workspaces/workspace/#3-playback-controls",
+            ),
         ),
     ] = 10
 
@@ -443,7 +578,15 @@ class PlaybackSettings(BaseModel):
             min=0,
             max=10_000,
             suffix=" frames",
-            tooltip="Number of frames to keep in the FPS history",
+            min_text="Automatic",
+            max_text="WAY TOO MUCH",
+            tooltip="Rolling sample window for playback FPS calculation (0 = automatic)",
+            whats_this=format_whats_this(
+                "Number of recent frame intervals averaged to compute the displayed playback FPS. "
+                "Leave at <code>0</code> to size the rolling window automatically from the clip's nominal framerate.",
+                title="FPS History Size",
+                doc_path="usage/workspaces/workspace/#3-playback-controls",
+            ),
         ),
     ] = 0
 
@@ -452,6 +595,13 @@ class PlaybackSettings(BaseModel):
         Spin(
             label="Default Volume",
             suffix=" %",
+            tooltip="Initial audio playback volume for newly opened scripts",
+            whats_this=format_whats_this(
+                "Default audio output volume (0-100%) applied when opening a script "
+                "that does not have a saved local volume.",
+                title="Default Volume",
+                doc_path="usage/workspaces/workspace/#3-playback-controls",
+            ),
             from_ui=lambda v: v / 100,
             to_ui=lambda v: round(v * 100),
         ),
@@ -462,9 +612,12 @@ class PlaybackSettings(BaseModel):
         Checkbox(
             label="Downmix",
             text="Always downmix surround to stereo",
-            tooltip=(
-                "Always downmix surround to stereo when AudioNode is passed through "
-                "set_output and its downmix parameter is None (default)."
+            tooltip="Downmix multi-channel audio to stereo by default",
+            whats_this=format_whats_this(
+                "Automatically downmixes multi-channel surround <code>AudioNode</code> outputs to stereo when "
+                "<code>set_output(..., downmix=None)</code> (the default) is used.",
+                title="Surround Downmix",
+                doc_path="usage/workspaces/workspace/#3-playback-controls",
             ),
         ),
     ] = True
@@ -477,7 +630,14 @@ class PlaybackSettings(BaseModel):
             max=10000,
             suffix=" ms",
             decimals=3,
-            tooltip="Delay the audio in milliseconds. Positive values delay audio, negative values advance it.",
+            tooltip="Default audio sync offset in milliseconds (+ delays, - advances)",
+            whats_this=format_whats_this(
+                "Shifts audio playback relative to video in milliseconds. "
+                "Positive values delay audio (plays later); negative values advance audio (plays earlier). "
+                "Can also be adjusted per script from the playback context menu.",
+                title="Audio Delay",
+                doc_path="usage/workspaces/workspace/#3-playback-controls",
+            ),
             to_ui=lambda v: v * 1000,
             from_ui=lambda v: v / 1000,
         ),
@@ -491,7 +651,12 @@ class PlaybackSettings(BaseModel):
             max=60.0,
             suffix=" s",
             decimals=1,
-            tooltip="Interval for updating the FPS display in seconds",
+            tooltip="How often the live playback FPS readout refreshes",
+            whats_this=format_whats_this(
+                "Time interval (in seconds) between updates to the live playback FPS readout in the status bar.",
+                title="FPS Update Interval",
+                doc_path="usage/workspaces/workspace/#3-playback-controls",
+            ),
         ),
     ] = 1.0
 
@@ -500,14 +665,25 @@ class RenderCacheSettings(BaseModel):
     """Settings for the background render cache"""
 
     __section__ = "Render Cache"
+    __section_whats_this__ = format_whats_this(
+        "Configure the disk-backed background render cache for smooth playback of heavy VapourSynth filter chains.",
+        title="Render Cache Settings",
+        doc_path="usage/workspaces/workspace/#render-cache",
+    )
 
     enabled: Annotated[
         bool,
         Checkbox(
             label="Render Cache",
             text="Enable the render cache",
-            tooltip="Render a frame range in the background and play it back from disk.\n"
-            "Applies on the next script load.",
+            tooltip="Enable background rendering of frame ranges to disk (applies on next script load)",
+            whats_this=format_whats_this(
+                "Allows pre-rendering marked frame ranges in the background to disk "
+                "so heavy scripts play back smoothly at full speed.\n\n"
+                "Changes apply on the next script load.",
+                title="Enable Render Cache",
+                doc_path="usage/workspaces/workspace/#render-cache",
+            ),
         ),
     ] = True
 
@@ -515,9 +691,15 @@ class RenderCacheSettings(BaseModel):
         str,
         LineEdit(
             label="Cache Directory",
-            tooltip="Directory for the cached frames. Applies after a restart.\n"
-            f"VSView creates a {CUSTOM_ROOT_NAME} folder in it and only writes there.\n"
-            f"Leave it empty to use the default directory:\n{default_root()}",
+            tooltip="Custom directory for cached frames (empty uses default; requires restart)",
+            whats_this=format_whats_this(
+                f"Directory where VSView stores background-rendered frames. VSView creates a "
+                f"<code>{CUSTOM_ROOT_NAME}</code> subfolder "
+                f"inside it and only writes there.\n\n"
+                f"Leave empty to use the default location: <code>{default_root()}</code>. Applies after a restart.",
+                title="Cache Directory",
+                doc_path="usage/workspaces/workspace/#render-cache",
+            ),
         ),
     ] = ""
 
@@ -528,7 +710,13 @@ class RenderCacheSettings(BaseModel):
             min=5,
             max=2000,
             suffix=" GB",
-            tooltip="Maximum disk space for the cached frames of all open scripts",
+            tooltip="Maximum total disk space used across all cached scripts",
+            whats_this=format_whats_this(
+                "Upper disk-space limit shared across cached frames from all open scripts. "
+                "Oldest entries are evicted automatically when the quota is reached.",
+                title="Disk Quota",
+                doc_path="usage/workspaces/workspace/#render-cache",
+            ),
         ),
     ] = 50
 
@@ -539,8 +727,13 @@ class RenderCacheSettings(BaseModel):
             min=RenderJob.MIN_CONCURRENCY,
             max=RenderJob.MAX_CONCURRENCY,
             suffix=" frames",
-            tooltip="Number of frames the background render requests at the same time.\n"  # no fmt
-            "Read when a render starts.",
+            tooltip="Concurrent frame requests issued during background rendering",
+            whats_this=format_whats_this(
+                "Number of frames requested concurrently from VapourSynth by a background render job. "
+                "Higher values improve throughput on multi-core CPUs at the expense of RAM. Read when a render starts.",
+                title="Frames in Flight",
+                doc_path="usage/workspaces/workspace/#render-cache",
+            ),
         ),
     ] = max(2, (os.cpu_count() or 16) // 4)
 
@@ -549,7 +742,13 @@ class RenderCacheSettings(BaseModel):
         Checkbox(
             label="After Reload",
             text="Render again after reload",
-            tooltip="After a reload, restart the renders that were started before it.",
+            tooltip="Automatically restart active render-cache ranges after script reload",
+            whats_this=format_whats_this(
+                "When enabled, any render-cache range started in the current session automatically restarts rendering "
+                "after you reload the script.",
+                title="Render Again After Reload",
+                doc_path="usage/workspaces/workspace/#render-cache",
+            ),
         ),
     ] = False
 
@@ -558,6 +757,12 @@ class ViewSettings(BaseModel):
     """Settings for the GraphicsView components"""
 
     __section__ = "View"
+    __section_whats_this__ = format_whats_this(
+        "Configure RGB conversion, bit depth, dithering, chroma upsampling, color management policy, "
+        "zoom presets, and PNG export.",
+        title="View & Color Management Settings",
+        doc_path="usage/color-management/",
+    )
 
     png_compression_level: Annotated[
         int,
@@ -566,10 +771,17 @@ class ViewSettings(BaseModel):
             min=-1,
             max=100,
             suffix="",
-            tooltip="The PNG Compression level.\n"
-            "The default -1 uses zlib level ~4\n"
-            "- Smallest file (zlib level 9): 0\n"
-            "- Fastest save (zlib level 0): 100",
+            tooltip="Qt PNG quality/compression level (-1: default, 0: smallest, 100: fastest)",
+            whats_this=format_whats_this(
+                "Controls compression when saving frame screenshots as PNG via Qt:"
+                "<ul>"
+                "<li><b>-1</b>: Default (approx. zlib level 4)</li>"
+                "<li><b>0</b>: Maximum compression / smallest file (zlib level 9)</li>"
+                "<li><b>100</b>: Fastest save / largest file (zlib level 0)</li>"
+                "</ul>",
+                title="PNG Compression Level",
+                doc_path="usage/configuration/",
+            ),
         ),
     ] = -1
 
@@ -578,7 +790,12 @@ class ViewSettings(BaseModel):
         Dropdown(
             label="Bit Depth",
             items=[("8-bit", 8), ("10-bit", 10)],
-            tooltip="Bit depth for the views",
+            tooltip="Output RGB display bit depth (8-bit or 10-bit)",
+            whats_this=format_whats_this(
+                "Selects the packed RGB bit depth used when displaying frames in the viewer.",
+                title="Display Bit Depth",
+                doc_path="usage/color-management/",
+            ),
         ),
     ] = 8
 
@@ -592,6 +809,19 @@ class ViewSettings(BaseModel):
                 ("Random (Pseudo-random noise of magnitude 0.5)", "random"),
                 ("Error Diffusion (Floyd-Steinberg)", "error_diffusion"),
             ],
+            tooltip="Dithering algorithm used when converting clips to display RGB",
+            whats_this=format_whats_this(
+                "Selects the <code>zimg</code> dithering algorithm applied when reducing bit depth to the display RGB "
+                "target:"
+                "<ul>"
+                "<li><b>None</b>: Round to nearest value (fastest, may show banding)</li>"
+                "<li><b>Ordered</b>: Deterministic Bayer matrix pattern</li>"
+                "<li><b>Random</b>: Pseudo-random noise (good balance of speed and quality)</li>"
+                "<li><b>Error Diffusion</b>: Classic Floyd-Steinberg</li>"
+                "</ul>",
+                title="Dithering Method",
+                doc_path="usage/color-management/",
+            ),
         ),
     ] = "random"
 
@@ -600,7 +830,13 @@ class ViewSettings(BaseModel):
         Dropdown(
             label="Chroma Resizer",
             items=[(v.label, v) for v in Resizer],
-            tooltip="Chroma resizer for the views",
+            tooltip="Kernel used to upsample subsampled chroma planes to RGB",
+            whats_this=format_whats_this(
+                "Scaling kernel used by <code>zimg</code> when upsampling subsampled chroma "
+                "(such as YUV420 or YUV422) to full-resolution RGB for preview.",
+                title="Chroma Resizer",
+                doc_path="usage/color-management/",
+            ),
         ),
     ] = Resizer.LANCZOS3
 
@@ -609,11 +845,17 @@ class ViewSettings(BaseModel):
         Dropdown(
             label="Frame property policy",
             items=[(policy.title(), policy) for policy in ("error", "warn", "ignore")],
-            tooltip=(
-                "Handles missing or unspecified color properties (_Transfer, _Primaries and _Matrix).\n\n"
-                "– Error: Conversion fails if properties are missing.\n"  # ruff: ignore[ambiguous-unicode-character-string]
-                "– Warn: No conversion is performed for missing properties. A warning is logged instead.\n"  # ruff: ignore[ambiguous-unicode-character-string]
-                "– Ignore: Same as Warn but no warnings are emitted to the log."  # ruff: ignore[ambiguous-unicode-character-string]
+            tooltip="How missing _Matrix, _Transfer, or _Primaries frame properties are handled",
+            whats_this=format_whats_this(
+                "Determines how VSView handles clips with missing or unspecified color properties "
+                "(<code>_Matrix</code>, <code>_Transfer</code>, and <code>_Primaries</code>) during RGB conversion:"
+                "<ul>"
+                "<li><b>Error</b>: Fail conversion when required properties are missing.</li>"
+                "<li><b>Warn</b>: Skip color-space conversion for missing properties and log a warning.</li>"
+                "<li><b>Ignore</b>: Same as Warn without emitting log warnings.</li>"
+                "</ul>",
+                title="Frame Property Policy",
+                doc_path="usage/color-management/#frame-property-policy",
             ),
         ),
     ] = "error"
@@ -629,9 +871,12 @@ class ViewSettings(BaseModel):
                 ("ST2084 (PQ)", vs.TransferCharacteristics.TRANSFER_ST2084),
                 ("ARIB_B67 (HLG)", vs.TransferCharacteristics.TRANSFER_ARIB_B67),
             ],
-            tooltip=(
-                "The target transfer characteristics used when converting SDR content to RGB.\n"
-                "Can be overridden on a per-clip basis via set_output() keyword arguments."
+            tooltip="Target transfer curve for SDR-to-RGB display conversion",
+            whats_this=format_whats_this(
+                "Target transfer characteristics used when converting SDR clips to RGB for display. "
+                "Can be overridden per clip via keyword arguments to <code>set_output()</code>.",
+                title="Output Transfer",
+                doc_path="usage/color-management/#sdr-output-target",
             ),
         ),
     ] = vs.TransferCharacteristics.TRANSFER_BT709
@@ -646,9 +891,12 @@ class ViewSettings(BaseModel):
                 ("DCI-P3 (ST432_1)", vs.ColorPrimaries.PRIMARIES_ST432_1),
                 ("DCI-P3 (ST431_2)", vs.ColorPrimaries.PRIMARIES_ST431_2),
             ],
-            tooltip=(
-                "The target color primaries used when converting SDR content to RGB.\n"
-                "Can be overridden on a per-clip basis via set_output() keyword arguments."
+            tooltip="Target color primaries for SDR-to-RGB display conversion",
+            whats_this=format_whats_this(
+                "Target color primaries gamut used when converting SDR clips to RGB for display. "
+                "Can be overridden per clip via keyword arguments to <code>set_output()</code>.",
+                title="Output Primaries",
+                doc_path="usage/color-management/#sdr-output-target",
             ),
         ),
     ] = vs.ColorPrimaries.PRIMARIES_BT709
@@ -658,7 +906,14 @@ class ViewSettings(BaseModel):
         AfterValidator(lambda v: sorted(x for x in v if _is_valid_zoom_factor(x)) or [1.0]),
         LineEdit(
             label="Zoom Factors",
-            tooltip="Zoom factors for the views.\nSeparate factors with commas.",
+            tooltip="Comma-separated zoom presets for the video viewer",
+            whats_this=format_whats_this(
+                "Comma-separated list of zoom levels (for example <code>0.5, 1.0, 2.0, 4.0</code>) stepped through by "
+                "wheel zoom, "
+                "zoom shortcuts, and the viewer context-menu slider.",
+                title="Zoom Factors",
+                doc_path="usage/workspaces/workspace/#2-frame-viewer",
+            ),
             default_value=[1.0],
             to_ui=lambda v: ", ".join(map(str, v)),
             from_ui=lambda v: [f for x in v.split(",") if x.strip() and _is_valid_zoom_factor(f := float(x))] or [1.0],
@@ -672,7 +927,13 @@ class ViewSettings(BaseModel):
             min=2,
             max=256,
             suffix=" px",
-            tooltip="The size of the checkerboard when displaying a clip with an alpha plane",
+            tooltip="Tile size for the transparency checkerboard behind alpha clips",
+            whats_this=format_whats_this(
+                "Size (in pixels) of each square in the transparency checkerboard rendered behind clips that carry an "
+                "<code>_Alpha</code> plane.",
+                title="Checkerboard Size",
+                doc_path="usage/configuration/",
+            ),
         ),
     ] = 16
 
@@ -708,7 +969,14 @@ class QtSettings(BaseModel):
         PathListEdit(
             label="Custom plugins paths",
             default_value=[],
-            tooltip="Directories to search for custom Qt plugins.",
+            tooltip="Extra directories searched for Qt platform/image plugins",
+            whats_this=format_whats_this(
+                "Additional directories passed to <code>QApplication.addLibraryPath()</code> on startup "
+                "for loading custom Qt plugins (such as platform styles or image-format plugins). "
+                "Applies after a restart.",
+                title="Custom Qt Plugin Paths",
+                doc_path="usage/configuration/",
+            ),
         ),
     ] = Field(default_factory=list)
 
@@ -901,6 +1169,11 @@ class GlobalSettings(BaseSettings):
     """
 
     __section__ = "General"
+    __section_whats_this__ = format_whats_this(
+        "Application-wide startup, autosave, notification, and script-loading behavior.",
+        title="General Settings",
+        doc_path="usage/configuration/",
+    )
     model_config = ConfigDict(ignored_types=(classproperty, classproperty.cached))
 
     shortcuts: list[ShortcutConfig] = Field(
@@ -920,7 +1193,13 @@ class GlobalSettings(BaseSettings):
             unique=False,
             sort=False,
             allow_empty=True,
-            tooltip="Workspaces to open automatically on startup when no files or --workspace options are passed.",
+            tooltip="Workspaces opened automatically on startup",
+            whats_this=format_whats_this(
+                "Ordered list of workspaces opened automatically when VSView launches without file arguments or "
+                "<code>--workspace</code> CLI flags.",
+                title="Default Workspaces",
+                doc_path="usage/configuration/",
+            ),
         ),
     ] = Field(default_factory=_get_default_workspaces)
 
@@ -931,8 +1210,14 @@ class GlobalSettings(BaseSettings):
             min=QTime(),
             max=QTime(0, 30, 0, 0),
             display_format="mm:ss",
-            tooltip="The interval (mm:ss) of the auto save timer for local settings. "
-            "Global settings are saved when the Settings dialog is applied and when the app closes.",
+            tooltip="Auto-save interval (mm:ss) for per-script local settings",
+            whats_this=format_whats_this(
+                "How frequently per-script local settings (last frame, layout, synchronization, tool state) are "
+                "automatically saved to disk.\n\n"
+                "Global settings are saved when applying the Settings dialog and when VSView closes.",
+                title="Settings Auto-Save Interval",
+                doc_path="usage/configuration/",
+            ),
             to_ui=lambda tm, _qtime_cls=QTime: _qtime_cls(0, tm.minute, tm.second, 0),
             from_ui=lambda qtime: qtime.toPython(),
         ),
@@ -948,7 +1233,13 @@ class GlobalSettings(BaseSettings):
             decimals=3,
             to_ui=lambda v: v / 1000.0,
             from_ui=lambda v: round(v * 1000.0),
-            tooltip="Duration of status messages",
+            tooltip="Duration before transient status-bar messages clear",
+            whats_this=format_whats_this(
+                "How long transient status messages remain visible in the status bar "
+                "before reverting to the default state.",
+                title="Status Message Timeout",
+                doc_path="usage/workspaces/workspace/#7-status-bar",
+            ),
         ),
     ] = 5000
 
@@ -962,9 +1253,14 @@ class GlobalSettings(BaseSettings):
             decimals=3,
             to_ui=lambda v: v / 1000.0,
             from_ui=lambda v: round(v * 1000.0),
-            tooltip="How long a notification stays visible.\n"
-            "0 keeps notifications until they are closed.\n"
-            "Error notifications always stay until they are closed.",
+            tooltip="Auto-dismiss duration for toast notifications (0 = stay open)",
+            whats_this=format_whats_this(
+                "How long toast notifications stay visible before auto-dismissing. "
+                "Set to <code>0</code> to keep notifications open until manually closed. "
+                "Error notifications always remain visible until dismissed.",
+                title="Notification Timeout",
+                doc_path="usage/configuration/",
+            ),
         ),
     ] = 5000
 
@@ -974,8 +1270,13 @@ class GlobalSettings(BaseSettings):
             label="Visible notifications",
             min=1,
             max=10,
-            tooltip="Maximum number of notifications shown at the same time.\n"
-            "Other notifications wait until a notification closes.",
+            tooltip="Maximum toast notifications displayed at once",
+            whats_this=format_whats_this(
+                "Maximum number of toast notifications stacked on screen simultaneously. "
+                "Additional notifications queue until an active one is dismissed.",
+                title="Visible Notifications",
+                doc_path="usage/configuration/",
+            ),
         ),
     ] = 3
 
@@ -984,12 +1285,15 @@ class GlobalSettings(BaseSettings):
         Checkbox(
             label="Change directory",
             text="Change working directory on script load",
-            tooltip="Change the current working directory to the script's directory upon loading.\n\n"
-            "Note:\n"
-            "The working directory is a process-level attribute.\n"
-            "Changing it is not thread-safe and may cause unexpected behavior\n"
-            "if background tasks attempt to access files using relative paths.\n"
-            "Leave this disabled unless a script explicitly relies on the working directory.",
+            tooltip="Change process working directory to the script folder (not thread-safe)",
+            whats_this=format_whats_this(
+                "Changes the process working directory to the loaded script's folder when opening a script.\n\n"
+                "<b>Warning:</b> The working directory is process-wide and not thread-safe. "
+                "Background tasks or other open workspaces using relative paths may behave unexpectedly. "
+                "Leave disabled unless a script strictly requires it.",
+                title="Change Working Directory",
+                doc_path="usage/configuration/",
+            ),
         ),
     ] = False
 
@@ -1002,9 +1306,14 @@ class GlobalSettings(BaseSettings):
             suffix=" ms",
             min_text="Immediately",
             max_text="∞",
-            tooltip=(
-                "The duration in milliseconds to wait before disabling the page if a frame takes too long to render.\n"
-                "Values of 500 ms or more will not disable the page at all."
+            tooltip="Delay before blocking UI input during slow frame renders (500 ms = never)",
+            whats_this=format_whats_this(
+                "How long to wait while a frame is rendering before temporarily disabling workspace interactions "
+                "with a busy overlay.\n\n"
+                "Set to <code>0 ms</code> to block immediately, or <code>500 ms</code> (∞) to never disable the page "
+                "during slow renders.",
+                title="Loaded Page Disable Duration",
+                doc_path="usage/configuration/",
             ),
         ),
     ] = 50
@@ -1223,13 +1532,25 @@ class LocalRenderCacheSettings(BaseModel):
 
 class SynchronizationSettings(BaseModel):
     __section__ = "Synchronization"
+    __section_whats_this__ = format_whats_this(
+        "Controls how playhead position, zoom level, scroll offset, and autofit stay synchronized when switching "
+        "between output tabs.",
+        title="Synchronization Settings",
+        doc_path="usage/workspaces/workspace/#1-workspace-tabs",
+    )
 
     sync_playhead: Annotated[
         int,
         Checkbox(
             label="Sync Playhead",
             text="Sync playhead across outputs",
-            tooltip="Sync playhead across outputs",
+            tooltip="Keep current frame or time synchronized across output tabs",
+            whats_this=format_whats_this(
+                "Synchronizes the timeline playhead when switching between output tabs in this script. "
+                "You can also cycle between off, frame sync, and time sync from the toolbar button.",
+                title="Sync Playhead",
+                doc_path="usage/workspaces/workspace/#1-workspace-tabs",
+            ),
         ),
     ] = 1
     sync_zoom: Annotated[
@@ -1237,7 +1558,12 @@ class SynchronizationSettings(BaseModel):
         Checkbox(
             label="Sync Zoom",
             text="Sync zoom level across outputs",
-            tooltip="Sync zoom level across outputs",
+            tooltip="Keep zoom level synchronized across output tabs",
+            whats_this=format_whats_this(
+                "Maintains the same zoom factor when switching between different output tabs in this script.",
+                title="Sync Zoom",
+                doc_path="usage/workspaces/workspace/#1-workspace-tabs",
+            ),
         ),
     ] = True
     sync_scroll: Annotated[
@@ -1245,7 +1571,13 @@ class SynchronizationSettings(BaseModel):
         Checkbox(
             label="Sync Scroll",
             text="Sync scroll position across outputs",
-            tooltip="Sync scroll position across outputs",
+            tooltip="Keep viewport pan position synchronized across output tabs",
+            whats_this=format_whats_this(
+                "Preserves the pan/scroll viewport center when switching between output tabs "
+                "so you can inspect the exact same image region.",
+                title="Sync Scroll",
+                doc_path="usage/workspaces/workspace/#1-workspace-tabs",
+            ),
         ),
     ] = True
     autofit_all_views: Annotated[
@@ -1253,7 +1585,12 @@ class SynchronizationSettings(BaseModel):
         Checkbox(
             label="Auto fit",
             text="Enable autofit on all views",
-            tooltip="Enable autofit on all views",
+            tooltip="Automatically fit frames to the viewport on all outputs",
+            whats_this=format_whats_this(
+                "Automatically scales every output view so the entire video frame fits within the visible viewport.",
+                title="Auto Fit All Views",
+                doc_path="usage/workspaces/workspace/#2-frame-viewer",
+            ),
         ),
     ] = False
 

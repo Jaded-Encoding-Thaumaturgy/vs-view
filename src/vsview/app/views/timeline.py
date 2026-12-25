@@ -72,6 +72,7 @@ from ..icon import IconReloadMixin
 from ..outputs import AudioOutput
 from ..settings import SettingsManager
 from ..settings.models import ZoneSettings
+from ..whats_this import format_whats_this
 from .components import FrameEdit, SegmentedControl, TimeEdit
 from .zone import ZoneEditor
 
@@ -634,6 +635,17 @@ class Timeline(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setAutoFillBackground(True)
+        self.setWhatsThis(
+            format_whats_this(
+                "Scrub through the active video clip:<ul><li><b>Click or drag</b> to seek; "
+                "hold <b>Shift</b> while dragging for frame-by-frame fine seeking."
+                "</li><li><b>Hover</b> to inspect magnified notches, scene ranges, and bookmarks."
+                "</li><li><b>Right-click</b> to switch between Frame/Time mode "
+                "or manage background <b>Render Cache</b> ranges.</li></ul>",
+                title="Timeline",
+                doc_path="usage/workspaces/workspace/#4-timeline",
+            )
+        )
 
         SettingsManager.signals.connect_global_weak(self._on_settings_changed)
 
@@ -1503,23 +1515,85 @@ class PlaybackContainer(QWidget, IconReloadMixin):
 
         # Buttons creation
         self.seek_n_back_btn = self._make_button(IconName.REWIND, "Seek N frames backward")
+        self.seek_n_back_btn.setWhatsThis(
+            format_whats_this(
+                "Jumps backward by the configured <b>Seek Step</b>. "
+                "Right-click the playback bar to change the step size for this script.",
+                title="Step Backward",
+                doc_path="usage/workspaces/workspace/#3-playback-controls",
+            )
+        )
         self.seek_1_back_btn = self._make_button(IconName.SKIP_BACK, "Seek 1 frame backward")
+        self.seek_1_back_btn.setWhatsThis(
+            format_whats_this(
+                "Steps backward by exactly one frame.",
+                title="Previous Frame",
+                doc_path="usage/workspaces/workspace/#3-playback-controls",
+            )
+        )
 
         # Play/Pause uses different icons for each state (not just color)
         self.play_pause_btn = self._make_button(self._make_play_pause_icon(), "Play / Pause", checkable=True)
+        self.play_pause_btn.setWhatsThis(
+            format_whats_this(
+                "Starts or pauses video (and synchronized audio) playback. "
+                "Right-click the playback bar for speed limit, uncapped FPS, and audio options.",
+                title="Play / Pause",
+                doc_path="usage/workspaces/workspace/#3-playback-controls",
+            )
+        )
 
         self.seek_1_fwd_btn = self._make_button(IconName.SKIP_FORWARD, "Seek 1 frame forward")
+        self.seek_1_fwd_btn.setWhatsThis(
+            format_whats_this(
+                "Steps forward by exactly one frame.",
+                title="Next Frame",
+                doc_path="usage/workspaces/workspace/#3-playback-controls",
+            )
+        )
         self.seek_n_fwd_btn = self._make_button(IconName.FAST_FORWARD, "Seek N frames forward")
+        self.seek_n_fwd_btn.setWhatsThis(
+            format_whats_this(
+                "Jumps forward by the configured <b>Seek Step</b>. "
+                "Right-click the playback bar to change the step size for this script.",
+                title="Step Forward",
+                doc_path="usage/workspaces/workspace/#3-playback-controls",
+            )
+        )
 
         self.current_layout.addSpacing(5)
 
         self.time_edit = TimeEdit(self)
+        self.time_edit.setWhatsThis(
+            format_whats_this(
+                "Shows and edits the current timestamp (HH:MM:SS.mmm). "
+                "Type a timestamp and press Enter to seek directly.",
+                title="Timestamp",
+                doc_path="usage/workspaces/workspace/#3-playback-controls",
+            )
+        )
         self.current_layout.addWidget(self.time_edit)
 
         self.frame_edit = FrameEdit(self)
+        self.frame_edit.setWhatsThis(
+            format_whats_this(
+                "Shows and edits the current 0-based frame number. Type a frame index or use the mouse wheel to seek.",
+                title="Frame Number",
+                doc_path="usage/workspaces/workspace/#3-playback-controls",
+            )
+        )
         self.current_layout.addWidget(self.frame_edit)
 
         self.zone_btn = self._make_button(IconName.BRACKETS_SQUARE, "Play zone")
+        self.zone_btn.setWhatsThis(
+            format_whats_this(
+                "Plays only the configured frame zone. "
+                "Click the dropdown arrow to set zone bounds, follow mode, step size, looping, "
+                "or sync with the render cache.",
+                title="Zone Playback",
+                doc_path="usage/workspaces/workspace/#zone-playback",
+            )
+        )
         self.zone_btn.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
         self.zone_btn.clicked.connect(self.playZone)
         self.zone_btn.installEventFilter(self)
@@ -1552,6 +1626,14 @@ class PlaybackContainer(QWidget, IconReloadMixin):
             color_role=self.ICON_COLOR,
         )
         self.mute_btn.clicked.connect(self._on_mute_clicked)
+        self.mute_btn.setWhatsThis(
+            format_whats_this(
+                "Mutes or unmutes audio playback when an audio output is available. "
+                "Right-click the playback bar to choose the audio track or delay.",
+                title="Mute Audio",
+                doc_path="usage/workspaces/workspace/#3-playback-controls",
+            )
+        )
         self.audio_controls_layout.addWidget(self.mute_btn)
 
         # Volume slider
@@ -1560,6 +1642,13 @@ class PlaybackContainer(QWidget, IconReloadMixin):
         self.volume_slider.setValue(int(SettingsManager.global_settings.playback.default_volume * 1000))
         self.volume_slider.setFixedWidth(60)
         self.volume_slider.setToolTip("Volume: 50%")
+        self.volume_slider.setWhatsThis(
+            format_whats_this(
+                "Adjusts audio output volume (0-100%) for the current script.",
+                title="Audio Volume",
+                doc_path="usage/workspaces/workspace/#3-playback-controls",
+            )
+        )
         self.volume_slider.valueChanged.connect(self._on_volume_changed)
         self.audio_controls_layout.addWidget(self.volume_slider)
 

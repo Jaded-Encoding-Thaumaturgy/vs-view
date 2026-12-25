@@ -18,6 +18,7 @@ from vsview.api import (
     VideoOutputProxy,
     WidgetPluginBase,
     assert_main_thread,
+    format_whats_this,
 )
 
 from .settings import GlobalSettings
@@ -58,6 +59,14 @@ class RegionSelectorPlugin(WidgetPluginBase[GlobalSettings], IconReloadMixin):
             icon_size=QSize(24, 24),
             icon_states=self.DEFAULT_ICON_STATES,
         )
+        self.enable_btn.setWhatsThis(
+            format_whats_this(
+                "Enables interactive click-and-drag rectangle selection directly on the frame viewer. "
+                "Drag handles to resize or drag inside the box to reposition.",
+                title="Toggle Region Selector",
+                doc_path="plugins/first-party/#region-selector",
+            )
+        )
         self.enable_btn.toggled.connect(self.on_region_toggled)
 
         self.clear_btn = self.make_tool_button(
@@ -66,6 +75,13 @@ class RegionSelectorPlugin(WidgetPluginBase[GlobalSettings], IconReloadMixin):
             self,
             icon_size=QSize(24, 24),
             icon_states=self.DEFAULT_ICON_STATES,
+        )
+        self.clear_btn.setWhatsThis(
+            format_whats_this(
+                "Clears the current crop rectangle from the viewer and resets all crop values.",
+                title="Clear Selection",
+                doc_path="plugins/first-party/#region-selector",
+            )
         )
         self.clear_btn.clicked.connect(self.clear_selection)
 
@@ -76,6 +92,15 @@ class RegionSelectorPlugin(WidgetPluginBase[GlobalSettings], IconReloadMixin):
         self.main_layout.addLayout(top_bar_layout)
 
         self.info_group = QGroupBox("Selection Details", self)
+        self.info_group.setWhatsThis(
+            format_whats_this(
+                "Shows and edits exact crop margins and resulting dimensions. "
+                "Values automatically respect the clip's chroma subsampling requirements and the configured <b>Mod</b> "
+                "step in Settings.",
+                title="Selection Details",
+                doc_path="plugins/first-party/#region-selector",
+            )
+        )
         self.info_grid = QGridLayout(self.info_group)
         self.info_grid.setContentsMargins(8, 8, 8, 8)
         self.info_grid.setSpacing(8)
@@ -92,6 +117,14 @@ class RegionSelectorPlugin(WidgetPluginBase[GlobalSettings], IconReloadMixin):
         self.cmd_group = QGroupBox(
             "Command" + ("s" if len(self.settings.global_.code_format) > 1 else ""),
             self,
+        )
+        self.cmd_group.setWhatsThis(
+            format_whats_this(
+                "Generated VapourSynth crop expressions updated live from the current selection. "
+                "Customize templates in <b>Settings → Global → Plugins → Region Selector</b>.",
+                title="Generated Crop Commands",
+                doc_path="plugins/first-party/#region-selector",
+            )
         )
         self.cmd_group_layout = QVBoxLayout(self.cmd_group)
         self.cmd_labels = list[CommandLabel]()

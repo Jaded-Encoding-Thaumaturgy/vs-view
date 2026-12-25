@@ -63,6 +63,7 @@ from ..app.views.components import (
     TimeEdit,
 )
 from ..app.views.video import BaseGraphicsView
+from ..app.whats_this import DOCS_BASE_URL, docs_url, format_whats_this
 from ..app.workspace.callbacks import CallbackHandle
 from ..assets import app_icon, get_monospace_font, loading_icon
 from ..logging import get_console_level, setup_web_logger
@@ -106,6 +107,7 @@ if TYPE_CHECKING:
     )
 
 __all__ = [
+    "DOCS_BASE_URL",
     "AbstractTableModel",
     "Accordion",
     "ActionDefinition",
@@ -183,6 +185,8 @@ __all__ = [
     "assert_not_main_thread",
     "cache_clip",
     "catch_output",
+    "docs_url",
+    "format_whats_this",
     "from_thread",
     "get_cached",
     "get_console_level",

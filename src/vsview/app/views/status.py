@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QWidget
 from ...assets import IconName
 from ..icon import IconReloadMixin, load_icon
 from ..settings import SettingsManager
+from ..whats_this import format_whats_this
 
 if TYPE_CHECKING:
     from ...types import Time
@@ -73,6 +74,14 @@ class StatusWidget(IconReloadMixin, QWidget):
         self.message_icon_label.setFixedSize(self.ICON_SIZE)
         self.message_text_label = QLabel(self)
         self.message_text_label.setMinimumWidth(138)
+        message_container.setWhatsThis(
+            format_whats_this(
+                "Displays the current workspace activity "
+                "(loading spinner, completion status, or transient error messages).",
+                title="Status Indicator",
+                doc_path="usage/workspaces/workspace/#7-status-bar",
+            )
+        )
 
         message_layout.addWidget(self.message_icon_label)
         message_layout.addWidget(self.message_text_label)
@@ -83,6 +92,14 @@ class StatusWidget(IconReloadMixin, QWidget):
         # Duration section: "01:23:04"
         self.duration_label = QLabel(self)
         self.duration_label.setToolTip("Current position / Total duration")
+        self.duration_label.setWhatsThis(
+            format_whats_this(
+                "Shows the current playback timestamp relative to the active output's total duration "
+                "(including VFR clip timing).",
+                title="Duration",
+                doc_path="usage/workspaces/workspace/#7-status-bar",
+            )
+        )
         self.duration_label.setMinimumWidth(62)
         self.duration_label.setContentsMargins(0, 0, 0, 0)
         self.duration_label.setAlignment(Qt.AlignmentFlag.AlignLeft)
@@ -93,6 +110,13 @@ class StatusWidget(IconReloadMixin, QWidget):
         # Frames section: "24000 frames"
         self.frames_label = QLabel(self)
         self.frames_label.setToolTip("Current frame / Total frames")
+        self.frames_label.setWhatsThis(
+            format_whats_this(
+                "Shows the current 0-based frame index and total frame count of the active video output.",
+                title="Frame Counter",
+                doc_path="usage/workspaces/workspace/#7-status-bar",
+            )
+        )
         self.frames_label.setMinimumWidth(70)
         self.frames_label.setAlignment(Qt.AlignmentFlag.AlignLeft)
         layout.addWidget(self.frames_label)
@@ -101,7 +125,15 @@ class StatusWidget(IconReloadMixin, QWidget):
 
         # Output info section: "1920x1080 YUV420P16 @23.976fps"
         self.output_info_label = QLabel(self)
-        self.output_info_label.setToolTip("Resolution Format @FPS")
+        self.output_info_label.setToolTip("Resolution, pixel format, SAR, and framerate")
+        self.output_info_label.setWhatsThis(
+            format_whats_this(
+                "Summarizes the active output's dimensions (with SAR-adjusted display resolution when active), "
+                "VapourSynth pixel format and bit depth, and nominal or live playback framerate.",
+                title="Output Information",
+                doc_path="usage/workspaces/workspace/#7-status-bar",
+            )
+        )
         layout.addWidget(self.output_info_label)
 
         # Settings saved section (right side, shows full path)

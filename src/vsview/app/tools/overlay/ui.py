@@ -6,7 +6,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QMouseEvent, QPainter, QPaintEvent, QPen
 from PySide6.QtWidgets import QComboBox, QFrame, QHBoxLayout, QRadioButton, QSlider, QSpinBox, QToolButton, QWidget
 
-from vsview.app.settings.widgets import ColorPickerInput
+from vsview.api import ColorPickerInput, format_whats_this
 
 from .constants import SELECTION_WIDTH_MAX, SELECTION_WIDTH_MIN, BlendMode
 
@@ -29,27 +29,79 @@ class LayerRow(QFrame):
         self._sample_points = list[QPointF]()
 
         self.select_radio = QRadioButton(self)
-        self.select_radio.setToolTip("Select this layer to edit its region in the video view")
+        self.select_radio.setToolTip("Select layer for region editing")
+        self.select_radio.setWhatsThis(
+            format_whats_this(
+                "Marks this layer as active so you can draw or resize its region "
+                "when <b>Edit Layer Regions</b> is toggled on.",
+                title="Active Overlay Layer",
+                doc_path="plugins/first-party/#overlay",
+            )
+        )
 
         self.source_combo = QComboBox(self)
+        self.source_combo.setWhatsThis(
+            format_whats_this(
+                "Selects which VapourSynth video output is rendered in this overlay layer.",
+                title="Layer Source Output",
+                doc_path="plugins/first-party/#overlay",
+            )
+        )
 
         self.blend_mode_combo = QComboBox(self)
         for mode in BlendMode:
             self.blend_mode_combo.addItem(mode.label, mode)
-        self.blend_mode_combo.setToolTip("Blend mode used to draw this layer over the current frame")
+        self.blend_mode_combo.setToolTip("Blend mode for compositing this layer")
+        self.blend_mode_combo.setWhatsThis(
+            format_whats_this(
+                "Compositing mode (such as Normal, Difference, Exclusion, or Multiply) used to blend this layer "
+                "over the active output.",
+                title="Blend Mode",
+                doc_path="plugins/first-party/#overlay",
+            )
+        )
 
         self.width_spin = QSpinBox(self, suffix=" px", minimum=SELECTION_WIDTH_MIN, maximum=SELECTION_WIDTH_MAX)
-        self.width_spin.setToolTip("Pen width of this layer's selection rectangle outline in pixels")
+        self.width_spin.setToolTip("Outline thickness in pixels")
+        self.width_spin.setWhatsThis(
+            format_whats_this(
+                "Border thickness (in pixels) drawn around this layer's region rectangle. "
+                "Set to <code>0</code> to hide the border.",
+                title="Outline Width",
+                doc_path="plugins/first-party/#overlay",
+            )
+        )
 
         self.opacity_slider = QSlider(Qt.Orientation.Horizontal, self)
         self.opacity_slider.setRange(0, opacity_max)
         self.opacity_slider.setMaximumWidth(120)
+        self.opacity_slider.setWhatsThis(
+            format_whats_this(
+                "Controls the transparency (0-100%) of this overlay layer over the base output.",
+                title="Layer Opacity",
+                doc_path="plugins/first-party/#overlay",
+            )
+        )
 
         self.color_picker = ColorPickerInput(self, show_hex=False)
-        self.color_picker.setToolTip("Outline color of this layer's selection rectangle")
+        self.color_picker.setToolTip("Selection outline color")
+        self.color_picker.setWhatsThis(
+            format_whats_this(
+                "Outline color used to distinguish this layer's region rectangle in the frame viewer.",
+                title="Outline Color",
+                doc_path="plugins/first-party/#overlay",
+            )
+        )
 
         self.remove_btn = remove_btn
         self.remove_btn.setParent(self)
+        self.remove_btn.setWhatsThis(
+            format_whats_this(
+                "Removes this overlay layer from the workspace.",
+                title="Remove Layer",
+                doc_path="plugins/first-party/#overlay",
+            )
+        )
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(4, 2, 4, 2)

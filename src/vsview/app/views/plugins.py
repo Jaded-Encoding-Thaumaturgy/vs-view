@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QDockWidget, QHBoxLayout, QSplitter, QTabWidget, Q
 
 from ...assets import IconName
 from ..icon import IconReloadMixin
+from ..whats_this import format_whats_this
 from .tab import BaseTabWidget, SimpleTabLabel
 
 
@@ -38,6 +39,14 @@ class PluginSplitter(QSplitter, IconReloadMixin):
         self.right_corner_layout.setSpacing(0)
 
         self.close_btn = self.make_tool_button(IconName.X_CIRCLE, "Collapse Plugin Panel", self.right_corner_container)
+        self.close_btn.setWhatsThis(
+            format_whats_this(
+                "Collapses the right-hand plugin panel to reclaim space for the frame viewer. "
+                "Re-open it from the top-right toolbar.",
+                title="Collapse Plugin Panel",
+                doc_path="usage/workspaces/workspace/#6-tool-panels",
+            )
+        )
         self.close_btn.clicked.connect(lambda: self.setSizes([1, 0]))
         self.right_corner_layout.addWidget(self.close_btn)
 

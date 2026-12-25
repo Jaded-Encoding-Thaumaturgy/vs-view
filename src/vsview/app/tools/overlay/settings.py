@@ -6,7 +6,7 @@ from jetpytools import clamp
 from pydantic import AfterValidator, BaseModel, Field, NonNegativeInt, PositiveInt
 from PySide6.QtCore import QRect
 
-from vsview.api import Checkbox, LocalSettingsModel
+from vsview.api import Checkbox, LocalSettingsModel, format_whats_this
 
 from .constants import DEFAULT_SELECTION_WIDTH, SELECTION_WIDTH_MAX, SELECTION_WIDTH_MIN, BlendMode
 
@@ -41,12 +41,19 @@ class LayerSettings(BaseModel):
 
 
 class GlobalSettings(BaseModel):
+    __section_whats_this__ = format_whats_this("", title="Overlay Settings", doc_path="plugins/first-party/#overlay")
+
     enabled: Annotated[
         bool,
         Checkbox(
             label="Enabled",
             text="Show overlays when a workspace loads",
-            tooltip="Re-apply the saved layers automatically after a workspace load or reload",
+            tooltip="Automatically show saved overlay layers on load",
+            whats_this=format_whats_this(
+                "Automatically enables saved overlay layers whenever a workspace loads or reloads.",
+                title="Enable Overlays on Load",
+                doc_path="plugins/first-party/#overlay",
+            ),
         ),
     ] = False
     sync_playback: Annotated[
@@ -54,7 +61,13 @@ class GlobalSettings(BaseModel):
         Checkbox(
             label="Sync playback",
             text="Synchronize overlay rendering with video playback",
-            tooltip="Prefetch overlay frames alongside video playback for frame-accurate sync (may slow down playback)",
+            tooltip="Prefetch overlay frames during playback (may reduce FPS)",
+            whats_this=format_whats_this(
+                "Prefetches overlay frames alongside main playback for frame-accurate compositing during playback. "
+                "May slow down playback on heavy filter chains.",
+                title="Sync Playback",
+                doc_path="plugins/first-party/#overlay",
+            ),
         ),
     ] = False
     layers: list[LayerSettings] = Field(default_factory=list)

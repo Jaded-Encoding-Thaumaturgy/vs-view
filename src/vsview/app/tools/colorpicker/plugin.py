@@ -38,6 +38,7 @@ from vsview.api import (
     VideoOutputProxy,
     WidgetPluginBase,
     assert_main_thread,
+    format_whats_this,
     get_monospace_font,
 )
 
@@ -89,13 +90,22 @@ class PositionLabel(QLabel):
 
 
 class GlobalSettings(BaseModel):
+    __section_whats_this__ = format_whats_this(
+        "", title="Color Picker Settings", doc_path="plugins/first-party/#color-picker"
+    )
+
     decimals_nb: Annotated[
         int,
         Spin(
             label="Decimals",
             min=0,
             max=10,
-            tooltip="Number of decimals to display for float values",
+            tooltip="Decimal places for normalized and float values",
+            whats_this=format_whats_this(
+                "Number of decimal digits displayed for normalized (0.0-1.0) and floating-point pixel samples.",
+                title="Decimal Precision",
+                doc_path="plugins/first-party/#color-picker",
+            ),
         ),
     ] = 5
 
@@ -154,6 +164,13 @@ class ColorPickerPlugin(WidgetPluginBase[GlobalSettings], IconReloadMixin):
         top_bar_layout = QBoxLayout(QBoxLayout.Direction.LeftToRight)
 
         self.position_label = PositionLabel(self)
+        self.position_label.setWhatsThis(
+            format_whats_this(
+                "Pixel coordinates (X, Y) of the sampled point in the active video frame.",
+                title="Sampled Position",
+                doc_path="plugins/first-party/#color-picker",
+            )
+        )
         top_bar_layout.addWidget(self.position_label)
 
         top_bar_layout.addStretch()
@@ -161,6 +178,13 @@ class ColorPickerPlugin(WidgetPluginBase[GlobalSettings], IconReloadMixin):
         self.color_preview = QLabel(self)
         self.color_preview.setFixedSize(32, 24)
         self.color_preview.setStyleSheet("background-color: transparent; border-radius: 4px;")
+        self.color_preview.setWhatsThis(
+            format_whats_this(
+                "Live color swatch of the rendered RGB pixel under the eyedropper.",
+                title="Color Preview",
+                doc_path="plugins/first-party/#color-picker",
+            )
+        )
         top_bar_layout.addWidget(self.color_preview)
 
         self.eyedropper_btn = self.make_tool_button(
@@ -170,6 +194,14 @@ class ColorPickerPlugin(WidgetPluginBase[GlobalSettings], IconReloadMixin):
             checkable=True,
             icon_size=QSize(24, 24),
             icon_states=self.DEFAULT_ICON_STATES,
+        )
+        self.eyedropper_btn.setWhatsThis(
+            format_whats_this(
+                "Toggles live pixel sampling over the frame viewer. "
+                "Left-click to freeze a pixel; right-click to exit eyedropper mode.",
+                title="Color Eyedropper",
+                doc_path="plugins/first-party/#color-picker",
+            )
         )
         self.eyedropper_btn.toggled.connect(self._on_eyedropper_toggle)
         top_bar_layout.addWidget(self.eyedropper_btn)
@@ -186,6 +218,14 @@ class ColorPickerPlugin(WidgetPluginBase[GlobalSettings], IconReloadMixin):
 
         # Source section
         self.src_group = QGroupBox("Source", self)
+        self.src_group.setWhatsThis(
+            format_whats_this(
+                "Raw native plane values read directly from the VapourSynth source frame (such as Y, U, V or R, G, B) "
+                "in decimal, normalized, and hexadecimal form.",
+                title="Source Plane Values",
+                doc_path="plugins/first-party/#color-picker",
+            )
+        )
         self.src_group.setFont(group_font)
         self.src_grid = QGridLayout(self.src_group)
         self.src_grid.setContentsMargins(4, 4, 4, 4)
@@ -194,6 +234,14 @@ class ColorPickerPlugin(WidgetPluginBase[GlobalSettings], IconReloadMixin):
 
         # Rendered section
         self.rgb_group = QGroupBox("Rendered (RGB)", self)
+        self.rgb_group.setWhatsThis(
+            format_whats_this(
+                "Color-managed display RGB values (plus HLS and HSV conversions) "
+                "sampled from the rendered viewer image.",
+                title="Rendered RGB Values",
+                doc_path="plugins/first-party/#color-picker",
+            )
+        )
         self.rgb_group.setFont(group_font)
         self.rgb_grid = QGridLayout(self.rgb_group)
         self.rgb_grid.setContentsMargins(4, 4, 4, 4)

@@ -25,6 +25,7 @@ from vsview.api import (
     VideoOutputProxy,
     WidgetPluginBase,
     assert_main_thread,
+    format_whats_this,
     from_thread,
 )
 
@@ -105,6 +106,14 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
             icon_size=self.ICON_SIZE,
             icon_states=self.DEFAULT_ICON_STATES,
         )
+        self.add_btn.setWhatsThis(
+            format_whats_this(
+                "Adds a new overlay layer composited on top of the active video output "
+                "for side-by-side region or blend comparison.",
+                title="Add Overlay Layer",
+                doc_path="plugins/first-party/#overlay",
+            )
+        )
         self.add_btn.clicked.connect(self._on_add_layer)
 
         self.enable_btn = self.make_tool_button(
@@ -115,27 +124,51 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
             icon_size=self.ICON_SIZE,
             icon_states=self.DEFAULT_ICON_STATES,
         )
+        self.enable_btn.setWhatsThis(
+            format_whats_this(
+                "Enables or disables drawing all configured overlay layers in the frame viewer.",
+                title="Toggle Overlays",
+                doc_path="plugins/first-party/#overlay",
+            )
+        )
         self.enable_btn.toggled.connect(self._on_enable_toggled)
 
         self.edit_btn = self.make_tool_button(
             IconName.FRAME_CORNERS,
-            "Toggle editing of the layer regions in the view",
+            "Toggle editing of layer regions",
             self,
             checkable=True,
             checked=False,
             icon_size=self.ICON_SIZE,
             icon_states=self.DEFAULT_ICON_STATES,
         )
+        self.edit_btn.setWhatsThis(
+            format_whats_this(
+                "Lets you draw, move, and resize the selected overlay layer's clip region "
+                "directly on the video viewer.",
+                title="Edit Layer Regions",
+                doc_path="plugins/first-party/#overlay",
+            )
+        )
         self.edit_btn.toggled.connect(self._on_edit_toggled)
 
         self.sync_btn = self.make_tool_button(
             IconName.LINK,
-            "Synchronize overlay rendering with playback (may slow down playback)",
+            "Sync overlay rendering with playback",
             self,
             checkable=True,
             checked=False,
             icon_size=self.ICON_SIZE,
             icon_states=self.DEFAULT_ICON_STATES,
+        )
+        self.sync_btn.setWhatsThis(
+            format_whats_this(
+                "Prefetches overlay layer frames in lockstep with video playback "
+                "for frame-accurate composite playback. "
+                "May reduce playback FPS on heavy filter chains.",
+                title="Sync With Playback",
+                doc_path="plugins/first-party/#overlay",
+            )
         )
         self.sync_btn.toggled.connect(self._on_sync_toggled)
 
@@ -145,6 +178,13 @@ class OverlayPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
             self,
             icon_size=self.ICON_SIZE,
             icon_states=self.DEFAULT_ICON_STATES,
+        )
+        self.clear_btn.setWhatsThis(
+            format_whats_this(
+                "Clears custom clip rectangles from all overlay layers without deleting the layers themselves.",
+                title="Clear Layer Regions",
+                doc_path="plugins/first-party/#overlay",
+            )
         )
         self.clear_btn.clicked.connect(self._on_clear_rects)
 

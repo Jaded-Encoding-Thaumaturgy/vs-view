@@ -75,6 +75,8 @@ class WidgetMetadataMeta(ABCMeta):
 
             if self.tooltip:
                 widget.setToolTip(self.tooltip)
+            if self.whats_this:
+                widget.setWhatsThis(self.whats_this)
 
             return widget
 
@@ -94,6 +96,8 @@ class WidgetMetadata[W: QWidget](ABC, metaclass=WidgetMetadataMeta):
 
     tooltip: str | None = None
     """Tooltip text for the setting."""
+    whats_this: str | None = None
+    """Rich-text What's This help for the setting."""
     to_ui: Callable[[Any], Any] | None = None
     """Transform value before loading into UI (e.g., seconds -> ms)."""
     from_ui: Callable[[Any], Any] | None = None

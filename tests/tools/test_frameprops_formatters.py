@@ -5,9 +5,11 @@ from typing import Any
 
 import pytest
 import vapoursynth as vs
+from PySide6.QtCore import Qt
 
 from vsview.app.tools.frameprops.categories import CategoryMatcher, CategoryRegistry
 from vsview.app.tools.frameprops.formatters import CustomEllipsis, FormatterProperty, FormatterRegistry
+from vsview.app.tools.frameprops.plugin import FramePropsModel, FramePropsTableModel
 
 pytestmark = [pytest.mark.unit]
 
@@ -257,3 +259,73 @@ def test_category_registry_register_deduplication_and_priority(isolate_category_
     # Assert 5: Fallback for unmatched keys and unknown category order
     assert CategoryRegistry.get_category("unmatched_key") == CategoryRegistry.default_category
     assert CategoryRegistry.get_category_order("UnknownCategory") == 999
+
+
+def test_formatter_registry_preserves_description_on_extension_override(isolate_formatter_registry: None) -> None:
+    FormatterRegistry.register(
+        FormatterProperty(
+            prop_key="_Matrix",
+            value_formatter=lambda v: f"builtin:{v}",
+            description="Color matrix coefficients.",
+            doc_path="usage/color-management/#required-properties",
+        )
+    )
+
+    FormatterRegistry.register(FormatterProperty(prop_key="_Matrix", value_formatter=lambda v: f"ext:{v}"))
+
+    assert FormatterRegistry.format_value("_Matrix", 1) == "ext:1"
+    assert FormatterRegistry.get_description("_Matrix") == (
+        "Color matrix coefficients.",
+        "usage/color-management/#required-properties",
+    )
+
+    FormatterRegistry.register(
+        FormatterProperty(
+            prop_key="_Matrix",
+            description="Custom override.",
+            doc_path="plugins/second-party/#frameprops-extended",
+        )
+    )
+    assert FormatterRegistry.get_description("_Matrix") == (
+        "Custom override.",
+        "plugins/second-party/#frameprops-extended",
+    )
+
+
+def test_category_registry_preserves_description_when_replaced_without_one(isolate_category_registry: None) -> None:
+    CategoryRegistry.register(
+        CategoryMatcher(name="Video", priority=10, exact_matches={"_Matrix"}, description="Video metadata.")
+    )
+
+    CategoryRegistry.register(CategoryMatcher(name="Video", priority=20, exact_matches={"_Matrix", "_Range"}))
+
+    assert CategoryRegistry.get_category_description("Video") == "Video metadata."
+
+
+@pytest.mark.qt
+def test_frameprops_models_serve_whats_this_for_known_unknown_and_category_rows(
+    isolate_formatter_registry: None,
+    isolate_category_registry: None,
+) -> None:
+    tree_model = FramePropsModel()
+    tree_model.load_props({"_Matrix": 1, "CustomUserProp": 42})
+
+    video_index = tree_model.index(0, 0)
+    assert video_index.data(Qt.ItemDataRole.DisplayRole) == "Video"
+    cat_help = video_index.data(Qt.ItemDataRole.WhatsThisRole)
+    assert "<b>Video Properties</b>" in cat_help
+    assert "colorimetry" in cat_help.lower()
+
+    # Known property queried via value column (col 1) resolves key from column 0
+    matrix_val_index = tree_model.index(0, 1, video_index)
+    matrix_help = matrix_val_index.data(Qt.ItemDataRole.WhatsThisRole)
+    assert "<b>_Matrix</b>" in matrix_help
+    assert "usage/color-management/#required-properties" in matrix_help
+
+    # Raw table model returns description for known prop and fallback for unknown prop
+    table_model = FramePropsTableModel()
+    table_model.load_props({"_Matrix": 1, "CustomUserProp": 42})
+    assert "<b>_Matrix</b>" in table_model.index(0, 1).data(Qt.ItemDataRole.WhatsThisRole)
+    custom_help = table_model.index(1, 0).data(Qt.ItemDataRole.WhatsThisRole)
+    assert "<b>CustomUserProp</b>" in custom_help
+    assert "plugins/first-party/#frame-properties" in custom_help

@@ -128,3 +128,4 @@ Most of these symbols are re-exported through the top-level `vsview.api` module 
            - path_to_hash
            - get_console_level
            - setup_web_logger
+           - format_whats_this

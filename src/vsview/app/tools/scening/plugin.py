@@ -50,6 +50,7 @@ from vsview.api import (
     VideoOutputProxy,
     WidgetPluginBase,
     assert_main_thread,
+    format_whats_this,
     run_in_background,
     to_thread_in_lane,
 )
@@ -122,7 +123,13 @@ class GlobalSettings(BaseModel):
                 ("Text Beside Icon", Qt.ToolButtonStyle.ToolButtonTextBesideIcon),
                 ("Text Under Icon", Qt.ToolButtonStyle.ToolButtonTextUnderIcon),
             ],
-            tooltip="Select the style for the toolbars.",
+            tooltip="Button display style for Scening toolbars",
+            whats_this=format_whats_this(
+                "Chooses whether the Scening toolbars show icons only, text only, text beside icons, "
+                "or text under icons.",
+                title="Toolbar Style",
+                doc_path="plugins/first-party/#scening",
+            ),
         ),
     ] = Qt.ToolButtonStyle.ToolButtonTextBesideIcon
 
@@ -131,10 +138,14 @@ class GlobalSettings(BaseModel):
         Checkbox(
             label="Enable exclusive (Python-style) ranges",
             text="",
-            tooltip=(
-                "If toggled, range end frames are shown, typed and copied as the last frame + 1,\n"
-                "like a Python slice. Clip export names and Python List (Frames) files use the same rule.\n"
-                "The stored ranges do not change."
+            tooltip="Display, edit, and copy range end frames as exclusive (end + 1)",
+            whats_this=format_whats_this(
+                "When enabled, range end frames are displayed, edited, and copied as <code>last_frame + 1</code> "
+                "(like Python slices). "
+                "Clip export names and Python List (Frames) exports follow the same convention; "
+                "stored ranges remain unchanged.",
+                title="Exclusive (Python-Style) Ranges",
+                doc_path="plugins/first-party/#scening",
             ),
         ),
     ] = False
@@ -145,7 +156,13 @@ class GlobalSettings(BaseModel):
             label="FFmpeg Executable",
             file_filter="Executable (*.exe);;All Files (*.*)" if sys.platform == "win32" else "All Files (*)",
             dialog_title="Select FFmpeg Executable",
-            tooltip="Path to the FFmpeg executable.",
+            tooltip="Path to the FFmpeg binary used for exporting scene clips",
+            whats_this=format_whats_this(
+                "Path to the <code>ffmpeg</code> executable used when exporting ranges as video clips "
+                "from the ranges context menu.",
+                title="FFmpeg Executable",
+                doc_path="plugins/first-party/#scening",
+            ),
             from_ui=lambda p: p.strip(),
         ),
     ] = Field(default_factory=lambda: shutil.which("ffmpeg") or "")
@@ -209,6 +226,14 @@ class SceningPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
 
         self.new_scene_action = self.make_action(IconName.PLUS, "Create a new scene", self.scenes_container)
         self.new_scene_action.setText("Create new scene")
+        self.new_scene_action.setWhatsThis(
+            format_whats_this(
+                "Creates a new named scene list that can hold frame/time ranges "
+                "and render colored markers on the timeline.",
+                title="Create New Scene",
+                doc_path="plugins/first-party/#scening",
+            )
+        )
         self.new_scene_action.triggered.connect(self.on_new_scene)
         self.scenes_toolbar.addAction(self.new_scene_action)
 
@@ -218,6 +243,14 @@ class SceningPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
             self.scenes_container,
         )
         self.import_scene_action.setText("Import scene...")
+        self.import_scene_action.setWhatsThis(
+            format_whats_this(
+                "Imports scenes or bookmarks from supported formats "
+                "(such as chapters, ASS/SRT, QP files, or Python frame lists).",
+                title="Import Scene",
+                doc_path="plugins/first-party/#scening",
+            )
+        )
         self.import_scene_action.triggered.connect(self.on_import_scene)
         self.scenes_toolbar.addAction(self.import_scene_action)
 
@@ -227,6 +260,13 @@ class SceningPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
             self.scenes_container,
         )
         self.export_scene_action.setText("Export scene...")
+        self.export_scene_action.setWhatsThis(
+            format_whats_this(
+                "Exports the selected scene's ranges to a supported scening or chapter format.",
+                title="Export Scene",
+                doc_path="plugins/first-party/#scening",
+            )
+        )
         self.export_scene_action.setDisabled(True)
         self.export_scene_action.triggered.connect(self.on_export_scene)
         self.scenes_toolbar.addAction(self.export_scene_action)
@@ -251,6 +291,14 @@ class SceningPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         self.scenes_view.selectionModel().selectionChanged.connect(self.on_scene_selection_changed)
         self.scenes_view.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.scenes_view.customContextMenuRequested.connect(self._on_scenes_context_menu)
+        self.scenes_view.setWhatsThis(
+            format_whats_this(
+                "Lists all scene lists in this workspace. "
+                "Choose each scene's color, target outputs, and whether its ranges appear on the timeline.",
+                title="Scenes List",
+                doc_path="plugins/first-party/#scening",
+            )
+        )
 
         # Scenes column sizing
         header = self.scenes_view.horizontalHeader()
@@ -284,6 +332,13 @@ class SceningPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
             icon_states=self.DEFAULT_ICON_STATES,
         )
         self.range_start_action.setIconText("Mark in")
+        self.range_start_action.setWhatsThis(
+            format_whats_this(
+                "Marks the current frame as the start boundary of a pending range.",
+                title="Mark Range Start",
+                doc_path="plugins/first-party/#scening",
+            )
+        )
         self.range_start_action.toggled.connect(self.on_range_start_toggle)
 
         self.range_end_action = self.make_action(
@@ -294,6 +349,13 @@ class SceningPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
             icon_states=self.DEFAULT_ICON_STATES,
         )
         self.range_end_action.setIconText("Mark out")
+        self.range_end_action.setWhatsThis(
+            format_whats_this(
+                "Marks the current frame as the end boundary of a pending range.",
+                title="Mark Range End",
+                doc_path="plugins/first-party/#scening",
+            )
+        )
         self.range_end_action.toggled.connect(self.on_range_end_toggle)
 
         self.add_range_action = self.make_action(
@@ -303,16 +365,30 @@ class SceningPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
             icon_states=self.DEFAULT_ICON_STATES,
         )
         self.add_range_action.setIconText("Add range")
+        self.add_range_action.setWhatsThis(
+            format_whats_this(
+                "Commits the marked start and end frames as a new range in the selected scene.",
+                title="Add Range",
+                doc_path="plugins/first-party/#scening",
+            )
+        )
         self.add_range_action.setDisabled(True)
         self.add_range_action.triggered.connect(self.on_add_range_triggered)
 
         self.add_frame_action = self.make_action(
             IconName.FRAME_ADD,
-            "Add current selected frame as range without end boundary",
+            "Add current frame as a single-frame bookmark",
             self.range_container,
             icon_states=self.DEFAULT_ICON_STATES,
         )
         self.add_frame_action.setIconText("Add frame")
+        self.add_frame_action.setWhatsThis(
+            format_whats_this(
+                "Adds the current frame as a single-frame marker (without an end boundary) to the selected scene.",
+                title="Add Single Frame",
+                doc_path="plugins/first-party/#scening",
+            )
+        )
         self.add_frame_action.triggered.connect(self.on_add_frame_triggered)
 
         self.range_toolbar.addActions(
@@ -345,6 +421,15 @@ class SceningPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         # Context menu & Ctrl+C
         self.ranges_view.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.ranges_view.customContextMenuRequested.connect(self._on_ranges_context_menu)
+        self.ranges_view.setWhatsThis(
+            format_whats_this(
+                "Displays the frame ranges and single-frame bookmarks in the selected scene. "
+                "Double-click to edit values, press <b>Ctrl+C</b> to copy ranges, "
+                "or right-click to seek, split, merge, or export clips via FFmpeg.",
+                title="Scene Ranges",
+                doc_path="plugins/first-party/#scening",
+            )
+        )
 
         self.copy_frames_action = QAction(
             "Copy frames",

@@ -57,6 +57,7 @@ from PySide6.QtWidgets import (
     QStackedWidget,
     QToolButton,
     QVBoxLayout,
+    QWhatsThis,
     QWidget,
 )
 from shiboken6 import Shiboken
@@ -77,6 +78,7 @@ from .settings.models import WindowGeometry
 from .themes import AppearanceManager
 from .utils import WorkTracker, check_leaks
 from .views import NotificationManager, StatusWidget
+from .whats_this import WhatsThisLinkFilter, docs_url, format_whats_this
 from .workspace import (
     BaseGenericFileWorkspace,
     BaseWorkspace,
@@ -126,6 +128,9 @@ class Application(QApplication):
         ShortcutManager()
         SecretsManager()
         AppearanceManager()
+
+        self._whats_this_filter = WhatsThisLinkFilter(self)
+        self.installEventFilter(self._whats_this_filter)
 
         # Register custom plugin paths first
         for path in SettingsManager.global_settings.qt_settings.custom_plugin_paths:
@@ -233,6 +238,14 @@ class MainWindow(QMainWindow):
         self.sidebar_layout.setContentsMargins(4, 4, 4, 4)
         self.sidebar_layout.setSpacing(8)
         self.sidebar.setVisible(self.settings_manager.global_settings.appearance.sidebar_visible)
+        self.sidebar.setWhatsThis(
+            format_whats_this(
+                "Switch between open workspaces or drag buttons vertically to reorder them.\n"
+                "Open additional workspaces from <b>New → Workspace</b>.",
+                title="Workspace Sidebar",
+                doc_path="usage/overview/#1-the-sidebar",
+            )
+        )
 
         # Container for dynamic page buttons
         self.nav_container = DraggableNavContainer(self.sidebar)
@@ -313,10 +326,12 @@ class MainWindow(QMainWindow):
 
         self.help_menu = self.menu_bar.addMenu("Help")
 
+        self.whats_this_action = QWhatsThis.createAction(self)
+        self.help_menu.addAction(self.whats_this_action)
+        self.help_menu.addSeparator()
+
         self.help_doc_act = QAction("Documentation", self)
-        self.help_doc_act.triggered.connect(
-            lambda: QDesktopServices.openUrl("https://jaded-encoding-thaumaturgy.github.io/vs-view/usage/overview/")
-        )
+        self.help_doc_act.triggered.connect(lambda: QDesktopServices.openUrl(docs_url("usage/overview/")))
         self.help_menu.addAction(self.help_doc_act)
 
         self.help_usage_submenu = QMenu("Workspace", self)
@@ -324,38 +339,26 @@ class MainWindow(QMainWindow):
 
         self.help_usage_workspace_act = QAction("Workspaces", self)
         self.help_usage_workspace_act.triggered.connect(
-            lambda: QDesktopServices.openUrl(
-                "https://jaded-encoding-thaumaturgy.github.io/vs-view/usage/workspaces/workspace/"
-            )
+            lambda: QDesktopServices.openUrl(docs_url("usage/workspaces/workspace/"))
         )
         self.help_usage_submenu.addAction(self.help_usage_workspace_act)
 
         self.help_usage_color_management_act = QAction("Color Management", self)
         self.help_usage_color_management_act.triggered.connect(
-            lambda: QDesktopServices.openUrl(
-                "https://jaded-encoding-thaumaturgy.github.io/vs-view/usage/color-management/"
-            )
+            lambda: QDesktopServices.openUrl(docs_url("usage/color-management/"))
         )
         self.help_usage_submenu.addAction(self.help_usage_color_management_act)
 
         self.help_usage_config_act = QAction("Configuration", self)
-        self.help_usage_config_act.triggered.connect(
-            lambda: QDesktopServices.openUrl(
-                "https://jaded-encoding-thaumaturgy.github.io/vs-view/usage/configuration/"
-            )
-        )
+        self.help_usage_config_act.triggered.connect(lambda: QDesktopServices.openUrl(docs_url("usage/configuration/")))
         self.help_usage_submenu.addAction(self.help_usage_config_act)
 
         self.help_usage_plugins_act = QAction("Plugins", self)
-        self.help_usage_plugins_act.triggered.connect(
-            lambda: QDesktopServices.openUrl("https://jaded-encoding-thaumaturgy.github.io/vs-view/plugins/overview/")
-        )
+        self.help_usage_plugins_act.triggered.connect(lambda: QDesktopServices.openUrl(docs_url("plugins/overview/")))
         self.help_menu.addAction(self.help_usage_plugins_act)
 
         self.help_usage_contributing_act = QAction("Contributing", self)
-        self.help_usage_contributing_act.triggered.connect(
-            lambda: QDesktopServices.openUrl("https://jaded-encoding-thaumaturgy.github.io/vs-view/contributing/")
-        )
+        self.help_usage_contributing_act.triggered.connect(lambda: QDesktopServices.openUrl(docs_url("contributing/")))
         self.help_menu.addAction(self.help_usage_contributing_act)
 
         self.status_widget = StatusWidget(self)

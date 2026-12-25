@@ -5,7 +5,7 @@ Property formatter system for frame properties.
 from __future__ import annotations
 
 from collections.abc import Callable, Hashable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from logging import DEBUG, getLogger
 from typing import Any, override
 
@@ -32,6 +32,12 @@ class FormatterProperty:
        - dict: Map values to strings (for enums/lookups)
        - None: Use default str() conversion
     """
+
+    description: str | None = None
+    """Optional rich-text explanation of this frame property for What's This help."""
+
+    doc_path: str | None = None
+    """Optional documentation path or URL linked from What's This help."""
 
     def format_value(self, value: Any) -> str:
         try:
@@ -100,11 +106,25 @@ class FormatterRegistry(Singleton):
         """Register a property formatter."""
 
         for f in flatten(formatter):
+            if existing := self._formatters.get(f.prop_key):
+                f = replace(
+                    f,
+                    description=f.description if f.description is not None else existing.description,
+                    doc_path=f.doc_path if f.doc_path is not None else existing.doc_path,
+                )
+
             self._formatters[f.prop_key] = f
 
             if f.prop_key not in self._order:
                 self._order[f.prop_key] = self._next_order
                 self._next_order -= 1
+
+    @inject_self
+    def get_description(self, key: str) -> tuple[str, str | None] | None:
+        """Return `(description, doc_path)` for a registered property, if available."""
+        if (formatter := self._formatters.get(key)) and formatter.description:
+            return formatter.description, formatter.doc_path
+        return None
 
     @inject_self
     def get_property_order(self, prop_key: str) -> int:

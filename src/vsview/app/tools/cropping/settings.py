@@ -5,7 +5,7 @@ from typing import Annotated, override
 from pydantic import AfterValidator, BaseModel
 from PySide6.QtWidgets import QWidget
 
-from vsview.api import ColorPicker, ListEdit, ListEditWidget, Spin
+from vsview.api import ColorPicker, ListEdit, ListEditWidget, Spin, format_whats_this
 
 from .utils import CropValues
 
@@ -48,6 +48,10 @@ def _validate_templates(v: list[str]) -> list[str]:
 
 
 class GlobalSettings(BaseModel):
+    __section_whats_this__ = format_whats_this(
+        "", title="Region Selector Settings", doc_path="plugins/first-party/#region-selector"
+    )
+
     mod: Annotated[
         int,
         Spin(
@@ -55,6 +59,12 @@ class GlobalSettings(BaseModel):
             min=1,
             max=64,
             tooltip="Snap crop coordinates to this modulus",
+            whats_this=format_whats_this(
+                "Coordinate snapping increment (modulus) used when dragging or stepping crop bounds. "
+                "Combined with the clip's chroma subsampling alignment so subsampled YUV crops stay valid.",
+                title="Crop Modulus",
+                doc_path="plugins/first-party/#region-selector",
+            ),
         ),
     ] = 2
 
@@ -66,10 +76,13 @@ class GlobalSettings(BaseModel):
             value_type=str,
             default_value=DEFAULT_CODE_FORMAT,
             dialog_label_text="Enter code format",
-            tooltip=(
-                "The code format to use for the commands.\n\n"
-                "Available variables:\n"
-                "{left}, {top}, {right}, {bottom}, {width}, {height}"
+            tooltip="Format templates for generated crop commands",
+            whats_this=format_whats_this(
+                "Python format strings used to render copyable crop snippets in the Region Selector panel.\n\n"
+                "Available placeholders: <code>{left}</code>, <code>{right}</code>, <code>{top}</code>, "
+                "<code>{bottom}</code>, <code>{width}</code>, and <code>{height}</code>.",
+                title="Code Format Templates",
+                doc_path="plugins/first-party/#region-selector",
             ),
         ),
     ] = DEFAULT_CODE_FORMAT
@@ -79,6 +92,11 @@ class GlobalSettings(BaseModel):
         ColorPicker(
             label="Selection Outline Color",
             tooltip="Color of the selection rectangle outline",
+            whats_this=format_whats_this(
+                "Border color used to highlight the active crop region in the video viewer.",
+                title="Selection Outline Color",
+                doc_path="plugins/first-party/#region-selector",
+            ),
         ),
     ] = "#FFD64F"
 
@@ -89,6 +107,12 @@ class GlobalSettings(BaseModel):
             min=0,
             max=20,
             suffix=" px",
-            tooltip="Pen width of the selection rectangle outline in pixels (0 hides the outline)",
+            tooltip="Outline thickness in pixels (0 hides the outline)",
+            whats_this=format_whats_this(
+                "Stroke width (in pixels) of the crop rectangle outline drawn over the video viewer. "
+                "Set to <code>0</code> to hide the border while keeping the shaded mask.",
+                title="Selection Outline Width",
+                doc_path="plugins/first-party/#region-selector",
+            ),
         ),
     ] = 2

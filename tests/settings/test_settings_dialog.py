@@ -4,7 +4,7 @@ import json
 import os
 from collections.abc import Callable, Generator, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 from unittest.mock import MagicMock
 
 import pytest
@@ -12,7 +12,7 @@ from keyring.backends.fail import Keyring as FailKeyring
 from pydantic import BaseModel
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence
-from PySide6.QtWidgets import QComboBox, QDialogButtonBox, QLineEdit, QMessageBox, QWidget
+from PySide6.QtWidgets import QComboBox, QDialogButtonBox, QFormLayout, QLineEdit, QMessageBox, QWidget
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
 
@@ -21,8 +21,9 @@ from vsview.app.plugins.manager import PluginManager
 from vsview.app.settings.dialog import SettingsDialog
 from vsview.app.settings.manager import SettingsManager
 from vsview.app.settings.metadata import Dropdown, LineEdit, SecretLineEdit
-from vsview.app.settings.models import GlobalSettings, SettingEntry, ShortcutConfig
+from vsview.app.settings.models import GlobalSettings, SettingEntry, ShortcutConfig, extract_settings
 from vsview.app.settings.secrets import SecretsManager
+from vsview.app.views.components import Accordion
 
 pytestmark = [pytest.mark.unit, pytest.mark.qt]
 
@@ -443,3 +444,73 @@ def test_ok_closes_the_dialog_without_a_message_when_everything_is_saved(
 
     assert dialog.isVisible() is False
     assert warnings_shown.call_count == 0
+
+
+class _NestedInherited(BaseModel):
+    inherited_field: Annotated[str, LineEdit(label="Inherited", whats_this="field-help")] = "a"
+
+
+class _NestedOwnSection(BaseModel):
+    __section__ = "Child"
+    __section_whats_this__ = "child-section-help"
+    child_field: Annotated[str, LineEdit(label="Child")] = "b"
+
+
+class _RootWhatsThisModel(BaseModel):
+    __section__ = "Root"
+    __section_whats_this__ = "root-section-help"
+    nested_inherited: _NestedInherited = _NestedInherited()
+    nested_own: _NestedOwnSection = _NestedOwnSection()
+
+
+def test_extract_settings_propagates_section_whats_this_to_nested_models_only_when_unscoped() -> None:
+    entries = {entry.key: entry for entry in extract_settings(_RootWhatsThisModel)}
+
+    assert entries["nested_inherited.inherited_field"].section == "Root"
+    assert entries["nested_inherited.inherited_field"].section_whats_this == "root-section-help"
+    assert entries["nested_inherited.inherited_field"].metadata.whats_this == "field-help"
+    assert entries["nested_own.child_field"].section == "Child"
+    assert entries["nested_own.child_field"].section_whats_this == "child-section-help"
+
+
+def test_settings_dialog_propagates_whats_this_to_widget_label_accordion_and_nav_tree(
+    qtbot: QtBot, register_entries: RegisterEntries
+) -> None:
+    entry: SettingEntry[Any] = SettingEntry(
+        f"plugins.{PLUGIN_ID}.documented",
+        PLUGIN_SECTION,
+        LineEdit(label="Documented", tooltip="doc-widget", whats_this="<p>Field help</p>"),
+        section_whats_this="<p>Section help</p>",
+    )
+    register_entries([entry], [])
+    SettingsManager.global_settings.plugins[PLUGIN_ID] = {"documented": "value"}
+
+    dialog = _open_dialog(qtbot)
+
+    widget = _find_by_tooltip(dialog, QLineEdit, "doc-widget")
+    assert widget.whatsThis() == "<p>Field help</p>"
+
+    matching_labels = [
+        label
+        for form in dialog.global_tab.findChildren(QFormLayout)
+        if (label := form.labelForField(widget)) is not None
+    ]
+    assert len(matching_labels) == 1
+    assert matching_labels[0].whatsThis() == "<p>Field help</p>"
+
+    plugin_accordion = next(
+        acc for acc in dialog.global_tab.findChildren(Accordion) if acc.header.text().strip() == PLUGIN_SECTION
+    )
+    assert plugin_accordion.header.whatsThis() == "<p>Section help</p>"
+
+    plugins_root = next(
+        item
+        for i in range(dialog.global_tab.tree.topLevelItemCount())
+        if (item := dialog.global_tab.tree.topLevelItem(i)) is not None and item.text(0) == "Plugins"
+    )
+    plugin_item = next(
+        child
+        for i in range(plugins_root.childCount())
+        if (child := plugins_root.child(i)) is not None and child.text(0) == "Test Plugin"
+    )
+    assert plugin_item.whatsThis(0) == "<p>Section help</p>"

@@ -1,3 +1,4 @@
+import html
 import os
 from dataclasses import dataclass, field
 from functools import partial
@@ -35,6 +36,7 @@ from PySide6.QtWidgets import (
 from ...assets import IconName
 from ..icon import IconReloadMixin
 from ..views.components import Accordion
+from ..whats_this import format_whats_this
 from .manager import SettingsManager
 from .metadata import Dropdown, SecretWidgetMetadata, WidgetMetadataWithDependency
 from .models import BaseSettings, GlobalSettings, LocalSettings, SettingEntry, ShortcutConfig, extract_settings
@@ -119,8 +121,12 @@ class SettingsTab(QWidget):
     def __exit__(self, *_: object) -> None:
         self.finalize()
 
-    def add_section(self, section: Accordion) -> None:
+    def add_section(self, section: Accordion, whats_this: str | None = None) -> None:
         self.container_layout.addWidget(section)
+
+        if whats_this:
+            section.header.setWhatsThis(whats_this)
+            section.setWhatsThis(whats_this)
 
         title = section.header.text().strip()
         if title.startswith(f"{PLUGIN_PREFIX} - "):
@@ -142,7 +148,18 @@ class SettingsTab(QWidget):
             item = QTreeWidgetItem(self.tree, [title])
             item.setData(0, Qt.ItemDataRole.UserRole, section)
 
+        if whats_this:
+            item.setWhatsThis(0, whats_this)
+
         self._sections.append((item, section))
+
+    def set_section_whats_this(self, section: Accordion, whats_this: str) -> None:
+        section.header.setWhatsThis(whats_this)
+        section.setWhatsThis(whats_this)
+        for item, candidate in self._sections:
+            if candidate is section:
+                item.setWhatsThis(0, whats_this)
+                break
 
     def finalize(self) -> None:
         """Add stretch at the end to push sections to the top."""
@@ -263,6 +280,7 @@ class SettingsDialog(QDialog, IconReloadMixin):
         self._updating_shortcuts_ui = False
 
         self.setWindowTitle("Settings")
+        self.setWindowFlag(Qt.WindowType.WindowContextHelpButtonHint, True)
         self.setMinimumSize(750, 550)
         self.resize(950, 650)
 
@@ -311,6 +329,31 @@ class SettingsDialog(QDialog, IconReloadMixin):
         self.tab_widget.addTab(self.global_tab, "Global")
         self.tab_widget.addTab(self.local_tab, "Local")
         self.tab_widget.addTab(self.shortcuts_tab, "Shortcuts")
+        self.tab_widget.setTabWhatsThis(
+            0,
+            format_whats_this(
+                "Application-wide settings shared across all workspaces, scripts, and plugins.",
+                title="Global Settings",
+                doc_path="usage/configuration/",
+            ),
+        )
+        self.tab_widget.setTabWhatsThis(
+            1,
+            format_whats_this(
+                "Per-script settings stored alongside the active script (in <code>.vsjet</code>). "
+                "Load a script to enable this tab.",
+                title="Local Settings",
+                doc_path="usage/configuration/",
+            ),
+        )
+        self.tab_widget.setTabWhatsThis(
+            2,
+            format_whats_this(
+                "Customize keyboard shortcuts for core workspace actions and installed plugins.",
+                title="Keyboard Shortcuts",
+                doc_path="usage/configuration/",
+            ),
+        )
         self.global_tab.tree.setFocus()
 
         # Disable local tab if no script path
@@ -356,7 +399,9 @@ class SettingsDialog(QDialog, IconReloadMixin):
                     section = Accordion(entry.section, tab)
                     form = section.add_form_layout()
                     sections[entry.section] = (section, form)
-                    tab.add_section(section)
+                    tab.add_section(section, whats_this=entry.section_whats_this)
+                elif entry.section_whats_this and not sections[entry.section][0].whatsThis():
+                    tab.set_section_whats_this(sections[entry.section][0], entry.section_whats_this)
 
                 _, form = sections[entry.section]
 
@@ -370,6 +415,8 @@ class SettingsDialog(QDialog, IconReloadMixin):
                 self._apply_wheel_filter(widget)
 
                 form.addRow(f"{entry.metadata.label}:", widget)
+                if entry.metadata.whats_this and (label := form.labelForField(widget)) is not None:
+                    label.setWhatsThis(entry.metadata.whats_this)
 
         return tab
 
@@ -416,12 +463,26 @@ class SettingsDialog(QDialog, IconReloadMixin):
                         clearButtonEnabled=True,
                         maximumSequenceLength=1,
                     )
+                    default_key_str = definition.default_key.toString(QKeySequence.SequenceFormat.NativeText) or "None"
+                    shortcut_help = format_whats_this(
+                        f"Click the field and press a key combination to rebind <b>{html.escape(definition.label)}</b> "
+                        f"(default: <code>{html.escape(default_key_str)}</code>). "
+                        "Supports <b>Tab</b> and can be cleared with the clear button.",
+                        title=f"Shortcut: {definition.label}",
+                        doc_path="usage/configuration/",
+                    )
+                    editor.setWhatsThis(shortcut_help)
                     editor.keySequenceChanged.connect(lambda _, aid=aid: self._on_shortcut_user_edited(aid))
                     editor.keySequenceChanged.connect(self._on_shortcut_changed)
                     row_layout.addWidget(editor)
 
-                    reset_btn = self.make_tool_button(
-                        IconName.ARROW_U_TOP_LEFT, f"Reset to default: {definition.default_key or 'None'}"
+                    reset_btn = self.make_tool_button(IconName.ARROW_U_TOP_LEFT, f"Reset to default: {default_key_str}")
+                    reset_btn.setWhatsThis(
+                        format_whats_this(
+                            f"Restores <b>{html.escape(definition.label)}</b> to its default key binding "
+                            f"(<code>{html.escape(default_key_str)}</code>).",
+                            title="Reset Shortcut",
+                        )
                     )
                     reset_btn.clicked.connect(lambda checked=False, aid=aid: self._reset_shortcut(aid))
                     row_layout.addWidget(reset_btn)
@@ -430,6 +491,13 @@ class SettingsDialog(QDialog, IconReloadMixin):
                     conflict_label.setFixedWidth(20)
                     conflict_label.setStyleSheet("color: #e74c3c; font-weight: bold;")
                     conflict_label.setToolTip("This shortcut conflicts with another action")
+                    conflict_label.setWhatsThis(
+                        format_whats_this(
+                            "Indicates that this key sequence is currently assigned "
+                            "to another action in the same scope.",
+                            title="Shortcut Conflict",
+                        )
+                    )
                     row_layout.addWidget(conflict_label)
 
                     row_layout.addStretch()
@@ -438,6 +506,8 @@ class SettingsDialog(QDialog, IconReloadMixin):
                     self._shortcut_widgets.reset_buttons[aid] = reset_btn
                     self._shortcut_widgets.conflict_labels[aid] = conflict_label
                     form.addRow(f"{definition.label}:", row_widget)
+                    if (label := form.labelForField(row_widget)) is not None:
+                        label.setWhatsThis(shortcut_help)
 
                 tab.add_section(shortcuts_section)
 
@@ -465,7 +535,9 @@ class SettingsDialog(QDialog, IconReloadMixin):
                     section = Accordion(entry.section, tab)
                     form = section.add_form_layout()
                     sections[entry.section] = (section, form)
-                    tab.add_section(section)
+                    tab.add_section(section, whats_this=entry.section_whats_this)
+                elif entry.section_whats_this and not sections[entry.section][0].whatsThis():
+                    tab.set_section_whats_this(sections[entry.section][0], entry.section_whats_this)
 
                 _, form = sections[entry.section]
 
@@ -478,6 +550,8 @@ class SettingsDialog(QDialog, IconReloadMixin):
                 self._local_widgets[entry.key] = widget
                 self._apply_wheel_filter(widget)
                 form.addRow(f"{entry.metadata.label}:", widget)
+                if entry.metadata.whats_this and (label := form.labelForField(widget)) is not None:
+                    label.setWhatsThis(entry.metadata.whats_this)
 
         return tab
 
