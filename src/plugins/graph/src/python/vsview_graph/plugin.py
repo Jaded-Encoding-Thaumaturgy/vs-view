@@ -23,6 +23,7 @@ from vsview.api import (
     WidgetPluginBase,
     assert_main_thread,
     assert_not_main_thread,
+    format_whats_this,
     run_in_background,
     to_thread_scoped,
 )
@@ -83,6 +84,23 @@ class GraphPlugin(WidgetPluginBase[GraphSettings, None]):
         layout.setContentsMargins(0, 0, 0, 0)
 
         self.view = GraphWebView(self)
+        self.setWhatsThis(
+            format_whats_this(
+                "Interactive VapourSynth filter dependency graph. "
+                "Use the right-click menu or keyboard shortcuts to fit, reset, reload, toggle the profiling heatmap, "
+                "or export the graph as PNG, DOT, or Mermaid.",
+                title="Dependency Graph",
+                doc_path="plugins/second-party/#dependency-graph",
+            )
+        )
+        self.view.setWhatsThis(
+            format_whats_this(
+                "Interactive VapourSynth filter dependency graph. "
+                "Right-click to fit, reset, reload, or copy/save the graph.",
+                title="Dependency Graph",
+                doc_path="plugins/second-party/#dependency-graph",
+            )
+        )
         layout.addWidget(self.view)
         self.view.bridge.webReady.connect(self._on_web_ready)
         self.view.bridge.commandReceived.connect(self._on_command_received)

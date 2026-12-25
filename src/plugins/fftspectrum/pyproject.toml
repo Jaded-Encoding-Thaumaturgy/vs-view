@@ -25,7 +25,7 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
-    "vsview",
+    "vsview>=0.18.0",
     "vsjetpack>=2.1.1",
     "vapoursynth-fftspectrum-rs>=1.0.13",
 ]

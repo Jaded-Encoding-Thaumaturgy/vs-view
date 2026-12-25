@@ -56,6 +56,7 @@ from vsview.api import (
     TimeEdit,
     VideoOutputProxy,
     WidgetPluginBase,
+    format_whats_this,
     run_in_background,
     run_in_loop,
 )
@@ -91,13 +92,20 @@ logger = getLogger(__name__)
 
 
 class GlobalSettings(BaseModel):
+    __section_whats_this__ = format_whats_this(
+        "", title="Comparison Settings", doc_path="plugins/second-party/#comparison"
+    )
+
     browser_id: Annotated[
         str,
         BrowserID(
             label="Browser ID",
-            tooltip=(
-                "This browser ID identifies your uploads on slow.pics. "
-                "Copy it to your browser cookies to claim comparisons."
+            tooltip="Unique Slow.pics browser cookie ID for claiming uploads",
+            whats_this=format_whats_this(
+                "Unique identifier sent as a cookie when uploading to Slow.pics. "
+                "Copy this ID into your browser's cookies to claim and manage anonymous uploads from VSView.",
+                title="Browser ID",
+                doc_path="plugins/second-party/#comparison",
             ),
         ),
     ] = Field(default_factory=lambda: str(uuid4()))
@@ -106,11 +114,20 @@ class GlobalSettings(BaseModel):
         str,
         LineEditCompleter(
             label="TMDB Format name",
-            tooltip="The format used for the 'Collection' name when a TMDB show is selected.\n"
-            'This is only applied if the "Collection" field is currently empty.\n\n'
-            "Available fields:\n"
-            + "\n".join(f'- "{{{fmt}}}": {doc}' for fmt, doc in TMDBTitle.format_hints.items())
-            + '\n- "{vs_names}": Appended outputs names (e.g. "Source vs Encode")',
+            tooltip="Collection name template when picking a TMDB title",
+            whats_this=format_whats_this(
+                "Template used to fill the <b>Collection</b> name automatically when a TMDB title is chosen "
+                "(only when Collection is empty)."
+                "<ul>"
+                + "".join(
+                    f"<li><code>{{{fmt}}}</code>: {html.escape(doc)}</li>"
+                    for fmt, doc in TMDBTitle.format_hints.items()
+                )
+                + '<li><code>{vs_names}</code>: Joined output names (e.g., "Source vs Encode")</li>'
+                "</ul>",
+                title="TMDB Format Name",
+                doc_path="plugins/second-party/#comparison",
+            ),
         ),
     ] = "{name} ({year}) - {vs_names}"
 
@@ -120,7 +137,13 @@ class GlobalSettings(BaseModel):
             label="Slow.pics credentials",
             namespace=PLUGIN_ID,
             context=LOGIN_CONTEXT,
-            tooltip="The Slowpoke.pics credentials for login",
+            tooltip="Optional Slow.pics account credentials",
+            whats_this=format_whats_this(
+                "Optional Slow.pics login credentials stored in your system keyring "
+                "so uploads are associated with your Slow.pics account.",
+                title="Slow.pics Credentials",
+                doc_path="plugins/second-party/#comparison",
+            ),
         ),
     ] = ""
 
@@ -130,7 +153,13 @@ class GlobalSettings(BaseModel):
             label="Allowed frame searches",
             min=10,
             max=9999,
-            tooltip="The maximum number of search attempts to find a valid normal frame.",
+            tooltip="Maximum candidate draws when searching for matching frames",
+            whats_this=format_whats_this(
+                "Upper limit on random search attempts when finding frames "
+                "that satisfy the selected picture-type and combing filters.",
+                title="Allowed Frame Searches",
+                doc_path="plugins/second-party/#comparison",
+            ),
         ),
     ] = 150
 
@@ -141,9 +170,12 @@ class GlobalSettings(BaseModel):
             min=0,
             max=9999,
             min_text="Auto",
-            tooltip=(
-                "The number of candidate frames to analyze for finding dark/light frames.\n"
-                "0 will automatically calculate a value based on the clip length."
+            tooltip="Candidate frames sampled when picking darkest/lightest frames (0 = auto)",
+            whats_this=format_whats_this(
+                "Number of frames sampled across the range when selecting random <b>Dark</b> and <b>Light</b> frames. "
+                "Leave at <code>0</code> (Auto) to scale automatically with clip length.",
+                title="Brightness Candidates",
+                doc_path="plugins/second-party/#comparison",
             ),
         ),
     ] = 0
@@ -152,7 +184,12 @@ class GlobalSettings(BaseModel):
         Checkbox(
             label="Preserve frames on reload",
             text="",
-            tooltip="Automatically restore the selected frame list across script reloads.",
+            tooltip="Restore selected frame list across script reloads",
+            whats_this=format_whats_this(
+                "Automatically keeps and restores your selected comparison frame list when the script reloads.",
+                title="Preserve Frames on Reload",
+                doc_path="plugins/second-party/#comparison",
+            ),
         ),
     ] = False
     generate_thumbnails: Annotated[
@@ -160,7 +197,13 @@ class GlobalSettings(BaseModel):
         Checkbox(
             label="Generate thumbnails",
             text="",
-            tooltip="Generate frame preview thumbnails for the active output.",
+            tooltip="Render frame thumbnails in the selected frames list",
+            whats_this=format_whats_this(
+                "Generates preview thumbnails for each selected frame using the active output. "
+                "Disable to speed up large frame lists.",
+                title="Generate Thumbnails",
+                doc_path="plugins/second-party/#comparison",
+            ),
         ),
     ] = True
     auto_copy_slowpics_url: Annotated[
@@ -168,7 +211,13 @@ class GlobalSettings(BaseModel):
         Checkbox(
             label="Auto-Copy URL",
             text="",
-            tooltip="Auto-copy Slow.pics URL when the upload is completed.",
+            tooltip="Automatically copy the Slow.pics link after upload completes",
+            whats_this=format_whats_this(
+                "Copies the resulting Slow.pics comparison URL to the clipboard automatically "
+                "as soon as an upload finishes.",
+                title="Auto-Copy Slow.pics URL",
+                doc_path="plugins/second-party/#comparison",
+            ),
         ),
     ] = False
 
@@ -231,6 +280,13 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
         self.progress_bar.progressRunning.connect(self.set_progress_bar_on_top)
 
         self.cancel_btn = self.make_tool_button(IconName.X_CIRCLE, "Cancel operation", self.progress_container)
+        self.cancel_btn.setWhatsThis(
+            format_whats_this(
+                "Cancels the currently running frame selection, PNG extraction, or Slow.pics upload task.",
+                title="Cancel Operation",
+                doc_path="plugins/second-party/#comparison",
+            )
+        )
         self.cancel_btn.clicked.connect(self.on_cancel_clicked)
 
         progress_layout.addWidget(self.progress_bar, 1)
@@ -247,6 +303,13 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
             textInteractionFlags=Qt.TextInteractionFlag.TextBrowserInteraction,
         )
         self.url_copy_btn = self.make_tool_button(IconName.CLIPBOARD, "Copy Slow.pics URL", self.reported_url_container)
+        self.url_copy_btn.setWhatsThis(
+            format_whats_this(
+                "Copies the uploaded Slow.pics comparison link to the clipboard.",
+                title="Copy Slow.pics URL",
+                doc_path="plugins/second-party/#comparison",
+            )
+        )
         self.url_copy_btn.clicked.connect(self.on_url_copy_btn_clicked)
         reported_url_layout.addStretch()
         reported_url_layout.addWidget(self.url_label)
@@ -289,6 +352,14 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
 
         self.outputs_dropdown = OutputDropdown(self.clip_section)
         self.outputs_dropdown.setToolTip("Select and rename outputs.")
+        self.outputs_dropdown.setWhatsThis(
+            format_whats_this(
+                "Choose which VapourSynth outputs are included in the comparison "
+                "and optionally rename their Slow.pics display labels.",
+                title="Comparison Outputs",
+                doc_path="plugins/second-party/#comparison",
+            )
+        )
         self.outputs_dropdown.outputsChanged.connect(self._update_buttons_state)
         self.outputs_dropdown.outputsChanged.connect(self._refresh_pict_types_supported)
         form.addRow(self.outputs_dropdown)
@@ -307,6 +378,14 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
 
         self.add_frame_act = self.make_action(IconName.PLUS, "Add current frame to the list", frame_widget)
         self.add_frame_act.setIconText("Add current frame")
+        self.add_frame_act.setWhatsThis(
+            format_whats_this(
+                "Adds the active playhead frame to the comparison list. "
+                "Use the dropdown arrow to enter multiple frame numbers at once.",
+                title="Add Current Frame",
+                doc_path="plugins/second-party/#comparison",
+            )
+        )
 
         menu = QMenu(frame_widget)
         self.add_multi_frames_act = menu.addAction("Add multiple frames...")
@@ -320,6 +399,13 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
 
         self.remove_frame_act = self.make_action(IconName.MINUS, "Remove selected frame(s) from the list", frame_widget)
         self.remove_frame_act.setIconText("Remove selected frame(s)")
+        self.remove_frame_act.setWhatsThis(
+            format_whats_this(
+                "Removes the highlighted frames from the comparison list (also available via the <b>Delete</b> key).",
+                title="Remove Selected Frames",
+                doc_path="plugins/second-party/#comparison",
+            )
+        )
         self.remove_frame_act.setEnabled(False)
 
         toolbar.addAction(self.remove_frame_act)
@@ -359,6 +445,14 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
             thumbnails_enabled=lambda: self.settings.global_.generate_thumbnails,
         )
         self.frames_list.setToolTip("Double-click to seek to frame. Use 'Delete' to remove.")
+        self.frames_list.setWhatsThis(
+            format_whats_this(
+                "Frames queued for PNG extraction and Slow.pics upload. "
+                "Double-click any item to jump to that frame, or press <b>Delete</b> to remove selected entries.",
+                title="Selected Frames List",
+                doc_path="plugins/second-party/#comparison",
+            )
+        )
         self.frames_list.itemDoubleClicked.connect(
             lambda item: self.api.playback.seek(
                 self.api.current_voutput.time_to_frame(item.data(Qt.ItemDataRole.UserRole))
@@ -393,10 +487,26 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
         self.random_frame_count.setValue(0)
         self.random_frame_count.setFixedWidth(80)
         self.random_frame_count.setToolTip("Total number of random frames to select")
+        self.random_frame_count.setWhatsThis(
+            format_whats_this(
+                "Number of general random frames to pick within the configured range, "
+                "weighted by the probability curve.",
+                title="Random Frame Count",
+                doc_path="plugins/second-party/#comparison",
+            )
+        )
         self.random_frame_count.frameChanged.connect(self.on_random_frame_count_changed)
 
         self.curve_btn = QPushButton("Curve...", frame_count_widget)
         self.curve_btn.setToolTip("Edit frame selection probability curve")
+        self.curve_btn.setWhatsThis(
+            format_whats_this(
+                "Opens the interactive probability curve editor to bias random frame selection "
+                "toward or away from specific parts of the clip (such as skipping openings/endings).",
+                title="Probability Curve",
+                doc_path="plugins/second-party/#comparison",
+            )
+        )
         self.curve_btn.setFixedWidth(65)
         self.curve_btn.clicked.connect(self.on_curve_button_clicked)
 
@@ -405,6 +515,13 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
         self.dark_frame_count.setValue(0)
         self.dark_frame_count.setFixedWidth(80)
         self.dark_frame_count.setToolTip("Number of random darkest frames to include")
+        self.dark_frame_count.setWhatsThis(
+            format_whats_this(
+                "Number of dark-scene frames to automatically sample based on low average luma.",
+                title="Dark Frame Count",
+                doc_path="plugins/second-party/#comparison",
+            )
+        )
         self.dark_frame_count.frameChanged.connect(self.on_random_frame_count_changed)
 
         self.light_frame_count = FrameEdit(frame_count_widget)
@@ -412,6 +529,13 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
         self.light_frame_count.setValue(0)
         self.light_frame_count.setFixedWidth(80)
         self.light_frame_count.setToolTip("Number of random lightest frames to include")
+        self.light_frame_count.setWhatsThis(
+            format_whats_this(
+                "Number of bright-scene frames to automatically sample based on high average luma.",
+                title="Light Frame Count",
+                doc_path="plugins/second-party/#comparison",
+            )
+        )
         self.light_frame_count.frameChanged.connect(self.on_random_frame_count_changed)
 
         frame_count_layout.addWidget(self.random_frame_count)
@@ -428,9 +552,23 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
         # Range limit
         self.range_mode_selector = SegmentedControl(["Frame", "Time"], auto_select_container)
         self.range_mode_selector.setToolTip("Switch between frame-based and time-based range selection")
+        self.range_mode_selector.setWhatsThis(
+            format_whats_this(
+                "Switches the auto-select bounds between frame indices and timestamps.",
+                title="Range Unit",
+                doc_path="plugins/second-party/#comparison",
+            )
+        )
         auto_select_frame_layout.addRow("Range Unit:", self.range_mode_selector)
 
         self.range_stack = QStackedWidget(auto_select_container)
+        self.range_stack.setWhatsThis(
+            format_whats_this(
+                "Inclusive start and end bounds restricting where automated frame selection samples from.",
+                title="Selection Range",
+                doc_path="plugins/second-party/#comparison",
+            )
+        )
 
         # Frame/time range inputs
         frame_page = QWidget(self.range_stack)
@@ -473,6 +611,15 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
 
         # Picture Type Group
         self.frame_props_container = QGroupBox("Frame Properties", auto_select_container)
+        self.frame_props_container.setWhatsThis(
+            format_whats_this(
+                "Filters automatically selected frames using VapourSynth <code>_PictType</code> (I, P, B) and "
+                "<code>_Combed</code> frame properties. "
+                "Disabled if the selected outputs do not expose picture-type metadata.",
+                title="Frame Property Filters",
+                doc_path="plugins/second-party/#comparison",
+            )
+        )
         frame_props_layout = QHBoxLayout(self.frame_props_container)
 
         self.pict_type_i_cb = QCheckBox("I-Frame", self.frame_props_container)
@@ -483,6 +630,14 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
         self.pict_type_b_cb.setToolTip("Include B-frames (Bi-predictive)")
         self.combed_cb = QCheckBox("Combed", self.frame_props_container)
         self.combed_cb.setToolTip("Include Combed frames")
+        self.combed_cb.setWhatsThis(
+            format_whats_this(
+                "When checked, allows frames flagged with <code>_Combed=1</code> to be picked during auto-selection; "
+                "leave unchecked to skip combed frames.",
+                title="Allow Combed Frames",
+                doc_path="plugins/second-party/#comparison",
+            )
+        )
         self.pict_type_i_cb.setChecked(self.settings.global_.pict_types_i)
         self.pict_type_p_cb.setChecked(self.settings.global_.pict_types_p)
         self.pict_type_b_cb.setChecked(self.settings.global_.pict_types_b)
@@ -502,6 +657,14 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
         self.select_frames_btn = QPushButton("Select frames", auto_select_container)
         self.select_frames_btn.setDisabled(True)
         self.select_frames_btn.setToolTip("Collect frames based on the current settings")
+        self.select_frames_btn.setWhatsThis(
+            format_whats_this(
+                "Runs automated frame selection with the configured counts, range, probability curve, "
+                "and frame property filters, appending results to the list above.",
+                title="Select Frames",
+                doc_path="plugins/second-party/#comparison",
+            )
+        )
         self.select_frames_btn.clicked.connect(self.on_select_frames_clicked)
 
         auto_select_frame_layout.addRow(self.select_frames_btn)
@@ -510,6 +673,14 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
         self.extract_btn = QPushButton("Extract", self.clip_section)
         self.extract_btn.setDisabled(True)
         self.extract_btn.setToolTip("Extract selected frames to disk")
+        self.extract_btn.setWhatsThis(
+            format_whats_this(
+                "Renders and saves PNG screenshots for every selected frame across all checked outputs "
+                "into a local comparison folder next to the script.",
+                title="Extract Frames",
+                doc_path="plugins/second-party/#comparison",
+            )
+        )
         self.extract_btn.clicked.connect(self.on_extract_btn_clicked)
         form.addRow(self.extract_btn)
 
@@ -523,6 +694,14 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
         # Collection name
         self.collection_name = QLineEdit(section, placeholderText="Name for the image collection")
         self.collection_name.setToolTip("The name of the comparison collection")
+        self.collection_name.setWhatsThis(
+            format_whats_this(
+                "Title shown at the top of the Slow.pics comparison page. "
+                "Auto-filled using your <b>TMDB Format name</b> setting if left empty when selecting a TMDB title.",
+                title="Collection Name",
+                doc_path="plugins/second-party/#comparison",
+            )
+        )
         form.addRow("Collection:", self.collection_name)
 
         # Network stuff
@@ -531,6 +710,14 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
 
         self.tmdb_name = QLineEdit(section, placeholderText="Search for a movie or TV show...")
         self.tmdb_name.setToolTip("Movie or TV show name to fetch metadata from TMDB")
+        self.tmdb_name.setWhatsThis(
+            format_whats_this(
+                "Search The Movie Database (TMDB) to link official show/movie metadata to your Slow.pics upload "
+                "and populate the collection name.",
+                title="TMDB Title",
+                doc_path="plugins/second-party/#comparison",
+            )
+        )
         self.tmdb_name.textChanged.connect(self.on_tmdb_text_changed)
         self.tmdb_name.editingFinished.connect(self.on_tmdb_editing_finished)
         form.addRow("TMDB Name:", self.tmdb_name)
@@ -547,6 +734,14 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
         self.tags.inputTextChanged.connect(self.on_tags_input_changed)
         self.tags.tagsChanged.connect(self.on_tags_input_changed)
         self.tags.setToolTip("Additional tags to help find the comparison")
+        self.tags.setWhatsThis(
+            format_whats_this(
+                "Optional Slow.pics tags attached to <b>Public</b> comparisons "
+                "to make them searchable by source, release group, or workflow.",
+                title="Slow.pics Tags",
+                doc_path="plugins/second-party/#comparison",
+            )
+        )
         form.addRow("Tags:", self.tags)
 
         self.tags_popup = TagsListPopup(section, self.tags)
@@ -561,9 +756,24 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
         self.public_check = QCheckBox("Public", flags_widget)
         self.public_check.setChecked(self.settings.global_.public_comp_default)
         self.public_check.setToolTip("Make the comparison publicly visible")
+        self.public_check.setWhatsThis(
+            format_whats_this(
+                "Lists the upload publicly on Slow.pics. "
+                "Uncheck to make it unlisted (accessible only via the direct link).",
+                title="Public Visibility",
+                doc_path="plugins/second-party/#comparison",
+            )
+        )
         self.public_check.toggled.connect(lambda state: setattr(self.settings.global_, "public_comp_default", state))
         self.nsfw_check = QCheckBox("NSFW", flags_widget)
         self.nsfw_check.setToolTip("Mark the comparison as Not Safe For Work")
+        self.nsfw_check.setWhatsThis(
+            format_whats_this(
+                "Flags the Slow.pics comparison as NSFW / adult content.",
+                title="NSFW Flag",
+                doc_path="plugins/second-party/#comparison",
+            )
+        )
 
         flags_row.addWidget(self.public_check)
         flags_row.addWidget(self.nsfw_check)
@@ -577,11 +787,26 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
         self.remove_after.setSpecialValueText("Never")
         self.remove_after.setSuffix(" days")
         self.remove_after.setToolTip("Remove comparison after N days (0 = never)")
+        self.remove_after.setWhatsThis(
+            format_whats_this(
+                "Requests Slow.pics to automatically expire and delete the comparison "
+                "after the specified number of days (<code>0</code> keeps it indefinitely).",
+                title="Auto-Remove",
+                doc_path="plugins/second-party/#comparison",
+            )
+        )
         form.addRow("Auto-Remove:", self.remove_after)
 
         self.upload_btn = QPushButton("Upload", section)
         self.upload_btn.setDisabled(True)
         self.upload_btn.setToolTip("Upload extracted frames")
+        self.upload_btn.setWhatsThis(
+            format_whats_this(
+                "Uploads the previously extracted PNG frames to Slow.pics using the configured collection settings.",
+                title="Upload to Slow.pics",
+                doc_path="plugins/second-party/#comparison",
+            )
+        )
         self.upload_btn.clicked.connect(self.on_upload_btn_clicked)
         form.addRow(self.upload_btn)
 
@@ -595,6 +820,14 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
 
         self.do_all_btn = QPushButton("Extract && Upload", actions_widget)
         self.do_all_btn.setToolTip("Extract selected frames → Upload")
+        self.do_all_btn.setWhatsThis(
+            format_whats_this(
+                "Runs PNG frame extraction for all selected frames "
+                "and immediately uploads the comparison to Slow.pics.",
+                title="Extract & Upload",
+                doc_path="plugins/second-party/#comparison",
+            )
+        )
         self.do_all_btn.clicked.connect(self.on_do_all_btn_clicked)
         actions_layout.addWidget(self.do_all_btn)
 

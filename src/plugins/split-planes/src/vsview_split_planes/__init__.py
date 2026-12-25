@@ -18,17 +18,27 @@ from vsview.api import (
     SegmentedControl,
     Spin,
     WidgetPluginBase,
+    format_whats_this,
     hookimpl,
 )
 
 
 class GlobalSettings(BaseModel):
+    __section_whats_this__ = format_whats_this(
+        "", title="Split Planes Settings", doc_path="plugins/second-party/#split-planes"
+    )
+
     autofit: Annotated[
         bool,
         Checkbox(
             label="Auto fit",
             text="Enable autofit by default",
-            tooltip="Enable autofit by default when opening the plugin tab",
+            tooltip="Fit stacked planes to the viewport by default",
+            whats_this=format_whats_this(
+                "Automatically scales the stacked planes view to fit inside the panel when opened.",
+                title="Auto Fit",
+                doc_path="plugins/second-party/#split-planes",
+            ),
         ),
     ] = False
 
@@ -37,7 +47,14 @@ class GlobalSettings(BaseModel):
         Checkbox(
             label="Shift float chroma",
             text="",
-            tooltip="If checked, shift U and V by +0.5 when working in float YUV formats",
+            tooltip="Shift float YUV chroma (U/V) by +0.5 for grayscale display",
+            whats_this=format_whats_this(
+                "Shifts floating-point YUV chroma planes "
+                "(normally centered around <code>0.0</code> in <code>[-0.5, 0.5]</code>) by <code>+0.5</code> "
+                "so neutral chroma renders as mid-gray instead of clipping negative values to black.",
+                title="Shift Float Chroma",
+                doc_path="plugins/second-party/#split-planes",
+            ),
         ),
     ] = True
     offset_chroma: Annotated[
@@ -45,10 +62,17 @@ class GlobalSettings(BaseModel):
         Dropdown(
             label="Offset chroma",
             items=[("Fixed", 0.0), ("Min", "min"), ("Max", "max")],
-            tooltip="Apply chroma plane offsetting\n"
-            "- Fixed: no offset. Set a custom value from the view context menu\n"
-            "- Min: move each chroma plane so its frame minimum sits at the lowest chroma value of the format\n"
-            "- Max: move each chroma plane so its frame maximum sits at the peak chroma value of the format",
+            tooltip="Default chroma plane offset mode (Fixed, Min, or Max)",
+            whats_this=format_whats_this(
+                "Adjusts chroma plane brightness to make subtle chroma artifacts easier to inspect:"
+                "<ul>"
+                "<li><b>Fixed</b>: Apply a constant offset (customizable from the view's right-click menu).</li>"
+                "<li><b>Min</b>: Shift each chroma plane so its minimum aligns with the format minimum.</li>"
+                "<li><b>Max</b>: Shift each chroma plane so its maximum aligns with the format peak.</li>"
+                "</ul>",
+                title="Offset Chroma",
+                doc_path="plugins/second-party/#split-planes",
+            ),
         ),
     ] = 0.0
     mode: Annotated[
@@ -56,7 +80,12 @@ class GlobalSettings(BaseModel):
         Dropdown(
             label="Mode",
             items=[("Horizontal", "h"), ("Vertical", "v")],
-            tooltip="Stacking direction",
+            tooltip="Plane stacking direction (horizontal or vertical)",
+            whats_this=format_whats_this(
+                "Arranges the separated planes horizontally side by side or vertically stacked.",
+                title="Stacking Mode",
+                doc_path="plugins/second-party/#split-planes",
+            ),
         ),
     ] = "h"
     write_plane_name: Annotated[
@@ -64,7 +93,13 @@ class GlobalSettings(BaseModel):
         Checkbox(
             label="Write plane name",
             text="",
-            tooltip='If checked, overlays the short plane name ("Y", "U", "V", "R", "G", ...) on each plane.',
+            tooltip="Overlay plane names (Y, U, V, R, G, B) on each plane",
+            whats_this=format_whats_this(
+                "Overlays each plane's short name (<code>Y</code>, <code>U</code>, <code>V</code>, <code>R</code>, "
+                "<code>G</code>, <code>B</code>) onto the stacked view.",
+                title="Write Plane Name",
+                doc_path="plugins/second-party/#split-planes",
+            ),
         ),
     ] = True
     alignment: Annotated[
@@ -73,7 +108,12 @@ class GlobalSettings(BaseModel):
             label="Alignment",
             min=1,
             max=9,
-            tooltip='Text alignment for plane labels (only used if "Write plane name" is checked`).',
+            tooltip="Numpad-style text alignment (1-9) for plane labels",
+            whats_this=format_whats_this(
+                "ASS/numpad-style alignment (1-9) used when <b>Write plane name</b> is enabled.",
+                title="Label Alignment",
+                doc_path="plugins/second-party/#split-planes",
+            ),
         ),
     ] = 7
     scale: Annotated[
@@ -81,7 +121,12 @@ class GlobalSettings(BaseModel):
         Spin(
             label="Scale",
             min=1,
-            tooltip='Font scale for plane labels (only used if "Write plane name" is checked`).',
+            tooltip="Integer font scale for plane labels",
+            whats_this=format_whats_this(
+                "Integer font scaling factor for plane labels when <b>Write plane name</b> is enabled.",
+                title="Label Scale",
+                doc_path="plugins/second-party/#split-planes",
+            ),
         ),
     ] = 1
 
@@ -129,6 +174,14 @@ class SplitPlanesView(PluginGraphicsView):
     ) -> None:
         super().__init__(parent, api)
         self.settings = settings
+        self.setWhatsThis(
+            format_whats_this(
+                "Separates and displays each color plane individually as grayscale images. "
+                "Right-click to adjust zoom, Autofit, or <b>Offset Chroma</b> (Fixed, Min, or Max).",
+                title="Split Planes",
+                doc_path="plugins/second-party/#split-planes",
+            )
+        )
 
         self.context_menu.addSeparator()
 

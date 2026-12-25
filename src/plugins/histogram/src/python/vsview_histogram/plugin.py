@@ -17,7 +17,15 @@ from shiboken6 import Shiboken
 from vsengine import UnifiedFuture
 from vstools import core, vs
 
-from vsview.api import PluginAPI, VideoOutputProxy, WidgetPluginBase, assert_main_thread, from_thread, run_in_background
+from vsview.api import (
+    PluginAPI,
+    VideoOutputProxy,
+    WidgetPluginBase,
+    assert_main_thread,
+    format_whats_this,
+    from_thread,
+    run_in_background,
+)
 
 from .cie import CIEDiagramContainerWidget
 from .levels import HistogramContainerWidget
@@ -79,8 +87,14 @@ class HistogramPlugin(WidgetPluginBase[GlobalSettings]):
         self.levels_bin_combo.addItem("256 bins", 256)
         self.levels_bin_combo.addItem("512 bins", 512)
         self.levels_bin_combo.addItem("1024 bins", 1024)
-        self.levels_bin_combo.setToolTip(
-            "Target number of histogram bins.\n'Auto' dynamically scales based on panel width."
+        self.levels_bin_combo.setToolTip("Number of histogram bins (Auto scales with panel width)")
+        self.levels_bin_combo.setWhatsThis(
+            format_whats_this(
+                "Sets how many sample buckets are plotted horizontally across the levels histogram. "
+                "<b>Auto</b> dynamically chooses bin resolution to match the panel width.",
+                title="Bin Resolution",
+                doc_path="plugins/second-party/#levels",
+            )
         )
         self.levels_bin_combo.setCurrentIndex(self.levels_bin_combo.findData(self.settings.global_.levels.bin_res))
         self.levels_bin_combo.currentIndexChanged.connect(self.on_levels_bin_resolution_changed)
@@ -98,23 +112,54 @@ class HistogramPlugin(WidgetPluginBase[GlobalSettings]):
             singleStep=0.001,
             value=self.settings.global_.levels.factor,
         )
-        self.levels_factor_spin.setToolTip(
-            "Clamping threshold for peak pixel counts\nto make smaller peaks visible (0.001% to 100%)"
+        self.levels_factor_spin.setToolTip("Peak clamping ceiling (0.001%-100%) to reveal smaller peaks")
+        self.levels_factor_spin.setWhatsThis(
+            format_whats_this(
+                "Caps the vertical Y-axis ceiling as a percentage of total pixels so large spikes "
+                "(such as letterbox bars) do not squash smaller distribution details.",
+                title="Clamp Factor",
+                doc_path="plugins/second-party/#levels",
+            )
         )
         self.levels_factor_spin.valueChanged.connect(self.on_levels_factor_changed)
         controls_toolbar.addWidget(self.levels_factor_spin)
 
         self.levels_unsafe_checkbox = QCheckBox("Show unsafe zones", container)
         self.levels_unsafe_checkbox.setChecked(self.settings.global_.levels.show_unsafe)
-        self.levels_unsafe_checkbox.setToolTip("Highlight broadcast unsafe ranges in YUV format.")
+        self.levels_unsafe_checkbox.setToolTip("Highlight broadcast-unsafe ranges in YUV clips")
+        self.levels_unsafe_checkbox.setWhatsThis(
+            format_whats_this(
+                "Shades out-of-range limited-TV regions (below 16 or above 235 for luma / 240 for chroma in 8-bit) "
+                "on YUV clips.",
+                title="Show Unsafe Zones",
+                doc_path="plugins/second-party/#levels",
+            )
+        )
         self.levels_unsafe_checkbox.stateChanged.connect(self.on_levels_unsafe_zones_changed)
         controls_toolbar.addWidget(self.levels_unsafe_checkbox)
 
         self.levels_container = HistogramContainerWidget(container, self.api, self.settings)
+        self.levels_container.setWhatsThis(
+            format_whats_this(
+                "Displays per-plane value distribution histograms for the active frame "
+                "so you can verify black/white levels, clipping, and dynamic range.",
+                title="Levels Histogram",
+                doc_path="plugins/second-party/#levels",
+            )
+        )
         layout.addWidget(controls_toolbar)
         layout.addWidget(self.levels_container)
 
-        self.tab_widget.addTab(container, "Levels")
+        idx = self.tab_widget.addTab(container, "Levels")
+        self.tab_widget.setTabWhatsThis(
+            idx,
+            format_whats_this(
+                "Per-plane sample value distribution histogram for checking levels, clipping, "
+                "and broadcast-safe ranges.",
+                title="Levels Histogram",
+                doc_path="plugins/second-party/#levels",
+            ),
+        )
 
     def setup_luma(self) -> None:
         container = QWidget(self)
@@ -129,22 +174,56 @@ class HistogramPlugin(WidgetPluginBase[GlobalSettings]):
         self.luma_shift_combo = QComboBox(container)
         for i in range(1, 8 + 1):
             self.luma_shift_combo.addItem(f"{2**i} cycles ({i})", i)
-        self.luma_shift_combo.setToolTip("Controls the number of luma cycles displayed across the scope.")
+        self.luma_shift_combo.setToolTip("Number of luma wrap-around cycles (higher exposes finer banding)")
+        self.luma_shift_combo.setWhatsThis(
+            format_whats_this(
+                "Multiplies luma values by <code>2^shift</code> "
+                "and wraps them to amplify tiny tonal steps, making subtle banding, dithering noise, "
+                "and blocking immediately visible.",
+                title="Luma Frequency (Shift)",
+                doc_path="plugins/second-party/#luma",
+            )
+        )
         self.luma_shift_combo.setCurrentIndex(self.luma_shift_combo.findData(self.settings.global_.luma.shift))
         self.luma_shift_combo.currentIndexChanged.connect(self.on_luma_shift_changed)
         controls_toolbar.addWidget(self.luma_shift_combo)
 
         self.luma_sawtooth_checkbox = QCheckBox("Sawtooth style", container)
         self.luma_sawtooth_checkbox.setChecked(self.settings.global_.luma.sawtooth)
-        self.luma_sawtooth_checkbox.setToolTip("Switches the rendering style from sine-like to a sawtooth waveform.")
+        self.luma_sawtooth_checkbox.setToolTip("Use sawtooth wrapping instead of symmetric triangle/sine cycles")
+        self.luma_sawtooth_checkbox.setWhatsThis(
+            format_whats_this(
+                "Switches the luma-cycle transfer from smooth mirrored ramps "
+                "to hard sawtooth wrap-arounds with sharper contrast edges.",
+                title="Sawtooth Style",
+                doc_path="plugins/second-party/#luma",
+            )
+        )
         self.luma_sawtooth_checkbox.stateChanged.connect(self.on_luma_sawtooth_changed)
         controls_toolbar.addWidget(self.luma_sawtooth_checkbox)
 
         self.luma_container = LumaContainerWidget(container, self.api, self.settings)
+        self.luma_container.setWhatsThis(
+            format_whats_this(
+                "Amplifies fine luma variations using periodic cycling so faint banding, grain structure, "
+                "and compression blocks stand out clearly.",
+                title="Luma Scope",
+                doc_path="plugins/second-party/#luma",
+            )
+        )
         layout.addWidget(controls_toolbar)
         layout.addWidget(self.luma_container)
 
-        self.tab_widget.addTab(container, "Luma")
+        idx = self.tab_widget.addTab(container, "Luma")
+        self.tab_widget.setTabWhatsThis(
+            idx,
+            format_whats_this(
+                "High-contrast luma amplification view for spotting banding, dither patterns, "
+                "and dark-scene compression artifacts.",
+                title="Luma Scope",
+                doc_path="plugins/second-party/#luma",
+            ),
+        )
 
     def setup_vectorscope(self) -> None:
         container = QWidget(self)
@@ -161,11 +240,18 @@ class HistogramPlugin(WidgetPluginBase[GlobalSettings]):
         self.vectorscope_mode_combo.addItem("Density", RenderMode.DENSITY)
         self.vectorscope_mode_combo.addItem("Chroma Wheel", RenderMode.CHROMA_WHEEL)
         self.vectorscope_mode_combo.addItem("Pixel Color", RenderMode.PIXEL_COLOR)
-        self.vectorscope_mode_combo.setToolTip(
-            "Display mode for vectorscope plots:\n"
-            "- Density: logarithmic heat-map with phosphor color table\n"
-            "- Chroma Wheel: density map drawn over a full-color UV background wheel\n"
-            "- Pixel Color: each pixel plotted at its actual RGB-converted color"
+        self.vectorscope_mode_combo.setToolTip("Vectorscope rendering style (Density, Chroma Wheel, or Pixel Color)")
+        self.vectorscope_mode_combo.setWhatsThis(
+            format_whats_this(
+                "Choose how UV chroma points are rendered on the vectorscope:"
+                "<ul>"
+                "<li><b>Density</b>: Logarithmic phosphor heat-map showing where pixel density concentrates.</li>"
+                "<li><b>Chroma Wheel</b>: Density map overlaid on a full-color UV reference wheel.</li>"
+                "<li><b>Pixel Color</b>: Plots each pixel using its actual converted RGB color.</li>"
+                "</ul>",
+                title="Vectorscope Mode",
+                doc_path="plugins/second-party/#vectorscope",
+            )
         )
         self.vectorscope_mode_combo.setCurrentIndex(self.settings.global_.vectorscope.mode)
         self.vectorscope_mode_combo.currentIndexChanged.connect(self.on_vectorscope_mode_changed)
@@ -179,8 +265,14 @@ class HistogramPlugin(WidgetPluginBase[GlobalSettings]):
         self.vectorscope_res_combo.addItem("256x256", 256)
         self.vectorscope_res_combo.addItem("512x512", 512)
         self.vectorscope_res_combo.addItem("1024x1024", 1024)
-        self.vectorscope_res_combo.setToolTip(
-            "Size of the internal scope image (square).\n'Auto' caps to the bit depth limit."
+        self.vectorscope_res_combo.setToolTip("Internal square resolution of the vectorscope")
+        self.vectorscope_res_combo.setWhatsThis(
+            format_whats_this(
+                "Internal pixel resolution of the rendered vectorscope plot. "
+                "<b>Auto</b> caps resolution to the clip's bit-depth precision.",
+                title="Vectorscope Resolution",
+                doc_path="plugins/second-party/#vectorscope",
+            )
         )
         self.vectorscope_res_combo.setCurrentIndex(
             self.vectorscope_res_combo.findData(self.settings.global_.vectorscope.res)
@@ -197,9 +289,14 @@ class HistogramPlugin(WidgetPluginBase[GlobalSettings]):
         self.vectorscope_matrix_combo.addItem("BT.601", "bt601")
         self.vectorscope_matrix_combo.addItem("BT.2020", "bt2020")
         self.vectorscope_matrix_combo.addItem("ST 240M", "st240m")
-        self.vectorscope_matrix_combo.setToolTip(
-            "Color matrix coefficients used for target graticules and signal conversion.\n"
-            "'Auto' detects from clip properties or resolution."
+        self.vectorscope_matrix_combo.setToolTip("Color matrix for graticule targets (Auto detects from clip)")
+        self.vectorscope_matrix_combo.setWhatsThis(
+            format_whats_this(
+                "Color matrix coefficients used to position the R/G/B/C/M/Y target boxes and convert UV coordinates. "
+                "<b>Auto</b> reads <code>_Matrix</code> from frame properties or infers from clip resolution.",
+                title="Vectorscope Matrix",
+                doc_path="plugins/second-party/#vectorscope",
+            )
         )
         self.vectorscope_matrix_combo.setCurrentIndex(
             self.vectorscope_matrix_combo.findData(self.settings.global_.vectorscope.matrix)
@@ -217,18 +314,40 @@ class HistogramPlugin(WidgetPluginBase[GlobalSettings]):
             maximum=2.0,
             value=self.settings.global_.vectorscope.luma,
         )
-        self.vectorscope_luma_spin.setToolTip(
-            "Fixed luma value used for color reconstruction in Chroma Wheel mode.\nOnly active in Chroma Wheel mode."
+        self.vectorscope_luma_spin.setToolTip("Reference luma brightness for Chroma Wheel mode")
+        self.vectorscope_luma_spin.setWhatsThis(
+            format_whats_this(
+                "Fixed reference luma level used to reconstruct background colors "
+                "when <b>Chroma Wheel</b> mode is selected.",
+                title="Chroma Wheel Luma",
+                doc_path="plugins/second-party/#vectorscope",
+            )
         )
         self.vectorscope_luma_spin.valueChanged.connect(self.on_vectorscope_luma_changed)
         self.vectorscope_luma_spin.setEnabled(self.settings.global_.vectorscope.mode == RenderMode.CHROMA_WHEEL)
         controls_toolbar.addWidget(self.vectorscope_luma_spin)
 
         self.vectorscope_container = VectorscopeContainerWidget(self, self.api, self.settings)
+        self.vectorscope_container.setWhatsThis(
+            format_whats_this(
+                "Plots chroma hue (angle) and saturation (distance from center) on the UV plane, "
+                "with standard color-bar targets and skin-tone line.",
+                title="Vectorscope",
+                doc_path="plugins/second-party/#vectorscope",
+            )
+        )
         layout.addWidget(controls_toolbar)
         layout.addWidget(self.vectorscope_container)
 
-        self.tab_widget.addTab(container, "Vectorscope")
+        idx = self.tab_widget.addTab(container, "Vectorscope")
+        self.tab_widget.setTabWhatsThis(
+            idx,
+            format_whats_this(
+                "UV chroma vectorscope plotting hue and saturation against standard broadcast color targets.",
+                title="Vectorscope",
+                doc_path="plugins/second-party/#vectorscope",
+            ),
+        )
 
     def setup_waveform(self) -> None:
         container = QWidget(self)
@@ -244,10 +363,17 @@ class HistogramPlugin(WidgetPluginBase[GlobalSettings]):
         self.waveform_mode_combo = QComboBox(container)
         self.waveform_mode_combo.addItem("Luma", "luma")
         self.waveform_mode_combo.addItem("RGB/YUV Parade", "parade")
-        self.waveform_mode_combo.setToolTip(
-            "Waveform rendering layout:\n"
-            "- Luma: single Y-plane waveform\n"
-            "- RGB/YUV Parade: one waveform per plane side-by-side"
+        self.waveform_mode_combo.setToolTip("Waveform layout (Luma or RGB/YUV Parade)")
+        self.waveform_mode_combo.setWhatsThis(
+            format_whats_this(
+                "Selects the waveform layout:"
+                "<ul>"
+                "<li><b>Luma</b>: Single Y-plane waveform matching the horizontal frame position.</li>"
+                "<li><b>RGB/YUV Parade</b>: Side-by-side waveforms for each individual color channel.</li>"
+                "</ul>",
+                title="Waveform Mode",
+                doc_path="plugins/second-party/#waveform",
+            )
         )
         self.waveform_mode_combo.setCurrentIndex(self.waveform_mode_combo.findData(self.settings.global_.waveform.mode))
         self.waveform_mode_combo.currentIndexChanged.connect(self.on_waveform_mode_changed)
@@ -261,25 +387,43 @@ class HistogramPlugin(WidgetPluginBase[GlobalSettings]):
         self.waveform_res_combo.addItem("256 lines", 256)
         self.waveform_res_combo.addItem("512 lines", 512)
         self.waveform_res_combo.addItem("1024 lines", 1024)
-        self.waveform_res_combo.setToolTip("Vertical resolution of the scope.\n'Auto' caps to the bit depth limit.")
+        self.waveform_res_combo.setToolTip("Vertical resolution of the waveform (Auto matches bit depth)")
+        self.waveform_res_combo.setWhatsThis(
+            format_whats_this(
+                "Number of vertical level buckets plotted in the waveform monitor. "
+                "<b>Auto</b> caps to the clip's bit depth.",
+                title="Waveform Resolution",
+                doc_path="plugins/second-party/#waveform",
+            )
+        )
         self.waveform_res_combo.setCurrentIndex(self.waveform_res_combo.findData(self.settings.global_.waveform.res))
         self.waveform_res_combo.currentIndexChanged.connect(self.on_waveform_resolution_changed)
         controls_toolbar.addWidget(self.waveform_res_combo)
 
         self.waveform_zones_checkbox = QCheckBox("Show zones", container)
         self.waveform_zones_checkbox.setChecked(self.settings.global_.waveform.show_zones)
-        self.waveform_zones_checkbox.setToolTip(
-            "Overlay neutral lines and broadcast-limit lines\n"
-            "(16/235 for luma, 16/240 for chroma) with shaded unsafe regions."
+        self.waveform_zones_checkbox.setToolTip("Show neutral and broadcast-limit reference lines")
+        self.waveform_zones_checkbox.setWhatsThis(
+            format_whats_this(
+                "Overlays neutral reference lines and broadcast legal limits (16/235 for luma, 16/240 for chroma) "
+                "with shaded unsafe bands.",
+                title="Show Legal / Unsafe Zones",
+                doc_path="plugins/second-party/#waveform",
+            )
         )
         self.waveform_zones_checkbox.stateChanged.connect(self.on_waveform_unsafe_changed)
         controls_toolbar.addWidget(self.waveform_zones_checkbox)
 
         self.waveform_dynamic_checkbox = QCheckBox("Dynamic gain", container)
         self.waveform_dynamic_checkbox.setChecked(self.settings.global_.waveform.dynamic_gain)
-        self.waveform_dynamic_checkbox.setToolTip(
-            "When enabled, scales brightness relative to the densest column.\n"
-            "When disabled, scales relative to the frame height."
+        self.waveform_dynamic_checkbox.setToolTip("Normalize trace brightness against the densest column")
+        self.waveform_dynamic_checkbox.setWhatsThis(
+            format_whats_this(
+                "When checked, trace intensity normalizes relative to the densest column in the frame; "
+                "when unchecked, it normalizes against the total frame height.",
+                title="Dynamic Gain",
+                doc_path="plugins/second-party/#waveform",
+            )
         )
         self.waveform_dynamic_checkbox.stateChanged.connect(self.on_waveform_dynamic_gain_changed)
         controls_toolbar.addWidget(self.waveform_dynamic_checkbox)
@@ -296,15 +440,40 @@ class HistogramPlugin(WidgetPluginBase[GlobalSettings]):
             singleStep=0.1,
             value=self.settings.global_.waveform.gain,
         )
-        self.waveform_gain_spin.setToolTip("Brightness multiplier applied on top of the logarithmic scale.")
+        self.waveform_gain_spin.setToolTip("Trace brightness multiplier")
+        self.waveform_gain_spin.setWhatsThis(
+            format_whats_this(
+                "Brightness multiplier applied on top of the logarithmic waveform trace "
+                "so faint signal details remain visible.",
+                title="Waveform Gain",
+                doc_path="plugins/second-party/#waveform",
+            )
+        )
         self.waveform_gain_spin.valueChanged.connect(self.on_waveform_gain_changed)
         controls_toolbar.addWidget(self.waveform_gain_spin)
 
         self.waveform_container = WaveformContainerWidget(container, self.api, self.settings)
+        self.waveform_container.setWhatsThis(
+            format_whats_this(
+                "Plots sample intensity vertically against horizontal frame position (left to right), "
+                "revealing exposure balance, clipping, and uneven borders.",
+                title="Waveform Monitor",
+                doc_path="plugins/second-party/#waveform",
+            )
+        )
         layout.addWidget(controls_toolbar)
         layout.addWidget(self.waveform_container)
 
-        self.tab_widget.addTab(container, "Waveform")
+        idx = self.tab_widget.addTab(container, "Waveform")
+        self.tab_widget.setTabWhatsThis(
+            idx,
+            format_whats_this(
+                "Horizontal waveform monitor and RGB/YUV parade "
+                "for checking exposure, black levels, and channel balance.",
+                title="Waveform Monitor",
+                doc_path="plugins/second-party/#waveform",
+            ),
+        )
 
     def setup_cie(self) -> None:
         container = QWidget(self)
@@ -319,6 +488,14 @@ class HistogramPlugin(WidgetPluginBase[GlobalSettings]):
         self.cie_mode_combo = QComboBox(container)
         self.cie_mode_combo.addItem("CIE 1931 (xy)", CieMode.CIE_1931)
         self.cie_mode_combo.addItem("CIE 1976 (u'v')", CieMode.CIE_1976)
+        self.cie_mode_combo.setWhatsThis(
+            format_whats_this(
+                "Selects the chromaticity projection: "
+                "classic <b>CIE 1931 (xy)</b> or the more perceptually uniform <b>CIE 1976 (u'v')</b> diagram.",
+                title="CIE Projection",
+                doc_path="plugins/second-party/#cie-chromaticity",
+            )
+        )
         self.cie_mode_combo.setCurrentIndex(self.settings.global_.cie.mode)
         self.cie_mode_combo.currentIndexChanged.connect(self.on_cie_mode_changed)
         controls_toolbar.addWidget(self.cie_mode_combo)
@@ -330,11 +507,18 @@ class HistogramPlugin(WidgetPluginBase[GlobalSettings]):
         self.cie_render_mode_combo.addItem("Density", RenderMode.DENSITY)
         self.cie_render_mode_combo.addItem("Chroma Wheel", RenderMode.CHROMA_WHEEL)
         self.cie_render_mode_combo.addItem("Pixel Color", RenderMode.PIXEL_COLOR)
-        self.cie_render_mode_combo.setToolTip(
-            "Display mode for CIE diagram plots:\n"
-            "- Density: logarithmic heat-map with phosphor color table\n"
-            "- Chroma Wheel: density map drawn over a full-color background diagram\n"
-            "- Pixel Color: each pixel plotted at its actual RGB color"
+        self.cie_render_mode_combo.setToolTip("CIE diagram rendering style (Density, Chroma Wheel, or Pixel Color)")
+        self.cie_render_mode_combo.setWhatsThis(
+            format_whats_this(
+                "Controls how frame chromaticity points are drawn:"
+                "<ul>"
+                "<li><b>Density</b>: Logarithmic heat-map showing chromaticity concentration.</li>"
+                "<li><b>Chroma Wheel</b>: Density plot drawn over the full chromaticity horseshoe.</li>"
+                "<li><b>Pixel Color</b>: Plots each pixel using its actual RGB color.</li>"
+                "</ul>",
+                title="CIE Render Mode",
+                doc_path="plugins/second-party/#cie-chromaticity",
+            )
         )
         self.cie_render_mode_combo.setCurrentIndex(self.settings.global_.cie.render_mode)
         self.cie_render_mode_combo.currentIndexChanged.connect(self.on_cie_render_mode_changed)
@@ -348,6 +532,13 @@ class HistogramPlugin(WidgetPluginBase[GlobalSettings]):
         self.cie_res_combo.addItem("256x256", 256)
         self.cie_res_combo.addItem("512x512", 512)
         self.cie_res_combo.addItem("1024x1024", 1024)
+        self.cie_res_combo.setWhatsThis(
+            format_whats_this(
+                "Internal square resolution of the CIE diagram canvas (<b>Native</b> adapts to widget size).",
+                title="CIE Resolution",
+                doc_path="plugins/second-party/#cie-chromaticity",
+            )
+        )
         self.cie_res_combo.setCurrentIndex(self.cie_res_combo.findData(self.settings.global_.cie.res))
         self.cie_res_combo.currentIndexChanged.connect(self.on_cie_resolution_changed)
         controls_toolbar.addWidget(self.cie_res_combo)
@@ -363,7 +554,15 @@ class HistogramPlugin(WidgetPluginBase[GlobalSettings]):
             singleStep=0.01,
             value=self.settings.global_.cie.luma,
         )
-        self.cie_luma_spin.setToolTip("Luma / brightness scaling factor for the colored points cloud.")
+        self.cie_luma_spin.setToolTip("Brightness scaling factor for colored CIE plots")
+        self.cie_luma_spin.setWhatsThis(
+            format_whats_this(
+                "Adjusts brightness scaling of the plotted color cloud in <b>Chroma Wheel</b> "
+                "and <b>Pixel Color</b> modes.",
+                title="CIE Luma Scale",
+                doc_path="plugins/second-party/#cie-chromaticity",
+            )
+        )
         self.cie_luma_spin.valueChanged.connect(self.on_cie_luma_changed)
         self.cie_luma_spin.setEnabled(self.settings.global_.cie.render_mode != RenderMode.DENSITY)
         controls_toolbar.addWidget(self.cie_luma_spin)
@@ -391,12 +590,37 @@ class HistogramPlugin(WidgetPluginBase[GlobalSettings]):
         self.cie_rec2020_checkbox.stateChanged.connect(self.on_cie_rec2020_changed)
         gammut_toolbar.addWidget(self.cie_rec2020_checkbox)
 
+        gammut_toolbar.setWhatsThis(
+            format_whats_this(
+                "Toggle reference color-gamut triangles (Rec. 709, Rec. 601, DCI-P3, Rec. 2020) overlaid "
+                "on the CIE diagram to check whether wide-gamut content exceeds a target gamut.",
+                title="Gamut Reference Triangles",
+                doc_path="plugins/second-party/#cie-chromaticity",
+            )
+        )
+
         self.cie_container = CIEDiagramContainerWidget(self, self.api, self.settings)
+        self.cie_container.setWhatsThis(
+            format_whats_this(
+                "Plots linear RGB pixels in CIE chromaticity space against standard color-gamut triangles. "
+                "Requires RGB input with valid <code>_Primaries</code> and <code>_Transfer</code> frame properties.",
+                title="CIE Chromaticity Diagram",
+                doc_path="plugins/second-party/#cie-chromaticity",
+            )
+        )
         layout.addWidget(controls_toolbar)
         layout.addWidget(gammut_toolbar)
         layout.addWidget(self.cie_container)
 
-        self.tab_widget.addTab(container, "CIE Chromaticity")
+        idx = self.tab_widget.addTab(container, "CIE Chromaticity")
+        self.tab_widget.setTabWhatsThis(
+            idx,
+            format_whats_this(
+                "CIE 1931 / 1976 chromaticity diagram for visualizing color gamut usage on RGB clips.",
+                title="CIE Chromaticity Diagram",
+                doc_path="plugins/second-party/#cie-chromaticity",
+            ),
+        )
 
     @override
     def hideEvent(self, event: QHideEvent) -> None:

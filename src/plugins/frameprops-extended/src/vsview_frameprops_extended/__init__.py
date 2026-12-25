@@ -115,35 +115,57 @@ FIELD_FORMATTERS = [
     FormatterProperty(
         prop_key="VFMMics",
         value_formatter=_format_ivtc_mics,
+        description="VIVTC VFM combing metrics (MIC) for each candidate field match (<code>p, c, n, b, u</code>).",
+        doc_path="plugins/second-party/#frameprops-extended",
     ),
     FormatterProperty(
         prop_key="VFMMatch",
         value_formatter={0: "p", 1: "c", 2: "n", 3: "b", 4: "u"},
+        description=(
+            "Field match chosen by VIVTC VFM: <code>p</code> (previous), <code>c</code> (current), <code>n</code> "
+            "(next), <code>b</code>, or <code>u</code>."
+        ),
+        doc_path="plugins/second-party/#frameprops-extended",
     ),
     FormatterProperty(
         prop_key="VFMSceneChange",
         value_formatter={0: "No", 1: "Yes"},
+        description="Whether VIVTC VFM detected a scene change at this frame.",
+        doc_path="plugins/second-party/#frameprops-extended",
     ),
     FormatterProperty(
         prop_key="VDecimateDrop",
         value_formatter={0: "No", 1: "Yes"},
+        description="Indicates whether VIVTC VDecimate marked this frame as a duplicate to be dropped.",
+        doc_path="plugins/second-party/#frameprops-extended",
     ),
     FormatterProperty(
         prop_key="VDecimateMaxBlockDiff",
         value_formatter=str,
+        description="Highest single-block difference metric computed by VIVTC VDecimate against the previous frame.",
+        doc_path="plugins/second-party/#frameprops-extended",
     ),
     FormatterProperty(
         prop_key="VDecimateTotalDiff",
         value_formatter=str,
+        description="Total frame difference metric computed by VIVTC VDecimate against the previous frame.",
+        doc_path="plugins/second-party/#frameprops-extended",
     ),
     # TIVTC
     FormatterProperty(
         prop_key="TFMMics",
         value_formatter=_format_ivtc_mics,
+        description="TIVTC TFM combing metrics (MIC) for each candidate field match (<code>p, c, n, b, u</code>).",
+        doc_path="plugins/second-party/#frameprops-extended",
     ),
     FormatterProperty(
         prop_key="TFMMatch",
         value_formatter={0: "p", 1: "c", 2: "n", 3: "b", 4: "u"},
+        description=(
+            "Field match chosen by TIVTC TFM: <code>p</code>, <code>c</code>, <code>n</code>, <code>b</code>, or "
+            "<code>u</code>."
+        ),
+        doc_path="plugins/second-party/#frameprops-extended",
     ),
 ]
 
@@ -186,45 +208,188 @@ METRICS_CATEGORY = CategoryMatcher(
 
 METRICS_FORMATTERS = [
     # DMetrics
-    FormatterProperty(prop_key="MMetrics"),
-    FormatterProperty(prop_key="VMetrics"),
+    FormatterProperty(
+        prop_key="MMetrics",
+        description="DMetrics motion metric measuring temporal difference between adjacent frames.",
+        doc_path="plugins/second-party/#frameprops-extended",
+    ),
+    FormatterProperty(
+        prop_key="VMetrics",
+        description="DMetrics vertical combing/interlacing metric for this frame.",
+        doc_path="plugins/second-party/#frameprops-extended",
+    ),
     # Packet sizes
-    FormatterProperty(prop_key="PktSize", value_formatter=_handle_na),
-    FormatterProperty(prop_key="PktSceneAvgSize", value_formatter=_handle_na),
-    FormatterProperty(prop_key="PktSceneMinSize", value_formatter=_handle_na),
-    FormatterProperty(prop_key="PktSceneMaxSize", value_formatter=_handle_na),
+    FormatterProperty(
+        prop_key="PktSize",
+        value_formatter=_handle_na,
+        description="Encoded bitstream packet size (in bytes) of this frame from the source container.",
+        doc_path="plugins/second-party/#frameprops-extended",
+    ),
+    FormatterProperty(
+        prop_key="PktSceneAvgSize",
+        value_formatter=_handle_na,
+        description="Mean encoded packet size across the current scene.",
+        doc_path="plugins/second-party/#frameprops-extended",
+    ),
+    FormatterProperty(
+        prop_key="PktSceneMinSize",
+        value_formatter=_handle_na,
+        description="Smallest encoded packet size observed in the current scene.",
+        doc_path="plugins/second-party/#frameprops-extended",
+    ),
+    FormatterProperty(
+        prop_key="PktSceneMaxSize",
+        value_formatter=_handle_na,
+        description="Largest encoded packet size observed in the current scene.",
+        doc_path="plugins/second-party/#frameprops-extended",
+    ),
     # VMAF
-    FormatterProperty(prop_key="ciede2000", value_formatter=_handle_nan),
-    FormatterProperty(prop_key="float_ssim", value_formatter=_handle_nan),
-    FormatterProperty(prop_key="float_ms_ssim", value_formatter=_handle_nan),
-    FormatterProperty(prop_key="psnr_y", value_formatter=_handle_nan),
-    FormatterProperty(prop_key="psnr_cb", value_formatter=_handle_nan),
-    FormatterProperty(prop_key="psnr_cr", value_formatter=_handle_nan),
-    FormatterProperty(prop_key="psnr_hvs", value_formatter=_handle_nan),
-    FormatterProperty(prop_key="psnr_hvs_y", value_formatter=_handle_nan),
-    FormatterProperty(prop_key="psnr_hvs_cb", value_formatter=_handle_nan),
-    FormatterProperty(prop_key="psnr_hvs_cr", value_formatter=_handle_nan),
+    FormatterProperty(
+        prop_key="ciede2000",
+        value_formatter=_handle_nan,
+        description="CIEDE2000 perceptual color-difference quality score computed by VMAF.",
+        doc_path="plugins/second-party/#frameprops-extended",
+    ),
+    FormatterProperty(
+        prop_key="float_ssim",
+        value_formatter=_handle_nan,
+        description="Structural Similarity Index (SSIM) score for this frame computed by VMAF.",
+        doc_path="plugins/second-party/#frameprops-extended",
+    ),
+    FormatterProperty(
+        prop_key="float_ms_ssim",
+        value_formatter=_handle_nan,
+        description="Multi-Scale Structural Similarity (MS-SSIM) score computed by VMAF.",
+        doc_path="plugins/second-party/#frameprops-extended",
+    ),
+    FormatterProperty(
+        prop_key="psnr_y",
+        value_formatter=_handle_nan,
+        description="Peak Signal-to-Noise Ratio (dB) on the luma (Y) plane computed by VMAF.",
+        doc_path="plugins/second-party/#frameprops-extended",
+    ),
+    FormatterProperty(
+        prop_key="psnr_cb",
+        value_formatter=_handle_nan,
+        description="Peak Signal-to-Noise Ratio (dB) on the Cb chroma plane computed by VMAF.",
+        doc_path="plugins/second-party/#frameprops-extended",
+    ),
+    FormatterProperty(
+        prop_key="psnr_cr",
+        value_formatter=_handle_nan,
+        description="Peak Signal-to-Noise Ratio (dB) on the Cr chroma plane computed by VMAF.",
+        doc_path="plugins/second-party/#frameprops-extended",
+    ),
+    FormatterProperty(
+        prop_key="psnr_hvs",
+        value_formatter=_handle_nan,
+        description="Combined PSNR-HVS perceptual quality score computed by VMAF.",
+        doc_path="plugins/second-party/#frameprops-extended",
+    ),
+    FormatterProperty(
+        prop_key="psnr_hvs_y",
+        value_formatter=_handle_nan,
+        description="PSNR-HVS perceptual quality score on the luma (Y) plane computed by VMAF.",
+        doc_path="plugins/second-party/#frameprops-extended",
+    ),
+    FormatterProperty(
+        prop_key="psnr_hvs_cb",
+        value_formatter=_handle_nan,
+        description="PSNR-HVS perceptual quality score on the Cb chroma plane computed by VMAF.",
+        doc_path="plugins/second-party/#frameprops-extended",
+    ),
+    FormatterProperty(
+        prop_key="psnr_hvs_cr",
+        value_formatter=_handle_nan,
+        description="PSNR-HVS perceptual quality score on the Cr chroma plane computed by VMAF.",
+        doc_path="plugins/second-party/#frameprops-extended",
+    ),
     # DGIndex
-    FormatterProperty(prop_key="DgiFieldOp"),
-    FormatterProperty(prop_key="DgiOrder"),
-    FormatterProperty(prop_key="DgiFilm", value_formatter=lambda v: f"{v}%"),
+    FormatterProperty(
+        prop_key="DgiFieldOp",
+        description="DGIndex field operation mode (e.g., Honor Pulldown Flags, Force Film, or Ignore Pulldown).",
+        doc_path="plugins/second-party/#frameprops-extended",
+    ),
+    FormatterProperty(
+        prop_key="DgiOrder",
+        description="Field order reported by DGIndex (top-field-first or bottom-field-first).",
+        doc_path="plugins/second-party/#frameprops-extended",
+    ),
+    FormatterProperty(
+        prop_key="DgiFilm",
+        value_formatter=lambda v: f"{v}%",
+        description="Percentage of soft-telecined FILM content reported by DGIndex.",
+        doc_path="plugins/second-party/#frameprops-extended",
+    ),
 ]
 
 
-WOBBLY_CATEGORY = CategoryMatcher(name="Wobbly", order=100, prefixes={"Wobbly"})
+WOBBLY_CATEGORY = CategoryMatcher(
+    name="Wobbly",
+    order=100,
+    prefixes={"Wobbly"},
+    description="Manual IVTC, pattern-matching, freeze-frame, and preset metadata attached by Wobbly.",
+)
 
 
 WOBBLY_FORMATTERS = [
-    FormatterProperty(prop_key="WobblyMatch", value_formatter=_format_wobbly_match),
-    FormatterProperty(prop_key="WobblyCombed", value_formatter={0: "No", 1: "Yes"}),
-    FormatterProperty(prop_key="WobblyCycleFps"),
-    FormatterProperty(prop_key="WobblyFreeze"),
-    FormatterProperty(prop_key="WobblyInterlacedFades", value_formatter={0: "No", 1: "Yes"}),
-    FormatterProperty(prop_key="WobblyOrphanFrame", value_formatter=_format_orphan_frame),
-    FormatterProperty(prop_key="WobblyOrphanDeinterlace", value_formatter=_format_orphan_frame),
-    FormatterProperty(prop_key="WobblyPreset"),
-    FormatterProperty(prop_key="WobblyPresetPosition", value_formatter=lambda v: str(v).title()),
-    FormatterProperty(prop_key="WobblyPresetFrames", value_formatter=_format_preset_frames),
+    FormatterProperty(
+        prop_key="WobblyMatch",
+        value_formatter=_format_wobbly_match,
+        description="Field match chosen in Wobbly for this frame (<code>p, c, n, b, u</code>).",
+        doc_path="plugins/second-party/#frameprops-extended",
+    ),
+    FormatterProperty(
+        prop_key="WobblyCombed",
+        value_formatter={0: "No", 1: "Yes"},
+        description="Whether this frame is flagged as combed in the Wobbly project.",
+        doc_path="plugins/second-party/#frameprops-extended",
+    ),
+    FormatterProperty(
+        prop_key="WobblyCycleFps",
+        description="Effective framerate of the decimation cycle containing this frame in Wobbly.",
+        doc_path="plugins/second-party/#frameprops-extended",
+    ),
+    FormatterProperty(
+        prop_key="WobblyFreeze",
+        description="Freeze-frame replacement applied by Wobbly at this frame, if any.",
+        doc_path="plugins/second-party/#frameprops-extended",
+    ),
+    FormatterProperty(
+        prop_key="WobblyInterlacedFades",
+        value_formatter={0: "No", 1: "Yes"},
+        description="Indicates whether this frame belongs to a Wobbly interlaced-fade range.",
+        doc_path="plugins/second-party/#frameprops-extended",
+    ),
+    FormatterProperty(
+        prop_key="WobblyOrphanFrame",
+        value_formatter=_format_orphan_frame,
+        description="Indicates whether this frame is an orphan field (and its match index) in Wobbly.",
+        doc_path="plugins/second-party/#frameprops-extended",
+    ),
+    FormatterProperty(
+        prop_key="WobblyOrphanDeinterlace",
+        value_formatter=_format_orphan_frame,
+        description="Indicates whether Wobbly applied orphan-field deinterlacing to this frame.",
+        doc_path="plugins/second-party/#frameprops-extended",
+    ),
+    FormatterProperty(
+        prop_key="WobblyPreset",
+        description="Name of the active Wobbly filtering preset applied to this frame.",
+        doc_path="plugins/second-party/#frameprops-extended",
+    ),
+    FormatterProperty(
+        prop_key="WobblyPresetPosition",
+        value_formatter=lambda v: str(v).title(),
+        description="Stage at which the Wobbly preset is applied.",
+        doc_path="plugins/second-party/#frameprops-extended",
+    ),
+    FormatterProperty(
+        prop_key="WobblyPresetFrames",
+        value_formatter=_format_preset_frames,
+        description="Frame or inclusive frame range covered by the active Wobbly preset.",
+        doc_path="plugins/second-party/#frameprops-extended",
+    ),
 ]
 
 

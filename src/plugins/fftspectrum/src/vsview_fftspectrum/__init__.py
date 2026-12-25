@@ -14,17 +14,27 @@ from vsview.api import (
     PluginSettings,
     Spin,
     WidgetPluginBase,
+    format_whats_this,
     hookimpl,
 )
 
 
 class GlobalSettings(BaseModel):
+    __section_whats_this__ = format_whats_this(
+        "", title="FFT Spectrum Settings", doc_path="plugins/second-party/#fft-spectrum"
+    )
+
     autofit: Annotated[
         bool,
         Checkbox(
             label="Auto fit",
             text="Enable autofit by default",
-            tooltip="Enable autofit by default when opening the plugin tab",
+            tooltip="Fit the FFT spectrum to the viewport by default",
+            whats_this=format_whats_this(
+                "Automatically scales the FFT spectrum canvas to fit inside the plugin panel when opened.",
+                title="Auto Fit",
+                doc_path="plugins/second-party/#fft-spectrum",
+            ),
         ),
     ] = True
 
@@ -33,7 +43,13 @@ class GlobalSettings(BaseModel):
         Dropdown(
             label="Mode",
             items=[("Horizontal", "h"), ("Vertical", "v")],
-            tooltip="Stacking direction",
+            tooltip="Plane stacking orientation (horizontal or vertical)",
+            whats_this=format_whats_this(
+                "Stacks individual plane FFT spectra side by side (<b>Horizontal</b>) "
+                "or top to bottom (<b>Vertical</b>).",
+                title="Stacking Mode",
+                doc_path="plugins/second-party/#fft-spectrum",
+            ),
         ),
     ] = "v"
     write_plane_name: Annotated[
@@ -41,7 +57,15 @@ class GlobalSettings(BaseModel):
         Checkbox(
             label="Write plane name",
             text="",
-            tooltip='If checked, overlays the short plane name ("Y", "U", "V", "R", "G", ...) on each plane.',
+            tooltip="Overlay plane names (Y, U, V, R, G, B) on each spectrum",
+            whats_this=format_whats_this(
+                "Draws each plane's short label "
+                "(such as <code>Y</code>, <code>U</code>, <code>V</code>, "
+                "or <code>R</code>, <code>G</code>, <code>B</code>) "
+                "over its FFT magnitude plot.",
+                title="Write Plane Name",
+                doc_path="plugins/second-party/#fft-spectrum",
+            ),
         ),
     ] = True
     alignment: Annotated[
@@ -50,7 +74,13 @@ class GlobalSettings(BaseModel):
             label="Alignment",
             min=1,
             max=9,
-            tooltip='Text alignment for plane labels (only used if "Write plane name" is checked`).',
+            tooltip="Numpad-style text alignment (1-9) for plane labels",
+            whats_this=format_whats_this(
+                "ASS/numpad-style alignment (1 = bottom-left, 7 = top-left, 9 = top-right) "
+                "used by <code>text.Text</code> when <b>Write plane name</b> is enabled.",
+                title="Label Alignment",
+                doc_path="plugins/second-party/#fft-spectrum",
+            ),
         ),
     ] = 7
     scale: Annotated[
@@ -58,7 +88,12 @@ class GlobalSettings(BaseModel):
         Spin(
             label="Scale",
             min=1,
-            tooltip='Font scale for plane labels (only used if "Write plane name" is checked`).',
+            tooltip="Integer font scale for plane labels",
+            whats_this=format_whats_this(
+                "Integer font scaling factor passed to <code>text.Text</code> when <b>Write plane name</b> is enabled.",
+                title="Label Scale",
+                doc_path="plugins/second-party/#fft-spectrum",
+            ),
         ),
     ] = 2
 
@@ -98,6 +133,14 @@ class FFTSpectrumView(PluginGraphicsView):
         super().__init__(parent, api)
         self.settings = settings
         self.autofit = self.settings.global_.autofit
+        self.setWhatsThis(
+            format_whats_this(
+                "Displays the 2D Fast Fourier Transform (FFT) magnitude spectrum of each plane in the current frame. "
+                "Low frequencies sit at the center and higher spatial frequencies radiate outward.",
+                title="FFT Spectrum",
+                doc_path="plugins/second-party/#fft-spectrum",
+            )
+        )
 
     @finalize_output(bits=8, range_in=Range.FULL, range_out=Range.FULL, dither_type=DitherType.NONE)
     @override

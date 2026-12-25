@@ -24,7 +24,7 @@ classifiers = [
     "Operating System :: OS Independent",
     "Typing :: Typed",
 ]
-dependencies = ["vsview", "vsjetpack>=2.1.1"]
+dependencies = ["vsview>=0.18.0", "vsjetpack>=2.1.1"]
 
 [project.entry-points."vsview.frameprops"]
 vsview_frameprops_extended = "vsview_frameprops_extended"

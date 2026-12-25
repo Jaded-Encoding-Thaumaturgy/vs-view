@@ -7,19 +7,29 @@ from pydantic import BaseModel
 from PySide6.QtCore import QKeyCombination, Qt
 from PySide6.QtGui import QKeySequence
 
-from vsview.api import ActionDefinition, Checkbox, DoubleSpin, Dropdown, Spin
+from vsview.api import ActionDefinition, Checkbox, DoubleSpin, Dropdown, Spin, format_whats_this
 
 from .bridge import KeybindingRule
 from .constants import PLUGIN_IDENTIFIER
 
 
 class GraphSettings(BaseModel):
+    __section_whats_this__ = format_whats_this(
+        "", title="Dependency Graph Settings", doc_path="plugins/second-party/#dependency-graph"
+    )
+
     direction: Annotated[
         Literal["TB", "LR"],
         Dropdown(
             label="Layout Direction",
             items=[("Top to Bottom (Vertical)", "TB"), ("Left to Right (Horizontal)", "LR")],
-            tooltip="Default layout orientation for the filter dependency graph.",
+            tooltip="Orientation for the hierarchical Dagre layout",
+            whats_this=format_whats_this(
+                "Sets the flow orientation (Top-to-Bottom or Left-to-Right) of the filter dependency graph "
+                "when using the <b>Dagre</b> layout.",
+                title="Layout Direction",
+                doc_path="plugins/second-party/#dependency-graph",
+            ),
         ),
     ] = "TB"
 
@@ -33,9 +43,13 @@ class GraphSettings(BaseModel):
                 ("Concentric", "concentric"),
                 ("Grid", "grid"),
             ],
-            tooltip=(
-                "Graph layout algorithm.\n"
-                "Dagre is the only one that honours the layout direction; the others ignore it."
+            tooltip="Cytoscape graph layout algorithm (only Dagre honors Layout Direction)",
+            whats_this=format_whats_this(
+                "Selects the graph layout algorithm used to position VapourSynth filter nodes. "
+                "<b>Dagre</b> is recommended for filter pipelines "
+                "and is the only algorithm that honors <b>Layout Direction</b>.",
+                title="Layout Algorithm",
+                doc_path="plugins/second-party/#dependency-graph",
             ),
         ),
     ] = "dagre"
@@ -47,7 +61,12 @@ class GraphSettings(BaseModel):
             min=20,
             max=200,
             suffix=" px",
-            tooltip="Distance between dependency ranks in the Dagre layout.",
+            tooltip="Spacing between dependency ranks (Dagre layout)",
+            whats_this=format_whats_this(
+                "Distance in pixels between successive dependency levels in the <b>Dagre</b> layout.",
+                title="Rank Separation",
+                doc_path="plugins/second-party/#dependency-graph",
+            ),
         ),
     ] = 60
 
@@ -58,7 +77,13 @@ class GraphSettings(BaseModel):
             min=10,
             max=200,
             suffix=" px",
-            tooltip="Distance between sibling nodes in the Dagre and Concentric layouts.",
+            tooltip="Spacing between sibling nodes (Dagre and Concentric layouts)",
+            whats_this=format_whats_this(
+                "Distance in pixels between sibling nodes on the same rank in the <b>Dagre</b> "
+                "and <b>Concentric</b> layouts.",
+                title="Node Separation",
+                doc_path="plugins/second-party/#dependency-graph",
+            ),
         ),
     ] = 40
 
@@ -67,7 +92,13 @@ class GraphSettings(BaseModel):
         Checkbox(
             label="Profiling Heatmap",
             text="Enable profiling heatmap by default",
-            tooltip="Highlight nodes using color gradations representing relative execution time.",
+            tooltip="Color-code nodes by relative execution time",
+            whats_this=format_whats_this(
+                "Enables the profiling heatmap by default, "
+                "tinting filter nodes by their relative processing time to highlight pipeline bottlenecks.",
+                title="Profiling Heatmap",
+                doc_path="plugins/second-party/#dependency-graph",
+            ),
         ),
     ] = False
 
@@ -76,7 +107,13 @@ class GraphSettings(BaseModel):
         Checkbox(
             label="Auto-Fit Viewport",
             text="Fit graph into viewport on reload",
-            tooltip="Automatically zoom and fit the entire graph into the viewport when topology reloads.",
+            tooltip="Automatically fit the full graph when topology reloads",
+            whats_this=format_whats_this(
+                "Automatically zooms and centers the graph to fit the viewport whenever the script reloads "
+                "or the graph topology changes.",
+                title="Auto-Fit Viewport",
+                doc_path="plugins/second-party/#dependency-graph",
+            ),
         ),
     ] = True
 
@@ -88,7 +125,12 @@ class GraphSettings(BaseModel):
             max=10.0,
             suffix="x",
             decimals=1,
-            tooltip="How much each mouse wheel step zooms the graph.\nHigher values zoom faster.",
+            tooltip="Mouse wheel zoom sensitivity for the graph canvas",
+            whats_this=format_whats_this(
+                "Multiplier controlling how fast each mouse-wheel notch zooms the dependency graph canvas.",
+                title="Wheel Zoom Speed",
+                doc_path="plugins/second-party/#dependency-graph",
+            ),
         ),
     ] = 3.0
 
@@ -97,7 +139,12 @@ class GraphSettings(BaseModel):
         Checkbox(
             label="Show Timings",
             text="Display execution timings on nodes",
-            tooltip="Show execution timings on graph nodes and tooltips.",
+            tooltip="Show per-node execution timings on the graph",
+            whats_this=format_whats_this(
+                "Displays VapourSynth node timing statistics directly on filter nodes and hover tooltips.",
+                title="Show Timings",
+                doc_path="plugins/second-party/#dependency-graph",
+            ),
         ),
     ] = True
 
@@ -106,7 +153,13 @@ class GraphSettings(BaseModel):
         Dropdown(
             label="Timing Unit",
             items=[("Automatic", "auto"), ("Milliseconds (ms)", "ms"), ("Nanoseconds (ns)", "ns")],
-            tooltip="Display unit for filter processing timings.",
+            tooltip="Unit used when displaying node execution timings",
+            whats_this=format_whats_this(
+                "Controls whether per-filter timings are formatted automatically (<b>Auto</b>), "
+                "in milliseconds (<b>ms</b>), or in nanoseconds (<b>ns</b>).",
+                title="Timing Unit",
+                doc_path="plugins/second-party/#dependency-graph",
+            ),
         ),
     ] = "auto"
 

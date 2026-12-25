@@ -93,6 +93,7 @@ from vsview.api import (
     Time,
     VideoOutputProxy,
     WidgetMetadata,
+    format_whats_this,
     from_thread,
     loading_icon,
     run_in_loop,
@@ -1904,6 +1905,7 @@ class ProbabilityCurveDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Frame Selection Probability Curve")
+        self.setWindowFlag(Qt.WindowType.WindowContextHelpButtonHint, True)
         self.resize(800, 500)
 
         layout = QVBoxLayout(self)
@@ -1923,6 +1925,15 @@ class ProbabilityCurveDialog(QDialog):
         layout.addLayout(info_layout)
 
         self.curve_widget = ProbabilityCurveWidget(self, start_frame, end_frame)
+        self.curve_widget.setWhatsThis(
+            format_whats_this(
+                "Defines the relative probability weight of sampling frames across the selected range. "
+                "Higher curve regions are sampled more often; "
+                "drop regions to <code>0</code> to exclude openings, endings, or credits.",
+                title="Probability Curve Graph",
+                doc_path="plugins/second-party/#comparison",
+            )
+        )
         self.curve_widget.points = current_points
         layout.addWidget(self.curve_widget, 1)
 

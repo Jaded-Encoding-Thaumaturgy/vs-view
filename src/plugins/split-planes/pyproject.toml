@@ -24,7 +24,11 @@ classifiers = [
     "Operating System :: OS Independent",
     "Typing :: Typed",
 ]
-dependencies = ["vsview", "vsjetpack>=2.1.1", "vapoursynth-akarin>=1.4.0"]
+dependencies = [
+    "vsview>=0.18.0",
+    "vsjetpack>=2.1.1",
+    "vapoursynth-akarin>=1.4.0",
+]
 
 [project.entry-points.vsview]
 vsview_split_planes = "vsview_split_planes"
