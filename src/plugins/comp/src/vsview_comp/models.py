@@ -122,14 +122,14 @@ class SlowPicsSources(NamedTuple):
                 payload[f"comparisons[{j}].hentai"] = str(self.nsfw).lower()
 
                 for i, (source_name, images) in enumerate(self.sources):
-                    payload[f"comparisons[{j}].images[{i}].name"] = (
-                        f"{source_name}{f' ({images[j].pict_type})' if images[j].pict_type != '?' else ''}"
-                    )
+                    payload[f"comparisons[{j}].images[{i}].name"] = f"{source_name}{self.get_pict_type(images[j])}"
             else:
                 # Single source collection
                 source_name, images = self.sources[0]
                 image = images[j]
-                payload[f"images[{j}].name"] = f"{image.timestamp} / {image.frame_no} - {source_name}"
+                payload[f"images[{j}].name"] = (
+                    f"{image.timestamp} / {image.frame_no} - {source_name}{self.get_pict_type(image)}"
+                )
 
         if self.public:
             payload |= {f"tags[{i}]": tag for i, tag in enumerate(self.tags)}
@@ -145,6 +145,9 @@ class SlowPicsSources(NamedTuple):
                 image_uuid = comp_data.images[j][i] if self.is_comparison else comp_data.images[0][j]
                 if image_uuid not in comp_data.complete_image_uuids:
                     yield image_uuid, image_path
+
+    def get_pict_type(self, image: ComparisonImage) -> str:
+        return f" ({image.pict_type})" if image.pict_type != "?" else ""
 
 
 class SlowPicsUploadResponse(BaseModel):
