@@ -6,18 +6,21 @@ import secrets
 import sys
 import urllib.parse
 import weakref
+from collections import deque
 from collections.abc import Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from logging import DEBUG, getLogger
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from jetpytools import CustomValueError
-from PySide6.QtCore import QObject, QProcess, QUrl, Slot
+from PySide6.QtCore import QCoreApplication, QObject, QProcess, QTimer, QUrl, Signal, Slot
 from PySide6.QtNetwork import QHostAddress
 from PySide6.QtWebSockets import QWebSocket, QWebSocketProtocol, QWebSocketServer
+from shiboken6 import Shiboken
 
-from vsview.api import PluginAPI, QObjectSet
+from vsview.api import PluginAPI, QObjectSet, assert_main_thread
 from vsview.env import getenv_bool
 
 from .utils import find_executable
@@ -80,6 +83,8 @@ CLIENT_VIRTUAL_PATTERN = re.compile(
 class LSPProcessServer(QObject):
     """Manages a single LSP subprocess and its associated WebSocket bridge server."""
 
+    exited = Signal(str)
+
     def __init__(self, config: LSPConfig, api: PluginAPI, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self.config = config
@@ -89,11 +94,18 @@ class LSPProcessServer(QObject):
         self.process: QProcess | None = None
         self.url_path = f"/{secrets.token_urlsafe(16)}"
         self._stdout_buffer = bytearray()
+        self._pending_stdin = deque[bytes]()
+        self._startup_timer: QTimer | None = None
+        self._stopping = False
         self.real_uri: str | None = None
         self.uri_variations = list[str]()
         self._virtual_tab_pattern: re.Pattern[str] | None = None
 
     def start(self, port: int = 0, workspace_dir: Path | None = None) -> int:
+        assert_main_thread("LSPProcessServer.start")
+        self._stopping = False
+        self._pending_stdin.clear()
+
         if not workspace_dir:
             workspace_dir = Path.cwd()
 
@@ -127,6 +139,7 @@ class LSPProcessServer(QObject):
                 "error",
                 "LSP",
             )
+            self.stop()
             return -1
 
         actual_port = self.server.serverPort()
@@ -135,14 +148,18 @@ class LSPProcessServer(QObject):
         self.server.newConnection.connect(self._on_new_connection)
 
         self.process = QProcess(self)
+        self.process.started.connect(self._on_process_started)
         self.process.readyReadStandardOutput.connect(self._on_stdout_ready)
         self.process.readyReadStandardError.connect(self._on_stderr_ready)
         self.process.errorOccurred.connect(self._on_process_error)
         self.process.finished.connect(self._on_process_finished)
 
+        timer = QTimer(self, singleShot=True)
+        timer.timeout.connect(self._on_startup_timeout)
+        self._startup_timer = timer
+
         try:
             self.process.start(str(binary), self.config.command[1:])
-            started = self.process.waitForStarted(LSP_START_TIMEOUT_MS)
         except Exception as e:  # ruff: ignore[catch-exception-or-base-exception]
             self.api.notify(
                 f"Failed to launch the LSP subprocess for {self.config.name!r}: {e}",
@@ -150,60 +167,121 @@ class LSPProcessServer(QObject):
                 "LSP",
                 exc_info=True,
             )
-            started = False
-
-        if not started:
-            self.api.notify(f"The LSP subprocess for {self.config.name!r} did not start.", "error", "LSP")
             self.stop()
             return -1
+
+        if self._stopping or self.process is None:
+            return -1
+
+        if self._startup_timer is timer and self.process.state() != QProcess.ProcessState.Running:
+            timer.start(LSP_START_TIMEOUT_MS)
 
         return actual_port
 
     def stop(self) -> None:
-        if self.clients:
-            for client in self.clients:
+        assert_main_thread("LSPProcessServer.stop")
+        self._stopping = True
+        self._stop_startup_timer()
+        self._pending_stdin.clear()
+        self._close_clients()
+        self._close_server()
+
+        if (proc := self.process) is not None:
+            self.process = None
+            logger.debug("Stopping LSP QProcess for %r (current state: %s)", self.config.id, proc.state())
+            for sig, slot in (
+                (proc.started, self._on_process_started),
+                (proc.readyReadStandardOutput, self._on_stdout_ready),
+                (proc.readyReadStandardError, self._on_stderr_ready),
+                (proc.errorOccurred, self._on_process_error),
+                (proc.finished, self._on_process_finished),
+            ):
+                with suppress(RuntimeError, TypeError):
+                    sig.disconnect(slot)
+
+            if proc.state() == QProcess.ProcessState.NotRunning:
+                proc.deleteLater()
+            elif QCoreApplication.closingDown():
+                proc.kill()
+                proc.waitForFinished(1000)
+                proc.deleteLater()
+            else:
+                # Reparent to QCoreApplication so closing a workspace doesn't destroy `proc` while it exits;
+                # reap synchronously on app quit so ~QProcess() never runs while the child is still alive.
+                app = QCoreApplication.instance()
+                proc.setParent(app)
+
+                def reap_on_quit() -> None:
+                    if Shiboken.isValid(proc) and proc.state() != QProcess.ProcessState.NotRunning:
+                        proc.kill()
+                        proc.waitForFinished(1000)
+
+                quit_conn = app.aboutToQuit.connect(reap_on_quit) if app is not None else None
+
+                def on_dying_finished() -> None:
+                    if quit_conn is not None:
+                        with suppress(RuntimeError, TypeError):
+                            QObject.disconnect(quit_conn)
+                    if Shiboken.isValid(proc):
+                        proc.deleteLater()
+
+                proc.finished.connect(on_dying_finished)
+                if sys.platform == "win32":
+                    proc.kill()
+                else:
+                    proc.terminate()
+
+                    def reap() -> None:
+                        if Shiboken.isValid(proc) and proc.state() != QProcess.ProcessState.NotRunning:
+                            proc.kill()
+
+                    QTimer.singleShot(1000, proc, reap)
+
+    def _close_clients(self) -> None:
+        for client in list(self.clients):
+            if Shiboken.isValid(client):
                 if client.isValid():
                     client.close()
                 client.deleteLater()
-            self.clients.clear()
+        self.clients.clear()
 
-        if self.server is not None:
-            server = self.server
+    def _close_server(self) -> None:
+        if (server := self.server) is not None:
             self.server = None
             server.close()
             server.deleteLater()
 
-        if self.process is not None:
-            proc = self.process
-            self.process = None
-            logger.debug("Stopping LSP QProcess for %r (current state: %s)", self.config.id, proc.state())
-            proc.readyReadStandardOutput.disconnect(self._on_stdout_ready)
-            proc.readyReadStandardError.disconnect(self._on_stderr_ready)
-            proc.errorOccurred.disconnect(self._on_process_error)
-            proc.finished.disconnect(self._on_process_finished)
+    def _stop_startup_timer(self) -> None:
+        if (timer := self._startup_timer) is not None:
+            self._startup_timer = None
+            if Shiboken.isValid(timer):
+                timer.stop()
+                timer.deleteLater()
 
-            if proc.state() != QProcess.ProcessState.NotRunning:
-                if sys.platform == "win32":
-                    proc.kill()
-                    if not proc.waitForFinished(3000):
-                        logger.warning(
-                            "LSP QProcess kill timed out for %r, state is still %s",
-                            self.config.id,
-                            proc.state(),
-                        )
-                else:
-                    proc.terminate()
-                    if not proc.waitForFinished(1000):
-                        proc.kill()
-                        proc.waitForFinished(1000)
+    @Slot()
+    def _on_process_started(self) -> None:
+        self._stop_startup_timer()
+        if not self.process or self.process.state() != QProcess.ProcessState.Running:
+            return
+        while self._pending_stdin:
+            self.process.write(self._pending_stdin.popleft())
 
-            proc.deleteLater()
+    @Slot()
+    def _on_startup_timeout(self) -> None:
+        self._stop_startup_timer()
+        if self._stopping or not self.process or self.process.state() == QProcess.ProcessState.Running:
+            return
+        self.api.notify(f"The LSP subprocess for {self.config.name!r} did not start.", "error", "LSP")
+        self.stop()
+        self.exited.emit(self.config.id)
 
     @Slot()
     def _on_new_connection(self) -> None:
         if not self.server:
             return
         client = self.server.nextPendingConnection()
+        if client is None:
+            return
 
         if client.requestUrl().path() != self.url_path:
             rejection_reason = "wrong path"
@@ -226,13 +304,14 @@ class LSPProcessServer(QObject):
         logger.debug("New LSP WebSocket connection established for %r", self.config.id)
 
         client.textMessageReceived.connect(self._on_ws_message)
-
         client_weak = weakref.ref(client)
 
         @Slot()
         def _on_client_disconnected() -> None:
             if c := client_weak():
                 self.clients.discard(c)
+                if Shiboken.isValid(c):
+                    c.deleteLater()
             logger.debug("LSP WebSocket connection closed for %r (Python)", self.config.id)
 
         client.disconnected.connect(_on_client_disconnected)
@@ -242,7 +321,7 @@ class LSPProcessServer(QObject):
         """
         Receive JSON-RPC from frontend WebSocket, translate virtual URI to real URI and forward to LSP stdin.
         """
-        if not self.process or self.process.state() != QProcess.ProcessState.Running:
+        if not self.process or self.process.state() == QProcess.ProcessState.NotRunning:
             logger.warning("Cannot write to LSP stdin for %r: process is not running.", self.config.id)
             return
 
@@ -255,7 +334,13 @@ class LSPProcessServer(QObject):
 
         body = message.encode("utf-8")
         header = f"Content-Length: {len(body)}\r\n\r\n".encode()
-        self.process.write(header + body)
+        frame = header + body
+
+        if self.process.state() == QProcess.ProcessState.Starting:
+            self._pending_stdin.append(frame)
+            return
+
+        self.process.write(frame)
 
     @Slot()
     def _on_stdout_ready(self) -> None:
@@ -272,11 +357,10 @@ class LSPProcessServer(QObject):
             header_bytes = self._stdout_buffer[:header_end]
             content_length = None
             for line in header_bytes.split(b"\r\n"):
-                if line.startswith(b"Content-Length:"):
-                    try:
-                        content_length = int(line.split(b":")[1].strip())
-                    except ValueError:
-                        content_length = None
+                if line.lower().startswith(b"content-length:"):
+                    with suppress(ValueError):
+                        if (parsed := int(line.split(b":", 1)[1].strip())) >= 0:
+                            content_length = parsed
                     break
 
             if content_length is None:
@@ -300,36 +384,55 @@ class LSPProcessServer(QObject):
 
     @Slot()
     def _on_stderr_ready(self) -> None:
-        if not self.process or not logger.isEnabledFor(DEBUG):
+        if not self.process:
             return
-        output = bytes(self.process.readAllStandardError().data()).decode("utf-8", errors="replace").strip()
+        # Always drain stderr to prevent filling the OS pipe buffer and deadlocking the subprocess.
+        raw = bytes(self.process.readAllStandardError().data())
+        if not logger.isEnabledFor(DEBUG):
+            return
+        output = raw.decode("utf-8", errors="replace").strip()
         if output:
             for line in output.splitlines():
                 logger.debug("[LSP %s stderr] %s", self.config.id, line)
 
     @Slot(QProcess.ProcessError)
     def _on_process_error(self, error: QProcess.ProcessError) -> None:
-        if self.process:
-            self.api.notify(
-                f"LSP process error for {self.config.name!r} ({error}): {self.process.errorString()}",
-                "error",
-                title="LSP",
-                key=f"vsview_editor.lsp.error.{self.config.id}",
-            )
+        if self._stopping or not self.process:
+            return
+        self.api.notify(
+            f"LSP process error for {self.config.name!r} ({error}): {self.process.errorString()}",
+            "error",
+            title="LSP",
+            key=f"vsview_editor.lsp.error.{self.config.id}",
+        )
+        if error == QProcess.ProcessError.FailedToStart:
+            self.stop()
+            self.exited.emit(self.config.id)
 
     @Slot(int, QProcess.ExitStatus)
     def _on_process_finished(self, exit_code: int, exit_status: QProcess.ExitStatus) -> None:
+        self._stop_startup_timer()
         logger.debug(
             "LSP QProcess for %r finished (exit_code=%d, exit_status=%s)",
             self.config.id,
             exit_code,
             exit_status,
         )
-        for client in list(self.clients):
-            if client.isValid():
-                client.close()
-            client.deleteLater()
-        self.clients.clear()
+        self._close_clients()
+
+        if self._stopping:
+            return
+
+        if exit_status == QProcess.ExitStatus.CrashExit or exit_code != 0:
+            self.api.notify(
+                f"LSP process for {self.config.name!r} exited unexpectedly (code {exit_code}).",
+                "warning",
+                title="LSP",
+                key=f"vsview_editor.lsp.exited.{self.config.id}",
+            )
+
+        self._close_server()
+        self.exited.emit(self.config.id)
 
     @staticmethod
     def _build_uri_variations(workspace_dir: Path | str) -> list[str]:
@@ -405,22 +508,28 @@ class LSPProcessManager(QObject):
         server = LSPProcessServer(config, self.api, self)
         actual_port = server.start(port=port, workspace_dir=workspace_dir)
         if actual_port > 0:
+            server.exited.connect(self._on_server_exited)
             self.servers[config.id] = server
             return actual_port
+        server.deleteLater()
         return -1
 
     def stop_server(self, server_id: str) -> None:
         if server := self.servers.pop(server_id, None):
             server.stop()
+            server.deleteLater()
 
     def restart_server(self, config: LSPConfig, port: int = 0, workspace_dir: Path | None = None) -> int:
         self.stop_server(config.id)
         return self.start_server(config, port=port, workspace_dir=workspace_dir)
 
     def stop(self, server_id: str | None = None) -> None:
-        if server_id is not None:
-            self.stop_server(server_id)
-        else:
-            for server in list(self.servers.values()):
-                server.stop()
-            self.servers.clear()
+        for sid in [server_id] if server_id is not None else list(self.servers):
+            self.stop_server(sid)
+
+    @Slot(str)
+    def _on_server_exited(self, server_id: str) -> None:
+        sender = self.sender()
+        if (current := self.servers.get(server_id)) is sender and current is not None:
+            self.servers.pop(server_id, None)
+            current.deleteLater()

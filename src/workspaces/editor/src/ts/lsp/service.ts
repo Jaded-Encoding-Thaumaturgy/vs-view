@@ -90,13 +90,6 @@ export class LspService implements vscode.Disposable {
 
   /** Connect to an LSP WebSocket bridge on specified port using given configuration. */
   public async connect(config: LspServerConfig): Promise<void> {
-    if (this.sessions.has(config.id)) {
-      console.debug(
-        `LSP Client '${config.id}' already connected. Disconnecting existing client...`,
-      );
-      await this.disconnect(config.id);
-    }
-
     const generation = (this.connectionGenerations.get(config.id) ?? 0) + 1;
     this.connectionGenerations.set(config.id, generation);
 
@@ -104,6 +97,17 @@ export class LspService implements vscode.Disposable {
     if (pendingSocket) {
       this.pendingSockets.delete(config.id);
       pendingSocket.close();
+    }
+
+    if (this.sessions.has(config.id)) {
+      console.debug(
+        `LSP Client '${config.id}' already connected. Disconnecting existing client...`,
+      );
+      await this.disconnectSession(config.id);
+    }
+
+    if (this.connectionGenerations.get(config.id) !== generation) {
+      return;
     }
 
     const url = `ws://127.0.0.1:${config.port}${config.path}`;
@@ -337,19 +341,7 @@ export class LspService implements vscode.Disposable {
         pendingSocket.close();
       }
 
-      const session = this.sessions.get(id);
-      if (session) {
-        this.sessions.delete(id);
-        session.lifecycle.closing = true;
-        session.disposables.dispose();
-        await session.client.dispose();
-        if (
-          session.socket.readyState === WebSocket.OPEN ||
-          session.socket.readyState === WebSocket.CONNECTING
-        ) {
-          session.socket.close();
-        }
-      }
+      await this.disconnectSession(id);
     } else {
       for (const [pendingId, socket] of this.pendingSockets.entries()) {
         const nextGen = (this.connectionGenerations.get(pendingId) ?? 0) + 1;
@@ -376,5 +368,21 @@ export class LspService implements vscode.Disposable {
 
   public [Symbol.dispose](): void {
     this.dispose();
+  }
+
+  private async disconnectSession(id: string): Promise<void> {
+    const session = this.sessions.get(id);
+    if (!session) return;
+
+    this.sessions.delete(id);
+    session.lifecycle.closing = true;
+    session.disposables.dispose();
+    await session.client.dispose();
+    if (
+      session.socket.readyState === WebSocket.OPEN ||
+      session.socket.readyState === WebSocket.CONNECTING
+    ) {
+      session.socket.close();
+    }
   }
 }

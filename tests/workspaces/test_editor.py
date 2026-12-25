@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import sys
 import threading
@@ -10,8 +11,9 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
+import shiboken6
 from jetpytools import CustomValueError
-from PySide6.QtCore import QCoreApplication, QEvent, QMimeData, QObject, QPointF, QProcess, Qt, QUrl
+from PySide6.QtCore import QByteArray, QCoreApplication, QEvent, QMimeData, QObject, QPointF, QProcess, Qt, QUrl
 from PySide6.QtGui import QDragEnterEvent, QDragMoveEvent, QDropEvent
 from PySide6.QtWidgets import QWidget
 from pytest_mock import MockerFixture
@@ -190,6 +192,31 @@ class TestLSPConfigAndServer:
         server._on_process_finished(1, QProcess.ExitStatus.CrashExit)
         assert mock_client.close.call_count == 1
         assert len(server.clients) == 0
+        mock_api.notify.assert_called_once()
+
+    def test_stderr_is_drained_even_when_debug_logging_is_disabled(
+        self, mocker: MockerFixture, mock_api: MagicMock
+    ) -> None:
+        config = LSPConfig(
+            id="test_lsp",
+            name="Test Server",
+            command=["test-lsp", "--stdio"],
+            language="python",
+        )
+        server = LSPProcessServer(config, mock_api)
+        mock_proc = mocker.MagicMock()
+        mock_proc.readAllStandardError.return_value = QByteArray(b"stderr line\n")
+        server.process = mock_proc
+
+        lsp_logger = logging.getLogger("vsview_editor.lsp")
+        prev_level = lsp_logger.level
+        lsp_logger.setLevel(logging.WARNING)
+        try:
+            server._on_stderr_ready()
+        finally:
+            lsp_logger.setLevel(prev_level)
+
+        mock_proc.readAllStandardError.assert_called_once()
 
 
 class TestEditorShortcuts:
@@ -294,6 +321,22 @@ class TestGlobalConsoleHub:
         assert redirector.writable() is True
         assert redirector.isatty() is False
         redirector.flush()  # should not throw
+
+    def test_off_thread_dispatch_ignores_destroyed_bridge(self, qtbot: QtBot, qt_event_loop: QtEventLoop) -> None:
+        bridge = MonacoBridge()
+        GlobalConsoleHub.register(bridge)
+
+        def emit_from_worker() -> None:
+            with GlobalConsoleHub.bind_execution(bridge):
+                GlobalConsoleHub.dispatch({"stream": "stdout", "text": "late output\n"})
+
+        worker = threading.Thread(target=emit_from_worker)
+        worker.start()
+        worker.join(timeout=2.0)
+
+        shiboken6.delete(bridge)
+        cycle = qt_event_loop.next_cycle()
+        qtbot.waitUntil(cycle.done, timeout=2000)
 
 
 def _make_drag_enter_event(mime_data: QMimeData) -> QDragEnterEvent:

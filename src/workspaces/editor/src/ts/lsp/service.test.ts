@@ -381,6 +381,43 @@ describe('LspService and Language Client Lifecycle', () => {
       expect(ws2.url).toBe('ws://127.0.0.1:9002');
     });
 
+    it('does not kill a newer WebSocket when an older connect awaits disconnect', async () => {
+      const config1: LspServerConfig = {
+        id: 'pyrefly',
+        name: 'Pyrefly',
+        port: 9001,
+        path: '',
+        language: 'python',
+      };
+      await service.connect(config1);
+      const ws1 = lspState.createdSockets[0] as MockWebSocket;
+      ws1.simulateOpen();
+      const client1 = lspState.createdClients[0]!.instance;
+
+      let resolveDispose!: () => void;
+      client1.dispose.mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            resolveDispose = resolve;
+          }),
+      );
+
+      const firstRestart = service.connect({ ...config1, port: 9002 });
+      await service.connect({ ...config1, port: 9003 });
+
+      resolveDispose();
+      await firstRestart;
+
+      const urls = (lspState.createdSockets as MockWebSocket[]).map((s) => s.url);
+      expect(urls).toEqual(['ws://127.0.0.1:9001', 'ws://127.0.0.1:9003']);
+
+      const ws3 = lspState.createdSockets[1] as MockWebSocket;
+      expect(ws3.closeSpy).not.toHaveBeenCalled();
+
+      ws3.simulateOpen();
+      expect(lspState.createdClients).toHaveLength(2);
+    });
+
     it('handles WebSocket constructor failure gracefully', async () => {
       const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
       vi.stubGlobal(
