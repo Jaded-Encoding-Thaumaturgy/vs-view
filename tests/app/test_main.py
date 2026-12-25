@@ -3,14 +3,14 @@ from __future__ import annotations
 import json
 import urllib.error
 import urllib.request
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Collection, Generator
 from pathlib import Path
 from typing import ClassVar, override
 from unittest.mock import MagicMock, patch
 
 import pytest
 from PySide6.QtCore import QEvent, QPoint, Qt, QTimer
-from PySide6.QtGui import QCloseEvent, QDesktopServices, QKeyEvent
+from PySide6.QtGui import QAction, QCloseEvent, QDesktopServices, QKeyEvent
 from PySide6.QtWidgets import QApplication, QMenu, QWidget
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
@@ -296,16 +296,13 @@ def test_sidebar_reload_on_a_failed_workspace_loads_the_content_again(
 def test_workspace_delete_cancelled_by_confirm_close(main_window: MainWindow) -> None:
     btn = main_window.add_workspace(PythonScriptWorkspace)
 
-    # Mock confirm_close to return False
-    # pyrefly: ignore[method-assign]
-    btn.workspace.confirm_close = MagicMock(return_value=False)
-
-    main_window.delete_workspace(btn)
+    with patch.object(btn.workspace, "confirm_close", return_value=False) as confirm_close:
+        main_window.delete_workspace(btn)
 
     # Workspace deletion should be cancelled
     assert len(main_window.nav_container.buttons) == 1
     assert main_window.stack.count() == 1
-    btn.workspace.confirm_close.assert_called_once()
+    confirm_close.assert_called_once()
 
 
 def test_restore_geometry_offscreen_fallback(
@@ -426,11 +423,13 @@ def test_stack_switch_clears_old_workspace_cache(main_window: MainWindow) -> Non
     mock_env.core.clear_cache.assert_called_once()
 
 
-def _extract_menu_urls(menu: QMenu) -> list[tuple[str, str]]:
+def _extract_menu_urls(menu: QMenu, *, skip: Collection[QAction] = ()) -> list[tuple[str, str]]:
     urls = list[tuple[str, str]]()
     for action in menu.actions():
+        if action.isSeparator() or action in skip:
+            continue
         if isinstance(submenu := action.menu(), QMenu):
-            urls.extend(_extract_menu_urls(submenu))
+            urls.extend(_extract_menu_urls(submenu, skip=skip))
         else:
             mock_open = MagicMock()
             with patch.object(QDesktopServices, "openUrl", mock_open):
@@ -443,7 +442,7 @@ def _extract_menu_urls(menu: QMenu) -> list[tuple[str, str]]:
 
 
 def test_help_menu_urls_format(main_window: MainWindow) -> None:
-    help_urls = _extract_menu_urls(main_window.help_menu)
+    help_urls = _extract_menu_urls(main_window.help_menu, skip=(main_window.whats_this_action,))
 
     assert len(help_urls) > 0
 
@@ -454,7 +453,7 @@ def test_help_menu_urls_format(main_window: MainWindow) -> None:
 @pytest.mark.network
 def test_help_menu_urls_availability(main_window: MainWindow) -> None:
     headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
-    help_urls = _extract_menu_urls(main_window.help_menu)
+    help_urls = _extract_menu_urls(main_window.help_menu, skip=(main_window.whats_this_action,))
 
     assert len(help_urls) > 0
 
