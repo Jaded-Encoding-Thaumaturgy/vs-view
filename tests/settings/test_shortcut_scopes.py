@@ -13,6 +13,7 @@ from vsview.app.settings import SettingsManager
 from vsview.app.settings.action import ActionID
 from vsview.app.settings.models import ShortcutConfig
 from vsview.app.settings.shortcuts import ShortcutManager
+from vsview.vsenv import QtEventLoop
 
 pytestmark = [pytest.mark.unit, pytest.mark.qt]
 
@@ -55,6 +56,11 @@ def tree(make_widget: Callable[[QWidget | None], QWidget]) -> dict[str, QWidget]
         "sibling_plugin": make_widget(workspace),
         "other_window": make_widget(None),
     }
+
+
+@pytest.fixture(autouse=True)
+def qt_event_loop(qt_event_loop: QtEventLoop) -> QtEventLoop:
+    return qt_event_loop
 
 
 WIDGET = Qt.ShortcutContext.WidgetShortcut

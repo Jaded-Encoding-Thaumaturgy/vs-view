@@ -35,11 +35,13 @@ from uuid import uuid4
 
 import vapoursynth as vs
 from jetpytools import inject_self
-from PySide6.QtCore import QObject, Qt, QThread, QTimer, SignalInstance
+from PySide6.QtCore import QMetaObject, QObject, Qt, QThread, QTimer, SignalInstance
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QApplication
 from shiboken6 import Shiboken
+from vsengine.loops import Cancelled
 
+from ..vsenv.loop import get_qt_loop
 from .garbage import collect_garbage
 
 type AnyPath = str | os.PathLike[str]
@@ -627,6 +629,38 @@ class WeakableSignals(QObject):
         _WeakConnection(self, signal, slot, type)
 
 
+_destroyed_connections = weakref.WeakKeyDictionary[QObject, dict[Callable[..., Any], QMetaObject.Connection]]()
+
+
+def connect_destroyed(obj: QObject, cb: Callable[..., Any], is_active: Callable[[], bool] | None = None) -> None:
+    """Attach a `destroyed` cleanup callback to `obj` on the Qt main thread, or invoke `cb` if already invalid."""
+
+    def attach() -> None:
+        if is_active is not None and not is_active():
+            return
+        if Shiboken.isValid(obj):
+            _destroyed_connections.setdefault(obj, {})[cb] = obj.destroyed.connect(cb)
+        else:
+            cb()
+
+    fut = get_qt_loop().from_thread(attach)
+    if fut.done() and isinstance(fut.exception(), Cancelled):
+        cb()
+
+
+def disconnect_destroyed(obj: QObject, cb: Callable[..., Any]) -> None:
+    """Detach a `destroyed` cleanup callback from `obj` on the Qt main thread."""
+
+    def detach() -> None:
+        conns = _destroyed_connections.get(obj)
+        conn = conns.pop(cb, None) if conns is not None else None
+        if conn is not None and Shiboken.isValid(obj):
+            with suppress(RuntimeError, TypeError):
+                QObject.disconnect(conn)
+
+    get_qt_loop().from_thread(detach)
+
+
 class QObjectSet[T: QObject](MutableSet[T]):
     """
     A thread-safe `WeakSet` for QObjects that also hooks the `destroyed` signal for C++ deletion.
@@ -683,10 +717,11 @@ class QObjectSet[T: QObject](MutableSet[T]):
             self._data.add(value)
             self._cleanup[value] = cleanup
 
-        if Shiboken.isValid(value):
-            value.destroyed.connect(cleanup)
-        else:
-            cleanup()
+        def is_active() -> bool:
+            with self._lock:
+                return (obj := ref()) is not None and self._cleanup.get(obj) is cleanup
+
+        connect_destroyed(value, cleanup, is_active=is_active)
 
     @override
     def discard(self, value: T) -> None:
@@ -694,9 +729,8 @@ class QObjectSet[T: QObject](MutableSet[T]):
             self._data.discard(value)
             cleanup = self._cleanup.pop(value, None)
 
-        if cleanup is not None and Shiboken.isValid(value):
-            with suppress(RuntimeError, TypeError):
-                value.destroyed.disconnect(cleanup)
+        if cleanup is not None:
+            disconnect_destroyed(value, cleanup)
 
     @override
     def clear(self) -> None:
@@ -706,9 +740,7 @@ class QObjectSet[T: QObject](MutableSet[T]):
             self._cleanup.clear()
 
         for value, cleanup in cleanups:
-            if Shiboken.isValid(value):
-                with suppress(RuntimeError, TypeError):
-                    value.destroyed.disconnect(cleanup)
+            disconnect_destroyed(value, cleanup)
 
 
 class QObjectCounter[T: QObject](Container[T], Sized):
@@ -758,10 +790,11 @@ class QObjectCounter[T: QObject](Container[T], Sized):
             self._counts[value] = 1
             self._cleanup[value] = cleanup
 
-        if Shiboken.isValid(value):
-            value.destroyed.connect(cleanup)
-        else:
-            cleanup()
+        def is_active() -> bool:
+            with self._lock:
+                return (obj := ref()) is not None and self._cleanup.get(obj) is cleanup
+
+        connect_destroyed(value, cleanup, is_active=is_active)
 
         return 1
 
@@ -782,9 +815,8 @@ class QObjectCounter[T: QObject](Container[T], Sized):
                 remaining = count - 1
                 self._counts[value] = remaining
 
-        if cleanup is not None and Shiboken.isValid(value):
-            with suppress(RuntimeError, TypeError):
-                value.destroyed.disconnect(cleanup)
+        if cleanup is not None:
+            disconnect_destroyed(value, cleanup)
 
         return remaining
 

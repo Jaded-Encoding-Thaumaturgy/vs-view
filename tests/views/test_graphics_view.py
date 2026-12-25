@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING
 
 import pytest
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt
@@ -20,9 +19,7 @@ from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
 
 from vsview.app.views.video import GraphicsView, RectSelectionHandle, RectSelectionOverlay, ViewState
-
-if TYPE_CHECKING:
-    from vsview.vsenv.loop import QtEventLoop
+from vsview.vsenv import QtEventLoop
 
 pytestmark = [pytest.mark.unit, pytest.mark.qt]
 
@@ -34,6 +31,11 @@ def _view_pos_for_image_point(view: GraphicsView, point: QPointF) -> QPointF:
 def map_from_image(view: GraphicsView, point: QPointF) -> QPointF:
     """Helper mapping an image coordinate to viewport space."""
     return _view_pos_for_image_point(view, point)
+
+
+@pytest.fixture(autouse=True)
+def qt_event_loop(qt_event_loop: QtEventLoop) -> QtEventLoop:
+    return qt_event_loop
 
 
 def test_map_to_image_is_stable_with_sar(qtbot: QtBot) -> None:
@@ -967,7 +969,7 @@ def test_reset_scene_keeps_the_sar_and_clear_scene_removes_every_item(qtbot: QtB
 
 
 # ViewState
-def test_view_state_capture_and_restore(qt_event_loop: QtEventLoop, qtbot: QtBot) -> None:
+def test_view_state_capture_and_restore(qtbot: QtBot) -> None:
     view = GraphicsView()
     qtbot.addWidget(view)
     view.resize(300, 300)
@@ -1006,7 +1008,7 @@ def test_view_state_capture_and_restore(qt_event_loop: QtEventLoop, qtbot: QtBot
     assert view2.slider.value() == state.slider_value
 
 
-def test_view_state_apply_pixmap_with_rescaling(qt_event_loop: QtEventLoop, qtbot: QtBot) -> None:
+def test_view_state_apply_pixmap_with_rescaling(qtbot: QtBot) -> None:
     view = GraphicsView()
     qtbot.addWidget(view)
     pixmap = QPixmap(100, 80)
@@ -1023,7 +1025,7 @@ def test_view_state_apply_pixmap_with_rescaling(qt_event_loop: QtEventLoop, qtbo
     assert (pm.width(), pm.height()) == (50, 40)
 
 
-def test_view_state_apply_frozen_state_with_sar_and_autofit(qt_event_loop: QtEventLoop, qtbot: QtBot) -> None:
+def test_view_state_apply_frozen_state_with_sar_and_autofit(qtbot: QtBot) -> None:
     view = GraphicsView()
     qtbot.addWidget(view)
     view.resize(300, 300)

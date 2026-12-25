@@ -29,6 +29,8 @@ from vsview_editor.web import (
 )
 from vsview_editor.workspace import EditorShortcut, EditorWorkspace, MonacoEditorDock, StackDock
 
+from vsview.vsenv import QtEventLoop
+
 pytestmark = [pytest.mark.integration, pytest.mark.qt]
 
 
@@ -171,7 +173,9 @@ class TestLSPConfigAndServer:
         server._on_ws_message(msg3)
         assert b"file:///workspace_custom" in written_data[-1]
 
-    def test_process_finished_closes_clients(self, mocker: MockerFixture, mock_api: MagicMock) -> None:
+    def test_process_finished_closes_clients(
+        self, mocker: MockerFixture, mock_api: MagicMock, qt_event_loop: QtEventLoop
+    ) -> None:
         config = LSPConfig(
             id="test_lsp",
             name="Test Server",
@@ -228,7 +232,7 @@ class TestEditorShortcuts:
 
 
 class TestGlobalConsoleHub:
-    def test_register_and_unregister_bridge(self, mocker: MockerFixture) -> None:
+    def test_register_and_unregister_bridge(self, mocker: MockerFixture, qt_event_loop: QtEventLoop) -> None:
         bridge = MonacoBridge()
         spy_dispatch = mocker.spy(bridge, "dispatch")
 
@@ -264,7 +268,7 @@ class TestGlobalConsoleHub:
         finally:
             setattr(IN_LOGGING, "depth", 0)
 
-    def test_thread_safe_dispatch(self) -> None:
+    def test_thread_safe_dispatch(self, qt_event_loop: QtEventLoop) -> None:
         bridge = MonacoBridge()
         GlobalConsoleHub.register(bridge)
 

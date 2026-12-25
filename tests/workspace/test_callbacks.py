@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import gc
+import weakref
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
@@ -10,6 +12,7 @@ from PySide6.QtWidgets import QApplication
 from shiboken6 import Shiboken
 
 from vsview.app.workspace.callbacks import CallbackRegistry
+from vsview.vsenv import QtEventLoop
 
 pytestmark = [pytest.mark.unit]
 
@@ -119,7 +122,7 @@ class _Owner(QObject):
     [pytest.param(lambda: _Owner().cleanup, id="python-method"), pytest.param(lambda: QTimer().stop, id="qt-method")],
 )
 def test_a_method_of_a_destroyed_qobject_is_removed(
-    qapp: QApplication, make_callback: Callable[[], QObjectMethod]
+    qapp: QApplication, qt_event_loop: QtEventLoop, make_callback: Callable[[], QObjectMethod]
 ) -> None:
     registry = CallbackRegistry()
     cb = make_callback()
@@ -130,3 +133,24 @@ def test_a_method_of_a_destroyed_qobject_is_removed(
     shiboken6.delete(owner)
 
     assert registry.snapshot() == []
+
+
+@pytest.mark.qt
+@pytest.mark.parametrize("clear_via", ["remove", "take_all"])
+def test_removed_qobject_callback_releases_registry_reference(
+    qapp: QApplication, qt_event_loop: QtEventLoop, clear_via: str
+) -> None:
+    owner = _Owner()
+    registry = CallbackRegistry()
+    reg_ref = weakref.ref(registry)
+    handle = registry.add(owner.cleanup)
+
+    if clear_via == "remove":
+        assert handle.remove() is True
+    else:
+        assert len(registry.take_all()) == 1
+
+    del handle, registry
+    gc.collect()
+
+    assert reg_ref() is None

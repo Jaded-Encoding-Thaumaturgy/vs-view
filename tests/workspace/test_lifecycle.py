@@ -1,14 +1,17 @@
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable
 
 import pytest
 from PySide6.QtCore import QObject
 from PySide6.QtWidgets import QApplication
+from pytestqt.qtbot import QtBot
 from shiboken6 import Shiboken
 from vsengine.loops import Cancelled
 
 from vsview.app.workspace.lifecycle import Phase, StaleGenerationError, WorkspaceLifecycle
+from vsview.vsenv.loop import QtEventLoop
 
 pytestmark = [pytest.mark.unit]
 
@@ -345,7 +348,7 @@ def test_generation_check_raises_a_cancellation_once_stale() -> None:
         (Phase.CLOSED, False),
     ],
 )
-def test_try_hold(qapp: QApplication, start: Phase, held: bool) -> None:
+def test_try_hold(qapp: QApplication, qt_event_loop: QtEventLoop, start: Phase, held: bool) -> None:
     lifecycle = _lifecycle_in(start)
     holder = QObject()
 
@@ -364,7 +367,7 @@ def test_try_hold(qapp: QApplication, start: Phase, held: bool) -> None:
     ],
 )
 def test_loaded_content_is_not_replaced_while_a_plugin_holds_the_workspace(
-    qapp: QApplication, begin: Callable[[WorkspaceLifecycle], object]
+    qapp: QApplication, qt_event_loop: QtEventLoop, begin: Callable[[WorkspaceLifecycle], object]
 ) -> None:
     lifecycle = _lifecycle_in(Phase.LOADED)
     holder = QObject()
@@ -380,7 +383,9 @@ def test_loaded_content_is_not_replaced_while_a_plugin_holds_the_workspace(
 
 
 @pytest.mark.qt
-def test_plugins_can_hold_the_workspace_again_once_the_new_outputs_exist(qapp: QApplication) -> None:
+def test_plugins_can_hold_the_workspace_again_once_the_new_outputs_exist(
+    qapp: QApplication, qt_event_loop: QtEventLoop
+) -> None:
     lifecycle = WorkspaceLifecycle()
     holder = QObject()
     lifecycle.try_begin_load()
@@ -395,12 +400,66 @@ def test_plugins_can_hold_the_workspace_again_once_the_new_outputs_exist(qapp: Q
 
 
 @pytest.mark.qt
-def test_a_destroyed_holder_releases_the_workspace(qapp: QApplication) -> None:
+def test_a_destroyed_holder_releases_the_workspace(qapp: QApplication, qt_event_loop: QtEventLoop) -> None:
     lifecycle = _lifecycle_in(Phase.LOADED)
     holder = QObject()
     lifecycle.try_hold(holder)
 
     Shiboken.delete(holder)
+
+    assert lifecycle.busy is False
+    assert lifecycle.try_begin_reload() is True
+
+
+def test_fail_makes_the_current_generation_stale() -> None:
+    lifecycle = _lifecycle_in(Phase.LOADING)
+    generation = lifecycle.next_generation()
+
+    failed = lifecycle.fail()
+
+    assert failed is True
+    assert lifecycle.phase is Phase.FAILED
+    assert generation.is_current() is False
+    assert lifecycle.generation == generation.value + 1
+
+
+@pytest.mark.qt
+def test_off_thread_try_hold_releases_when_holder_is_destroyed(qtbot: QtBot, qt_event_loop: QtEventLoop) -> None:
+    lifecycle = _lifecycle_in(Phase.LOADED)
+    holder = QObject()
+    held_results = list[bool]()
+
+    worker = threading.Thread(target=lambda: held_results.append(lifecycle.try_hold(holder)))
+    worker.start()
+    worker.join(timeout=2.0)
+
+    assert held_results == [True]
+    busy_while_held = lifecycle.busy
+
+    cycle = qt_event_loop.next_cycle()
+    qtbot.waitUntil(cycle.done, timeout=1000)
+    Shiboken.delete(holder)
+
+    assert busy_while_held is True
+    assert lifecycle.busy is False
+    assert lifecycle.try_begin_reload() is True
+
+
+@pytest.mark.qt
+def test_off_thread_try_hold_and_release_hold_clears_busy(qtbot: QtBot, qt_event_loop: QtEventLoop) -> None:
+    lifecycle = _lifecycle_in(Phase.LOADED)
+    holder = QObject()
+
+    def hold_and_release() -> None:
+        assert lifecycle.try_hold(holder) is True
+        lifecycle.release_hold(holder)
+
+    worker = threading.Thread(target=hold_and_release)
+    worker.start()
+    worker.join(timeout=2.0)
+
+    cycle = qt_event_loop.next_cycle()
+    qtbot.waitUntil(cycle.done, timeout=1000)
 
     assert lifecycle.busy is False
     assert lifecycle.try_begin_reload() is True

@@ -44,12 +44,7 @@ pytestmark = [pytest.mark.unit, pytest.mark.qt, pytest.mark.vpy("no-core")]
 
 # Fixtures & Helpers
 @pytest.fixture(autouse=True)
-def qt_event_loop(qt_event_loop: QtEventLoop) -> QtEventLoop:
-    return qt_event_loop
-
-
-@pytest.fixture(autouse=True)
-def cleanup_webengine() -> Generator[None]:
+def cleanup_webengine(qt_event_loop: QtEventLoop) -> Generator[None]:
     try:
         yield
     finally:

@@ -6,8 +6,15 @@ from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
 from pytestqt.qtbot import QtBot
 
 from vsview.app.views.video import GraphicsView
+from vsview.vsenv import QtEventLoop
 
 pytestmark = [pytest.mark.unit, pytest.mark.qt]
+
+
+@pytest.fixture(autouse=True)
+def qt_event_loop(qt_event_loop: QtEventLoop) -> QtEventLoop:
+    return qt_event_loop
+
 
 BASE_W, BASE_H = 100, 80
 RENDER_SCALE = 2

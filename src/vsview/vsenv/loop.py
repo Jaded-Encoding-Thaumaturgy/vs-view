@@ -382,7 +382,7 @@ class QtEventLoop(QObject, EventLoop):
         """
         _logger.debug("Calling wait_for_threads (owner=%r, names=%r)...", owner, names)
 
-        current_fut = _current_task_future.get() or self._thread_futures.get(threading.get_ident())
+        current_fut = self._current_task_future()
 
         if not (app := QApplication.instance()):
             _logger.warning("No QApplication instance found")
@@ -441,11 +441,17 @@ class QtEventLoop(QObject, EventLoop):
             owner: Optional owner object (e.g. workspace) to restrict the result.
             names: Optional task names to restrict the result.
         """
-        current_fut = _current_task_future.get() or self._thread_futures.get(threading.get_ident())
+        current_fut = self._current_task_future()
         targets = self._find_tasks(owner, names, current_fut)
 
         with self._tasks_lock:
             return [info for fut in targets if not fut.done() and (info := self._tracked_tasks.get(fut)) is not None]
+
+    def _current_task_future(self) -> UnifiedFuture[Any] | None:
+        if (fut := _current_task_future.get()) is not None:
+            return fut
+        with self._tasks_lock:
+            return self._thread_futures.get(threading.get_ident())
 
     def _find_tasks(
         self,

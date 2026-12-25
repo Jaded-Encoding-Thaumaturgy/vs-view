@@ -5,6 +5,7 @@ from pytestqt.qtbot import QtBot
 from vsview.app.views.plugins import PluginSplitter
 from vsview.app.views.tab import BaseTabWidget, SimpleTabLabel, TabLabel, TabViewWidget
 from vsview.app.views.video import GraphicsView
+from vsview.vsenv import QtEventLoop
 
 pytestmark = [pytest.mark.unit, pytest.mark.qt]
 
@@ -57,7 +58,7 @@ def test_base_tab_widget_selection_lifecycle(qtbot: QtBot) -> None:
     assert is_lbl1_selected() is False
 
 
-def test_tab_view_widget_contract_and_history(qtbot: QtBot) -> None:
+def test_tab_view_widget_contract_and_history(qtbot: QtBot, qt_event_loop: QtEventLoop) -> None:
     """Verify TabViewWidget maintains previous_tab_index and get_tab_label contracts."""
     parent = QWidget()
     qtbot.addWidget(parent)

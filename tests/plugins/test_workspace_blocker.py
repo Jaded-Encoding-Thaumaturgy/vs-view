@@ -11,6 +11,7 @@ from vsview.app.plugins._controller import PluginWorkspaceController
 from vsview.app.plugins.api import PluginAPI
 from vsview.app.plugins.exceptions import BlockerRefusedError
 from vsview.app.workspace.lifecycle import WorkspaceLifecycle
+from vsview.vsenv import QtEventLoop
 
 pytestmark = [pytest.mark.unit, pytest.mark.qt]
 
@@ -18,6 +19,11 @@ pytestmark = [pytest.mark.unit, pytest.mark.qt]
 @pytest.fixture
 def lifecycle() -> WorkspaceLifecycle:
     return WorkspaceLifecycle()
+
+
+@pytest.fixture(autouse=True)
+def qt_event_loop(qt_event_loop: QtEventLoop) -> QtEventLoop:
+    return qt_event_loop
 
 
 @pytest.fixture

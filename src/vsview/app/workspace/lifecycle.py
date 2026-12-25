@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+import weakref
+from collections.abc import Callable
 from enum import Enum, IntEnum, auto
 from threading import Lock
 
 from PySide6.QtCore import QObject
 from vsengine.loops import Cancelled
 
-from ..utils import QObjectCounter
+from ..utils import connect_destroyed, disconnect_destroyed
 
 
 class Phase(Enum):
@@ -109,7 +111,8 @@ class WorkspaceLifecycle:
         self._lock = Lock()
         self._phase = Phase.EMPTY
         self._generation = 0
-        self._holders = QObjectCounter[QObject]()
+        self._holder_counts = weakref.WeakKeyDictionary[QObject, int]()
+        self._holder_cleanups = weakref.WeakKeyDictionary[QObject, Callable[..., None]]()
 
     @property
     def phase(self) -> Phase:
@@ -129,7 +132,7 @@ class WorkspaceLifecycle:
     def busy(self) -> bool:
         """Whether a plugin holds the workspace."""
         with self._lock:
-            return bool(self._holders)
+            return bool(self._holder_counts)
 
     def try_begin_load(self) -> Phase | None:
         """
@@ -145,7 +148,7 @@ class WorkspaceLifecycle:
         with self._lock:
             # REPLACING can also move to LOADING, but only through `commit_replacement`.
             match self._phase:
-                case Phase.LOADED if not self._holders:
+                case Phase.LOADED if not self._holder_counts:
                     target = Phase.REPLACING
                 case Phase.EMPTY | Phase.FAILED:
                     target = Phase.LOADING
@@ -165,7 +168,7 @@ class WorkspaceLifecycle:
             False otherwise or when a plugin holds the workspace.
         """
         with self._lock:
-            if self._phase is not Phase.LOADED or self._holders:
+            if self._phase is not Phase.LOADED or self._holder_counts:
                 return False
 
             self._phase = Phase.REPLACING
@@ -226,7 +229,15 @@ class WorkspaceLifecycle:
             False when the workspace has already failed or is closing,
             or when `loaded_only` is set and no content is loaded. True otherwise.
         """
-        return self._move(Phase.FAILED, source=Phase.LOADED if loaded_only else None)
+        source = Phase.LOADED if loaded_only else None
+        with self._lock:
+            if Phase.FAILED not in self._phase.transition or (source is not None and self._phase is not source):
+                return False
+
+            self._phase = Phase.FAILED
+            self._generation += 1
+
+        return True
 
     def begin_close(self) -> Generation | None:
         """
@@ -263,14 +274,45 @@ class WorkspaceLifecycle:
             if not self._phase.holdable:
                 return False
 
-            self._holders.add(holder)
+            if holder in self._holder_counts:
+                self._holder_counts[holder] += 1
+                return True
 
+            ref = weakref.ref(holder)
+
+            def cleanup(*_: object) -> None:
+                with self._lock:
+                    if (obj := ref()) is not None and self._holder_cleanups.get(obj) is cleanup:
+                        self._holder_counts.pop(obj, None)
+                        self._holder_cleanups.pop(obj, None)
+
+            self._holder_counts[holder] = 1
+            self._holder_cleanups[holder] = cleanup
+
+        def is_active() -> bool:
+            with self._lock:
+                return (obj := ref()) is not None and self._holder_cleanups.get(obj) is cleanup
+
+        connect_destroyed(holder, cleanup, is_active=is_active)
         return True
 
     def release_hold(self, holder: QObject) -> None:
         """Release one hold of `holder`."""
+        cleanup: Callable[..., None] | None = None
+
         with self._lock:
-            self._holders.discard(holder)
+            count = self._holder_counts.get(holder)
+            if count is None:
+                return
+
+            if count <= 1:
+                self._holder_counts.pop(holder, None)
+                cleanup = self._holder_cleanups.pop(holder, None)
+            else:
+                self._holder_counts[holder] = count - 1
+
+        if cleanup is not None:
+            disconnect_destroyed(holder, cleanup)
 
     def _move(self, target: Phase, *, source: Phase | None = None, generation: Generation | None = None) -> bool:
         with self._lock:
