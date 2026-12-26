@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import html
 import linecache
+import os
 import subprocess
 from collections.abc import Sequence
+from contextlib import suppress
 from enum import StrEnum
 from logging import getLogger
 from pathlib import Path
@@ -36,7 +38,6 @@ from vsview.api import (
     IconReloadMixin,
     PluginAPI,
     PluginSettings,
-    run_in_background,
 )
 from vsview.api.workspace import PluginWorkspace
 from vsview.app.plugins.manager import PluginManager
@@ -44,7 +45,7 @@ from vsview.app.settings import SettingsManager
 from vsview.app.utils import atomic_write
 from vsview.app.workspace import BaseGenericFileWorkspace, LoadResult, Phase, VSEngineWorkspace, get_default_script
 from vsview.env import getenv_bool
-from vsview.vsenv import QtEventLoop, create_environment
+from vsview.vsenv import QtEventLoop, TaskScope, assert_main_thread, create_environment
 
 from .console import GlobalConsoleHub
 from .lsp import DEV_SERVER_ORIGIN, LSP_PYREFLY_CONFIG, LSPProcessManager
@@ -62,6 +63,8 @@ from .web import (
 )
 
 logger = getLogger(__name__)
+
+_RUFF_TIMEOUT_S = 15.0
 
 
 class MonacoEditorDock(QDockWidget, IconReloadMixin):
@@ -86,6 +89,7 @@ class MonacoEditorDock(QDockWidget, IconReloadMixin):
         loop: QtEventLoop,
         api: PluginAPI,
         settings: PluginSettings[GlobalSettings, LocalSettings],
+        scope: TaskScope | None = None,
     ) -> None:
         super().__init__("Code Editor", parent)
         self.setFeatures(
@@ -96,6 +100,7 @@ class MonacoEditorDock(QDockWidget, IconReloadMixin):
         self.loop = loop
         self.api = api
         self.settings = settings
+        self._scope = scope or TaskScope("editor")
 
         self._active_filepath: Path | None = None
         self._active_tab_uri: str | None = None
@@ -104,6 +109,7 @@ class MonacoEditorDock(QDockWidget, IconReloadMixin):
         self._default_content = get_default_script().replace("\r\n", "\n")
         self._open_tabs = list[TabInfo]()
         self._disk_stamps = dict[Path, tuple[int, int]]()
+        self._closing = False
 
         self.editor = MonacoEditorWidget(self)
         self.editor.bridge.webReady.connect(self._on_editor_ready)
@@ -273,6 +279,7 @@ class MonacoEditorDock(QDockWidget, IconReloadMixin):
 
     @override
     def deleteLater(self) -> None:
+        self._closing = True
         GlobalConsoleHub.unregister(self.editor.bridge)
         return super().deleteLater()
 
@@ -377,43 +384,41 @@ class MonacoEditorDock(QDockWidget, IconReloadMixin):
         tab_uri: str | None = None,
         version_id: int | None = None,
     ) -> UnifiedFuture[Path]:
+        assert_main_thread("MonacoEditorDock.save_script")
         old_uri = tab_uri or self._active_tab_uri or filepath.resolve().as_uri()
         self.statusSavingScriptStarted.emit("Saving script...")
 
-        def on_saved(filepath: Path, old_uri: str) -> None:
-            if not Shiboken.isValid(self):
+        def on_saved(saved_path: Path) -> None:
+            if not Shiboken.isValid(self) or not Shiboken.isValid(self.editor.bridge):
                 return
 
             if self._active_tab_uri in (None, old_uri):
-                self._active_filepath = filepath
-                self._active_tab_uri = filepath.as_uri()
+                self._active_filepath = saved_path
+                self._active_tab_uri = saved_path.as_uri()
 
-            self._record_disk_stamp(filepath.resolve())
+            self._record_disk_stamp(saved_path.resolve())
             self.statusSavingScriptFinished.emit("Saved")
-            payload: TabSavedPayload = {"uri": filepath.as_uri(), "oldUri": old_uri}
+            payload: TabSavedPayload = {"uri": saved_path.as_uri(), "oldUri": old_uri}
             if version_id is not None:
                 payload["versionId"] = version_id
             self.editor.bridge.dispatch(PyToJsCommand.TAB_SAVED, payload)
 
-        def on_failed(filepath: Path, exc: BaseException | None = None) -> None:
-            if exc is not None:
-                self.api.notify(f"Error saving script to {filepath}: {exc}", "error", title="Editor", exc_info=exc)
-
+        def on_failed(exc: BaseException | None = None) -> None:
             if not Shiboken.isValid(self):
                 return
-
+            if exc is not None and not isinstance(exc, Cancelled):
+                self.api.notify(f"Error saving script to {filepath}: {exc}", "error", title="Editor", exc_info=exc)
             self.statusSavingScriptErrored.emit("Error while saving script")
 
         future = self._write_script(filepath, content)
-        future.then(
-            lambda saved_path: on_saved(saved_path, old_uri),
-            lambda exc: on_failed(filepath, exc),
-            cancel_cb=lambda: on_failed(filepath),
-        )
+        future.then(on_saved, on_failed, cancel_cb=on_failed, on_loop=True)
         return future
 
     @Slot()
     def restart_lsp(self) -> None:
+        assert_main_thread("MonacoEditorDock.restart_lsp")
+        if self._closing:
+            return
         self._send_pyrefly_settings()
         script_dir = self._active_filepath.parent if self._active_filepath else Path.cwd()
         port = self.lsp_manager.restart_server(config=LSP_PYREFLY_CONFIG, workspace_dir=script_dir)
@@ -426,6 +431,8 @@ class MonacoEditorDock(QDockWidget, IconReloadMixin):
     @Slot()
     def _on_editor_ready(self) -> None:
         """Initialize script and start LSP bridge when Monaco is ready."""
+        if self._closing or not Shiboken.isValid(self):
+            return
         if self._open_tabs:
             for i, tab in enumerate(self._open_tabs):
                 payload: OpenTabPayload = {
@@ -528,6 +535,10 @@ class MonacoEditorDock(QDockWidget, IconReloadMixin):
             self.save_script(Path(filepath), content, tab_uri, version_id)
 
     def _on_format_clicked(self, content: str, tab_uri: str, version_id: int) -> None:
+        assert_main_thread("MonacoEditorDock._on_format_clicked")
+        if not self.format_btn.isEnabled() or self._closing:
+            return
+
         self.format_btn.setDisabled(True)
 
         if not (ruff_binary := find_ruff()):
@@ -535,13 +546,13 @@ class MonacoEditorDock(QDockWidget, IconReloadMixin):
             self.format_btn.setEnabled(True)
             return
 
-        @run_in_background(name="RuffFormat", owner=self)
         def run_ruff() -> str:
             res = subprocess.run(
                 [ruff_binary, "format", "-"],
                 input=content.encode("utf-8"),
                 capture_output=True,
                 check=True,
+                timeout=_RUFF_TIMEOUT_S,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
 
@@ -550,18 +561,24 @@ class MonacoEditorDock(QDockWidget, IconReloadMixin):
             raise Cancelled
 
         def on_formatted(formatted: str) -> None:
+            if not Shiboken.isValid(self) or self._closing or not Shiboken.isValid(self.editor.bridge):
+                return
             payload: ApplyFormatPayload = {"uri": tab_uri, "versionId": version_id, "text": formatted}
             self.editor.bridge.dispatch(PyToJsCommand.APPLY_FORMAT, payload)
             logger.debug("Formatted with Ruff")
 
         def on_error(e: BaseException) -> None:
+            if not Shiboken.isValid(self) or self._closing:
+                return
             if not isinstance(e, Cancelled):
                 self.api.notify(f"Error formatting code: {e}", "error", title="Editor", exc_info=e)
 
         def on_done(*_: Any) -> None:
-            self.format_btn.setEnabled(True)
+            if Shiboken.isValid(self):
+                self.format_btn.setEnabled(True)
 
-        run_ruff().then(on_formatted, on_error).add_loop_callback(on_done)
+        fut = self.loop.to_thread_scoped(self._scope, "RuffFormat", run_ruff)
+        fut.then(on_formatted, on_error).add_loop_callback(on_done)
 
     @Slot()
     def _on_new_clicked(self) -> None:
@@ -610,10 +627,12 @@ class MonacoEditorDock(QDockWidget, IconReloadMixin):
         )
         return reply == QMessageBox.StandardButton.Save
 
-    @run_in_background(name="SaveScript")
-    def _write_script(self, filepath: Path, content: str) -> Path:
-        atomic_write(filepath, content, newline="")
-        return filepath.resolve()
+    def _write_script(self, filepath: Path, content: str) -> UnifiedFuture[Path]:
+        def write() -> Path:
+            atomic_write(filepath, content, newline="")
+            return filepath.resolve()
+
+        return self.loop.to_thread_scoped(self._scope, "SaveScript", write)
 
     def _on_console_resized(self, width: int) -> None:
         GlobalConsoleHub.set_width(self.editor.bridge, width)
@@ -624,24 +643,41 @@ class MonacoEditorDock(QDockWidget, IconReloadMixin):
         self._send_editor_options()
         self.editor.bridge.dispatch(PyToJsCommand.SET_THEME, {"theme": self.settings.global_.options.theme})
 
-    @run_in_background(name="GenerateStubs")
     def _generate_stubs(self, force: bool = False) -> None:
-        stubs_dir = get_stubs_dir()
-        stub_file = stubs_dir / "vapoursynth" / "__init__.pyi"
+        def generate() -> None:
+            stubs_dir = get_stubs_dir()
+            stub_file = stubs_dir / "vapoursynth" / "__init__.pyi"
+            if not force and stub_file.exists():
+                return
 
-        if force or not stub_file.exists():
-            stubs_dir.mkdir(parents=True, exist_ok=True)
+            stub_file.parent.mkdir(parents=True, exist_ok=True)
+            tmp_file = stub_file.with_name(f".{stub_file.name}.{uuid4().hex[:8]}.tmp")
             try:
                 logger.debug("Generating VapourSynth stubs at %s...", stub_file)
                 with create_environment() as env, env.use():
                     from vsstubs import output_stubs
 
-                    output_stubs(input_file=None, output=stub_file)
+                    output_stubs(input_file=None, output=tmp_file)
+                os.replace(tmp_file, stub_file)
                 logger.debug("VapourSynth stubs generated successfully.")
-            except Exception as e:  # ruff: ignore[catch-exception-or-base-exception]
-                self.api.notify(f"Failed to generate VapourSynth stubs: {e}", "error", title="Editor", exc_info=True)
+            except BaseException:
+                with suppress(OSError):
+                    tmp_file.unlink()
+                raise
 
-        self.loop.from_thread(self._send_pyrefly_settings)
+        def on_error(exc: BaseException) -> None:
+            if Shiboken.isValid(self) and not self._closing and not isinstance(exc, Cancelled):
+                self.api.notify(f"Failed to generate VapourSynth stubs: {exc}", "error", title="Editor", exc_info=exc)
+
+        def on_done(_: Any) -> None:
+            if Shiboken.isValid(self) and not self._closing and Shiboken.isValid(self.editor.bridge):
+                self._send_pyrefly_settings()
+
+        (
+            self.loop.to_thread_scoped(None, "GenerateStubs", generate)
+            .catch(on_error, on_loop=True)
+            .add_loop_callback(on_done)
+        )
 
     def _send_pyrefly_settings(self) -> None:
         settings = self.settings.global_.pyrefly
@@ -783,7 +819,7 @@ class EditorWorkspace(
         self.setTabPosition(Qt.DockWidgetArea.TopDockWidgetArea, QTabWidget.TabPosition.North)
         self.setTabPosition(Qt.DockWidgetArea.BottomDockWidgetArea, QTabWidget.TabPosition.North)
 
-        self.code_dock = MonacoEditorDock(self, self.loop, self.api, self.settings)
+        self.code_dock = MonacoEditorDock(self, self.loop, self.api, self.settings, scope=self.ui_scope.child("editor"))
         self.code_dock.runClicked.connect(self._on_run_clicked)
         self.code_dock.mainFileChanged.connect(self._on_main_file_changed)
         self.code_dock.statusSavingScriptStarted.connect(self.statusLoadingStarted.emit)
@@ -819,7 +855,7 @@ class EditorWorkspace(
         super().showEvent(event)
         if not self._initial_docks_resized:
             self._initial_docks_resized = True
-            QTimer.singleShot(0, self._apply_default_dock_sizes)
+            QTimer.singleShot(0, self, self._apply_default_dock_sizes)
 
     @override
     def on_teardown_started(self) -> None:
@@ -909,12 +945,13 @@ class EditorWorkspace(
 
     @override
     def loader(self) -> None:
+        content = self.content
         # Register source with linecache so traceback can display source lines for virtual files
-        linecache.cache[self.content.filename] = (
-            len(self.content.code),
+        linecache.cache[content.filename] = (
+            len(content.code),
             None,
-            self.content.splitlines(keepends=True),
-            self.content.filename,
+            content.splitlines(keepends=True),
+            content.filename,
         )
 
         with GlobalConsoleHub.bind_execution(self.code_dock.editor.bridge):
@@ -928,6 +965,7 @@ class EditorWorkspace(
 
     @override
     def reload_content(self, code: str | None = None) -> UnifiedFuture[LoadResult]:
+        assert_main_thread("EditorWorkspace.reload_content")
         self._save_current_dock_sizes()
         code = fallback(code, self.code_dock.editor.bridge.main_content)
 
@@ -950,7 +988,7 @@ class EditorWorkspace(
         self.stack.setCurrentWidget(self.loaded_page)
         if not self._initial_docks_resized:
             self._initial_docks_resized = True
-            QTimer.singleShot(0, self._restore_dock_sizes)
+            QTimer.singleShot(0, self, self._restore_dock_sizes)
 
     @override
     def set_error_page(self) -> None:
@@ -959,9 +997,11 @@ class EditorWorkspace(
         self.stack.setCurrentWidget(self.loaded_page)
         if not self._initial_docks_resized:
             self._initial_docks_resized = True
-            QTimer.singleShot(0, self._restore_dock_sizes)
+            QTimer.singleShot(0, self, self._restore_dock_sizes)
 
     def _apply_default_dock_sizes(self) -> None:
+        if not Shiboken.isValid(self) or not Shiboken.isValid(self.code_dock) or not Shiboken.isValid(self.stack_dock):
+            return
         if (w := self.width()) > 0:
             code_w = max(1, w // 3)
             stack_w = max(1, w - code_w)
@@ -976,6 +1016,8 @@ class EditorWorkspace(
                 self._saved_dock_sizes = (cw, sw)
 
     def _restore_dock_sizes(self) -> None:
+        if not Shiboken.isValid(self) or not Shiboken.isValid(self.code_dock) or not Shiboken.isValid(self.stack_dock):
+            return
         if state := self.settings.local_.dock_state:
             res = self.restoreState(state)
             if not res:
@@ -1028,8 +1070,12 @@ class EditorWorkspace(
         self._save_current_dock_sizes()
         self.code_dock.run_btn.setDisabled(True)
 
+        def on_done(*_: Any) -> None:
+            if Shiboken.isValid(self) and Shiboken.isValid(self.code_dock):
+                self.code_dock.run_btn.setEnabled(True)
+
         f = self.reload_content(code=self.code_dock.editor.bridge.main_content)
-        f.add_loop_callback(lambda _: self.code_dock.run_btn.setEnabled(True))
+        f.add_loop_callback(on_done)
 
     @Slot()
     def _focus_code_dock(self) -> None:
@@ -1045,5 +1091,8 @@ class EditorWorkspace(
 
     @Slot(str)
     def _on_about_to_save_local(self, filepath: str) -> None:
-        if self.current_file_path:
+        if (
+            (current := self.current_file_path) is not None  # no fmt
+            and Path(filepath) == SettingsManager.local_settings_path(current)
+        ):
             self.settings.local_.dock_state = bytes(self.saveState().data())
