@@ -1,13 +1,13 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from logging import getLogger
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QLocale, QObject, QTimer, Signal, Slot
-from vsengine import ManagedEnvironment, UnifiedFuture
+from vsengine import UnifiedFuture
 
-from ...vsenv import run_in_loop
+from ...vsenv import TaskLane, TaskScope, assert_main_thread
 from ..cache.exceptions import RenderCacheError
 from ..cache.job import ACTIVE_STATES, JobState, RenderJob
 from ..cache.session import get_session
@@ -35,15 +35,16 @@ class RenderCacheController(QObject):
     def __init__(
         self,
         loop: QtEventLoop,
-        get_env: Callable[[], ManagedEnvironment],
         outputs_manager: OutputsManager,
         parent: QObject | None = None,
+        *,
+        scope: TaskScope | None = None,
     ) -> None:
         super().__init__(parent)
 
         self._loop = loop
-        self._get_env = get_env
         self._outputs_manager = outputs_manager
+        self._scope = scope or TaskScope("render_cache")
 
         self._ranges = dict[int, CacheRange]()  # Keyed by `vs_index`
         self._jobs = dict[int, RenderJob]()
@@ -195,6 +196,7 @@ class RenderCacheController(QObject):
 
     @Slot()
     def toggle_render(self) -> None:
+        assert_main_thread("RenderCacheController.toggle_render")
         if (voutput := self._current_cacheable) is None:
             return
 
@@ -213,15 +215,17 @@ class RenderCacheController(QObject):
 
     @Slot()
     def clear(self) -> None:
+        assert_main_thread("RenderCacheController.clear")
         if (voutput := self._outputs_manager.current_voutput) is None:
             return
 
         self._retire(voutput.vs_index)
         self._ranges.pop(voutput.vs_index, None)
 
-        # Detaching stops the reads at once. The next render creates a new store.
+        # Detaching stops reads at once, while closing waits for any retired writer to finish.
         if voutput.cache is not None and (store := voutput.cache.detach_store()) is not None:
-            self._loop.to_thread_named("RenderCacheClear", store.close)
+            store_jobs = [job for job in self._retired if job.store is store]
+            self._close_stores_after_jobs(store_jobs, [store])
 
         self._emit_changed()
 
@@ -239,6 +243,7 @@ class RenderCacheController(QObject):
 
     def on_outputs_ready(self, *, is_reload: bool) -> None:
         """Fit the ranges to the new outputs, and restart the renders after a reload when the settings ask for it."""
+        assert_main_thread("RenderCacheController.on_outputs_ready")
         voutputs = {voutput.vs_index: voutput for voutput in self._outputs_manager.voutputs}
 
         for vs_index, r in list(self._ranges.items()):
@@ -257,9 +262,9 @@ class RenderCacheController(QObject):
 
         self._emit_changed()
 
-    @run_in_loop(return_future=False)
     def release(self) -> UnifiedFuture[None]:
         """Cancel every render, and stop reading from the stores. They are deleted in the background."""
+        assert_main_thread("RenderCacheController.release")
         self._timer.stop()
 
         jobs = [*self._jobs.values(), *self._retired]
@@ -276,21 +281,8 @@ class RenderCacheController(QObject):
             if voutput.cache is not None and (store := voutput.cache.detach_store()) is not None
         ]
 
-        if stores:
-            self._loop.to_thread_named("RenderCacheCleanup", _close_stores, stores)
-
         self._emit_changed()
-
-        if not jobs:
-            return UnifiedFuture.resolve(None)
-
-        def wait_for_jobs() -> None:
-            timeout = self.RELEASE_TIMEOUT
-            for job in jobs:
-                if not job.wait(timeout):
-                    logger.warning("A frame of a cancelled render cache job is still in flight after %.0f s", timeout)
-
-        return self._loop.to_thread_named("RenderCacheRelease", wait_for_jobs)
+        return self._close_stores_after_jobs(jobs, stores)
 
     @property
     def _current_store(self) -> DiskFrameStore | None:
@@ -314,6 +306,31 @@ class RenderCacheController(QObject):
     def _update_waiting(self) -> None:
         for vs_index, job in self._jobs.items():
             job.set_waiting(self._should_wait(vs_index))
+
+    def _close_stores_after_jobs(
+        self,
+        jobs: list[RenderJob],
+        stores: list[DiskFrameStore],
+    ) -> UnifiedFuture[None]:
+        if not jobs:
+            if stores:
+                self._loop.to_thread_in_lane(TaskLane.CLEANUP, None, "RenderCacheCleanup", _close_stores, stores)
+            return UnifiedFuture.resolve(None)
+
+        def wait_for_jobs() -> None:
+            timeout = self.RELEASE_TIMEOUT
+            for job in jobs:
+                if not job.wait(timeout):
+                    logger.warning("A frame of a cancelled render cache job is still in flight after %.0f s", timeout)
+
+        fut = self._loop.to_thread_in_lane(TaskLane.WAITER, self._scope, "RenderCacheRelease", wait_for_jobs)
+        if stores:
+            fut.add_done_callback(
+                lambda _: self._loop.to_thread_in_lane(
+                    TaskLane.CLEANUP, None, "RenderCacheCleanup", _close_stores, stores
+                )
+            )
+        return fut
 
     def _retire(self, vs_index: int) -> None:
         if (job := self._jobs.pop(vs_index, None)) is not None:
@@ -369,7 +386,7 @@ class RenderCacheController(QObject):
         # The job it replaces can still have frames in flight, even after it failed.
         self._retire(vs_index)
 
-        job = RenderJob(cache, store, self._get_env().use, frames, self.concurrency)
+        job = RenderJob(cache, store, frames, self.concurrency)
 
         if paused:
             job.pause()

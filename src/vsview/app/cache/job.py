@@ -3,9 +3,8 @@ from __future__ import annotations
 import threading
 import time
 from collections import deque
-from collections.abc import Callable
 from concurrent.futures import Future
-from contextlib import AbstractContextManager
+from contextlib import suppress
 from enum import Enum, auto
 from logging import getLogger
 from typing import NamedTuple
@@ -13,7 +12,6 @@ from typing import NamedTuple
 import vapoursynth as vs
 from jetpytools import clamp
 
-from .exceptions import RenderCacheError
 from .node import OutputCache
 from .storage import DiskFrameStore
 
@@ -52,17 +50,9 @@ class RenderJob:
     MIN_CONCURRENCY = 1
     MAX_CONCURRENCY = 16
 
-    def __init__(
-        self,
-        cache: OutputCache,
-        store: DiskFrameStore,
-        vs_context: Callable[[], AbstractContextManager[None, bool | None]],
-        frames: range,
-        concurrency: int,
-    ) -> None:
+    def __init__(self, cache: OutputCache, store: DiskFrameStore, frames: range, concurrency: int) -> None:
         self.cache = cache
         self.store = store
-        self.vs_context = vs_context
         self.frames = frames
         self.concurrency = clamp(concurrency, RenderJob.MIN_CONCURRENCY, RenderJob.MAX_CONCURRENCY)
 
@@ -93,7 +83,9 @@ class RenderJob:
     def start(self) -> None:
         with self._lock:
             self._started = True
-            self._refill()
+            batch = self._reserve_refill_locked()
+
+        self._issue_reserved(batch)
 
     def pause(self) -> None:
         with self._lock:
@@ -103,19 +95,25 @@ class RenderJob:
         with self._lock:
             self._user_paused = False
             self._write_times.clear()
-            self._refill()
+            batch = self._reserve_refill_locked()
+
+        self._issue_reserved(batch)
 
     def set_concurrency(self, concurrency: int) -> None:
         with self._lock:
-            self.concurrency = max(1, concurrency)
-            self._refill()
+            self.concurrency = clamp(concurrency, RenderJob.MIN_CONCURRENCY, RenderJob.MAX_CONCURRENCY)
+            batch = self._reserve_refill_locked()
+
+        self._issue_reserved(batch)
 
     def set_waiting(self, waiting: bool) -> None:
         """Pause or resume the job automatically. This never ends a pause by the user."""
         with self._lock:
             self._waiting = waiting
             self._write_times.clear()
-            self._refill()
+            batch = self._reserve_refill_locked()
+
+        self._issue_reserved(batch)
 
     def cancel(self, timeout: float = 10.0) -> bool:
         """
@@ -151,7 +149,7 @@ class RenderJob:
             return JobState.WAITING
         return JobState.RUNNING
 
-    def _refill(self) -> None:
+    def _reserve_refill_locked(self) -> list[int]:
         if (
             not self._started
             or self._user_paused
@@ -160,54 +158,94 @@ class RenderJob:
             or self._error is not None
             or self._exhausted
         ):
-            return
+            if self._in_flight == 0:
+                self._idle.notify_all()
+            return []
 
+        batch = list[int]()
         while self._in_flight < self.concurrency:
             if (n := next((n for n in self._frames if n not in self.store), None)) is None:
                 self._exhausted = True
-                self._idle.notify_all()
                 break
-
-            try:
-                with self.vs_context():
-                    request = FrameRequest(n, self.cache.source.get_frame_async(n))
-            except Exception as e:  # ruff: ignore[catch-exception-or-base-exception]
-                self._fail(n, e)
-                break
-
-            self._requests.append(request)
+            batch.append(n)
             self._in_flight += 1
 
-        if self._requests and self._writer is None:
-            self._writer = threading.Thread(target=self._write_loop, name="RenderCacheWriter", daemon=True)
-            self._writer.start()
+        if not batch and self._in_flight == 0:
+            self._idle.notify_all()
+
+        return batch
+
+    def _issue_reserved(self, batch: list[int]) -> None:
+        if not batch:
+            return
+
+        issued = list[FrameRequest]()
+        failed_at: tuple[int, Exception] | None = None
+
+        for n in batch:
+            try:
+                issued.append(FrameRequest(n, self.cache.source.get_frame_async(n)))
+            except Exception as e:  # ruff: ignore[catch-exception-or-base-exception]
+                failed_at = (n, e)
+                break
+
+        with self._lock:
+            unissued = len(batch) - len(issued)
+            if unissued:
+                self._in_flight -= unissued
+            if failed_at is not None:
+                self._fail(*failed_at)
+            if issued:
+                self._requests.extend(issued)
+                if self._writer is None:
+                    self._writer = threading.Thread(target=self._write_loop, name="RenderCacheWriter", daemon=True)
+                    self._writer.start()
+            if self._in_flight == 0:
+                self._idle.notify_all()
 
     def _write_loop(self) -> None:
-        while True:
-            with self._lock:
-                if not self._requests:
-                    self._writer = None
-                    return
-                request = self._requests.popleft()
+        try:
+            while True:
+                with self._lock:
+                    if not self._requests:
+                        self._writer = None
+                        return
+                    request = self._requests.popleft()
 
-            error: Exception | None = None
-            try:
-                with request.frame.result() as frame:
-                    with self._lock:
-                        cancelled = self._cancelled
-                    if not cancelled:
-                        self.store.write(request.n, frame)
+                error: Exception | None = None
+                try:
+                    with request.frame.result() as frame:
                         with self._lock:
-                            self._write_times.append(time.perf_counter())
-            except (vs.Error, ValueError, RenderCacheError) as e:
-                error = e
+                            skip_write = self._cancelled or self._error is not None
+                        if not skip_write:
+                            self.store.write(request.n, frame)
+                            with self._lock:
+                                self._write_times.append(time.perf_counter())
+                except Exception as e:  # ruff: ignore[catch-exception-or-base-exception]
+                    error = e
 
+                with self._lock:
+                    self._in_flight -= 1
+                    if error is not None:
+                        self._fail(request.n, error)
+                    batch = self._reserve_refill_locked()
+
+                self._issue_reserved(batch)
+        finally:
+            remaining = list[FrameRequest]()
             with self._lock:
-                self._in_flight -= 1
-                if error is not None:
-                    self._fail(request.n, error)
-                self._refill()
-                self._idle.notify_all()
+                if self._writer is threading.current_thread():
+                    self._writer = None
+                    if self._requests:
+                        remaining = list(self._requests)
+                        self._requests.clear()
+                        self._in_flight = max(0, self._in_flight - len(remaining))
+                    if self._in_flight == 0:
+                        self._idle.notify_all()
+
+            for req in remaining:
+                with suppress(BaseException):
+                    req.frame.result().close()
 
     def _fail(self, n: int, error: BaseException) -> None:
         if self._error is not None or self._cancelled:

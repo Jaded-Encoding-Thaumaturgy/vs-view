@@ -113,7 +113,7 @@ def _job(
 ) -> RenderJob:
     with env.use():
         cache = OutputCache(clip)
-    job = RenderJob(cache, cache.ensure_store(session), env.use, frames, concurrency=concurrency)
+    job = RenderJob(cache, cache.ensure_store(session), frames, concurrency=concurrency)
     jobs.append(job)
     return job
 
@@ -163,7 +163,7 @@ def test_job_keeps_at_most_concurrency_frames_in_flight(
         cache = OutputCache(gated.clip)
     gated.open_all()
     store = _GatedStore(session, cache.source)
-    job = RenderJob(cache, store, env.use, range(6), concurrency=2)
+    job = RenderJob(cache, store, range(6), concurrency=2)
     jobs.append(job)
 
     job.start()
@@ -186,7 +186,7 @@ def test_raising_concurrency_requests_more_frames_at_once(
         cache = OutputCache(gated.clip)
     gated.open_all()
     store = _GatedStore(session, cache.source)
-    job = RenderJob(cache, store, env.use, range(6), concurrency=1)
+    job = RenderJob(cache, store, range(6), concurrency=1)
     jobs.append(job)
 
     job.start()
@@ -300,7 +300,7 @@ def test_quota_stops_the_job(
     frame_size = probe.used_bytes
     probe.close()
     session = CacheSession(tmp_path / "cache", quota_bytes=frame_size * 2 + frame_size // 2)
-    job = RenderJob(cache, cache.ensure_store(session), env.use, range(5), concurrency=1)
+    job = RenderJob(cache, cache.ensure_store(session), range(5), concurrency=1)
     jobs.append(job)
 
     job.start()
@@ -310,3 +310,36 @@ def test_quota_stops_the_job(
     assert job.progress.failed_frame == 2
     assert job.store.frames() == [0, 1]
     session.close()
+
+
+class _FailingWriteStore(DiskFrameStore):
+    def __init__(self, session: CacheSession, clip: vs.VideoNode, fail_frame: int) -> None:
+        path = session.path / "failing"
+        path.mkdir()
+        super().__init__(session, path, clip)
+        self._fail_frame = fail_frame
+
+    @override
+    def write(self, n: int, frame: vs.VideoFrame) -> None:
+        if n == self._fail_frame:
+            raise OSError("disk full")
+        super().write(n, frame)
+
+
+def test_os_error_during_write_fails_job_without_hanging(
+    jobs: list[RenderJob], env: ManagedEnvironment, session: CacheSession, source: vs.VideoNode
+) -> None:
+    with env.use():
+        cache = OutputCache(source)
+    store = _FailingWriteStore(session, cache.source, fail_frame=1)
+    job = RenderJob(cache, store, range(4), concurrency=2)
+    jobs.append(job)
+
+    job.start()
+    assert job.wait(TIMEOUT)
+
+    progress = job.progress
+    assert progress.state is JobState.FAILED
+    assert progress.failed_frame == 1
+    assert progress.error is not None
+    assert "disk full" in progress.error

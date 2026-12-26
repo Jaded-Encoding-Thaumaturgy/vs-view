@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
@@ -353,3 +354,67 @@ def test_zone_to_cache_sets_the_cache_range_to_the_zone(
     r = ws.render_cache.current_range()
     assert r is not None
     assert (r.start, r.end) == expected
+
+
+def _gated_clip_script(
+    length: int = 10,
+    *,
+    frame_started: threading.Event,
+    release_gate: threading.Event,
+) -> None:
+    import vapoursynth as vs
+
+    clip = vs.core.std.BlankClip(length=length, width=64, height=64, format=vs.RGB24, fpsnum=24, fpsden=1)
+    clip = vs.core.std.SetFrameProps(
+        clip, _Matrix=vs.MATRIX_RGB, _Primaries=vs.PRIMARIES_BT709, _Transfer=vs.TRANSFER_BT709
+    )
+
+    def eval_frame(n: int, f: vs.VideoFrame) -> vs.VideoFrame:
+        if n > 0:
+            frame_started.set()
+            release_gate.wait(5.0)
+        return f
+
+    clip = clip.std.ModifyFrame(clip, eval_frame)
+    clip.set_output(0)
+
+
+@pytest.mark.parametrize("action", ["clear", "release"])
+def test_clear_and_release_wait_for_active_job_before_closing_store(
+    qtbot: QtBot,
+    tmp_path: Path,
+    new_workspace: Callable[[], PythonScriptWorkspace],
+    action: str,
+) -> None:
+    frame_started = threading.Event()
+    release_gate = threading.Event()
+    script_file = tmp_path / "gated.vpy"
+    script_file.write_text(script_source(_gated_clip_script, length=10), encoding="utf-8")
+
+    ws = new_workspace()
+    ws.vsargs = {"frame_started": frame_started, "release_gate": release_gate}
+    _load(qtbot, ws, script_file)
+
+    ws.render_cache.set_start(1)
+    ws.render_cache.set_end(3)
+    ws.render_cache.toggle_render()
+    qtbot.waitUntil(frame_started.is_set, timeout=TIMEOUT_MS)
+
+    store = _store(ws)
+    assert store is not None
+
+    if action == "clear":
+        ws.render_cache.clear()
+        release_fut = None
+    else:
+        release_fut = ws.render_cache.release()
+
+    qtbot.wait(50)
+    still_exists_while_in_flight = store.path.exists()
+
+    release_gate.set()
+    if release_fut is not None:
+        qtbot.waitUntil(release_fut.done, timeout=TIMEOUT_MS)
+    qtbot.waitUntil(lambda: not store.path.exists(), timeout=TIMEOUT_MS)
+
+    assert still_exists_while_in_flight is True

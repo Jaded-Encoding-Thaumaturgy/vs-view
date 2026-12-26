@@ -258,7 +258,7 @@ class LoaderWorkspace[T](BaseWorkspace):
             lambda index: setattr(self.outputs_manager, "current_audio_index", index)
         )
 
-        self.render_cache = RenderCacheController(self.loop, lambda: self.env, self.outputs_manager, parent=self)
+        self.render_cache = RenderCacheController(self.loop, self.outputs_manager, parent=self)
         self.render_cache.changed.connect(self._on_render_cache_changed)
         self.render_cache.notificationRequested.connect(self.notificationRequested)
 
