@@ -1,8 +1,10 @@
 from .loop import (
     QtEventLoop,
     TaskLane,
+    TaskScope,
     assert_main_thread,
     assert_not_main_thread,
+    current_task_scope,
     from_thread,
     is_main_thread,
     run_in_background,
@@ -25,10 +27,12 @@ from .policy import (
 __all__ = [
     "QtEventLoop",
     "TaskLane",
+    "TaskScope",
     "assert_main_thread",
     "assert_not_main_thread",
     "clear_environment",
     "create_environment",
+    "current_task_scope",
     "from_thread",
     "get_policy",
     "is_main_thread",

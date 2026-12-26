@@ -14,7 +14,7 @@ from shiboken6 import Shiboken
 from vsengine.futures import UnifiedFuture
 from vsengine.loops import Cancelled, set_loop
 
-from vsview.vsenv.loop import QtEventLoop, TaskLane, run_in_background, run_in_loop
+from vsview.vsenv.loop import QtEventLoop, TaskLane, TaskScope, current_task_scope, run_in_background, run_in_loop
 
 pytestmark = [pytest.mark.integration, pytest.mark.qt, pytest.mark.vpy("no-core")]
 
@@ -603,3 +603,82 @@ def test_to_thread_leaves_no_stale_qrunnable_shiboken_wrappers(qt_loop: QtEventL
     after = sum(isinstance(w, QRunnable) for w in Shiboken.getAllValidWrappers())
 
     assert after == before
+
+
+def test_task_scope_hierarchy_matching_and_isolation(qt_loop: QtEventLoop) -> None:
+    root = TaskScope("workspace")
+    env_scope = root.child("env")
+    cache_scope = env_scope.child("render_cache")
+    ui_scope = root.child("ui")
+    other = TaskScope("other")
+
+    started = threading.Event()
+    release = threading.Event()
+
+    def hold() -> None:
+        started.set()
+        release.wait(5.0)
+
+    fut = qt_loop.to_thread_scoped(cache_scope, "CacheTask", hold)
+    try:
+        assert started.wait(2.0)
+        assert [t.name for t in root.pending_tasks()] == ["CacheTask"]
+        assert [t.name for t in env_scope.pending_tasks()] == ["CacheTask"]
+        assert [t.name for t in cache_scope.pending_tasks()] == ["CacheTask"]
+        assert ui_scope.pending_tasks() == []
+        assert other.pending_tasks() == []
+        assert qt_loop.pending_tasks(owner=object()) == []
+    finally:
+        release.set()
+
+    assert root.wait(timeout_ms=2000) == 0
+    assert fut.done()
+
+
+def test_task_scope_contextvar_propagation_and_opt_out(qt_loop: QtEventLoop) -> None:
+    root = TaskScope("workspace")
+    child = root.child("env")
+    nested_started = threading.Event()
+    nested_release = threading.Event()
+    observed = list[TaskScope | None]()
+
+    @run_in_background(name="NestedBg")
+    def nested_bg() -> TaskScope | None:
+        nested_started.set()
+        nested_release.wait(5.0)
+        return current_task_scope()
+
+    @run_in_background(name="OptOutBg", owner=None)
+    def opt_out_bg() -> TaskScope | None:
+        return current_task_scope()
+
+    def outer() -> tuple[UnifiedFuture[TaskScope | None], TaskScope | None, TaskScope | None]:
+        observed.append(current_task_scope())
+        nested_fut = nested_bg()
+        opted_out_scope = opt_out_bg().result(timeout=2.0)
+        named_scope = qt_loop.to_thread_named("NamedInherited", current_task_scope).result(timeout=2.0)
+        return nested_fut, opted_out_scope, named_scope
+
+    outer_fut = qt_loop.to_thread_scoped(child, "OuterTask", outer)
+    nested_fut, opted_out_scope, named_scope = outer_fut.result(timeout=2.0)
+    try:
+        assert nested_started.wait(2.0)
+        assert [t.name for t in root.pending_tasks()] == ["NestedBg"]
+        assert [t.name for t in child.pending_tasks()] == ["NestedBg"]
+    finally:
+        nested_release.set()
+
+    assert nested_fut.result(timeout=2.0) is child
+    assert observed == [child]
+    assert opted_out_scope is None
+    assert named_scope is child
+
+
+def test_task_scope_activate_context_manager(qt_loop: QtEventLoop) -> None:
+    scope = TaskScope("ambient")
+    assert current_task_scope() is None
+    with scope.activate():
+        assert current_task_scope() is scope
+        inherited = qt_loop.to_thread_named("AmbientTask", current_task_scope).result(timeout=2.0)
+    assert inherited is scope
+    assert current_task_scope() is None

@@ -12,6 +12,7 @@ from enum import Enum
 from functools import wraps
 from inspect import iscoroutinefunction
 from logging import DEBUG, getLogger
+from types import NoneType
 from typing import Any, Literal, NamedTuple, Protocol, overload, override
 
 import vsengine
@@ -25,7 +26,8 @@ type _CoroutineFunc[**P, R] = Callable[P, Coroutine[Any, Any, R]]
 type _Func[**P, R] = Callable[P, R]
 
 _logger = getLogger(__name__)
-_current_task_future = ContextVar[UnifiedFuture[Any] | None]("_current_task_future", default=None)
+_current_task_future: ContextVar[UnifiedFuture[Any] | None] = ContextVar("_current_task_future", default=None)
+_current_task_scope: ContextVar[TaskScope | None] = ContextVar("_current_task_scope", default=None)
 
 
 class TaskLane(Enum):
@@ -34,6 +36,87 @@ class TaskLane(Enum):
     DEFAULT = "default"
     CLEANUP = "cleanup"
     WAITER = "waiter"
+
+
+class TaskScope:
+    """Hierarchical, thread-safe ownership token for background tasks."""
+
+    __slots__ = ("_name", "_parent")
+
+    def __init__(self, name: str = "", *, parent: TaskScope | None = None) -> None:
+        self._name = name
+        self._parent = parent
+
+    def __contains__(self, other: object) -> bool:
+        return self.contains(other) if isinstance(other, (TaskScope, NoneType)) else False
+
+    def __repr__(self) -> str:
+        parts = list[str]()
+        curr: TaskScope | None = self
+        while curr is not None:
+            if curr._name:
+                parts.append(curr._name)
+            curr = curr._parent
+        label = "/".join(reversed(parts)) if parts else hex(id(self))
+        return f"TaskScope({label!r})"
+
+    @property
+    def name(self) -> str:
+        return self._name
+
+    @property
+    def parent(self) -> TaskScope | None:
+        return self._parent
+
+    def child(self, name: str = "") -> TaskScope:
+        """Create a child scope whose tasks are included when querying or waiting on this scope."""
+        return TaskScope(name, parent=self)
+
+    def contains(self, other: TaskScope | None) -> bool:
+        """Return True if `other` is this scope or a descendant of it."""
+        curr = other
+        while curr is not None:
+            if curr is self:
+                return True
+            curr = curr._parent
+        return False
+
+    @contextmanager
+    def activate(self) -> Generator[None]:
+        """Bind this scope as the ambient task scope for the current execution context."""
+        token = _current_task_scope.set(self)
+        try:
+            yield
+        finally:
+            _current_task_scope.reset(token)
+
+    def to_thread[**P, R](self, name: str, func: Callable[P, R], *args: P.args, **kwargs: P.kwargs) -> UnifiedFuture[R]:
+        """Run `func` in the default pool under this scope (preserving any active VS environment)."""
+        return to_thread_scoped(self, name, func, *args, **kwargs)
+
+    def to_thread_in_lane[**P, R](
+        self,
+        lane: TaskLane,
+        name: str,
+        func: Callable[P, R],
+        *args: P.args,
+        **kwargs: P.kwargs,
+    ) -> UnifiedFuture[R]:
+        """Run `func` in the given `TaskLane` under this scope (preserving any active VS environment)."""
+        return to_thread_in_lane(lane, self, name, func, *args, **kwargs)
+
+    def pending_tasks(self, *, names: Sequence[str] | None = None) -> list[TaskInfo]:
+        """Return running tasks belonging to this scope or any descendant scope."""
+        return get_qt_loop().pending_tasks(owner=self, names=names)
+
+    def wait(self, timeout_ms: int = 500, *, names: Sequence[str] | None = None) -> int:
+        """Wait for tasks belonging to this scope or any descendant scope to finish."""
+        return get_qt_loop().wait_for_threads(timeout_ms, owner=self, names=names)
+
+
+def current_task_scope() -> TaskScope | None:
+    """Return the ambient `TaskScope` for the current execution context, if any."""
+    return _current_task_scope.get()
 
 
 class TaskInfo(NamedTuple):
@@ -142,7 +225,7 @@ class QtEventLoop(QObject, EventLoop):
         **kwargs: P.kwargs,
     ) -> UnifiedFuture[R]:
         """Run func in Qt's global thread pool with a custom thread name."""
-        return self.to_thread_scoped(None, name, func, *args, **kwargs)
+        return self.to_thread_scoped(_current_task_scope.get(), name, func, *args, **kwargs)
 
     def to_thread_scoped[**P, R](
         self,
@@ -186,6 +269,10 @@ class QtEventLoop(QObject, EventLoop):
 
                 def fn_wrapped() -> R:
                     _current_task_future.set(fut)
+                    if isinstance(owner, TaskScope):
+                        _current_task_scope.set(owner)
+                    elif owner is None:
+                        _current_task_scope.set(None)
                     return func(*args, **kwargs)
 
                 try:
@@ -366,13 +453,19 @@ class QtEventLoop(QObject, EventLoop):
         names: Sequence[str] | None,
         exclude: UnifiedFuture[Any] | None,
     ) -> list[UnifiedFuture[Any]]:
+
+        def matches_owner(task_owner: object, query_owner: object) -> bool:
+            if query_owner is None:
+                return True
+            if isinstance(query_owner, TaskScope):
+                return isinstance(task_owner, TaskScope) and task_owner in query_owner
+            return task_owner is query_owner
+
         with self._tasks_lock:
             return [
                 fut
                 for fut, info in self._tracked_tasks.items()
-                if fut is not exclude
-                and (owner is None or info.owner is owner)
-                and (names is None or info.name in names)
+                if fut is not exclude and matches_owner(info.owner, owner) and (names is None or info.name in names)
             ]
 
 
@@ -434,9 +527,9 @@ def to_thread_named[**P, R](name: str, func: Callable[P, R], *args: P.args, **kw
     """
     Run func in Qt's global thread pool with a custom thread name.
 
-    This preserves the currently running VapourSynth environment (if any).
+    Inherits the ambient `TaskScope` (if any) and preserves the currently running VapourSynth environment (if any).
     """
-    return to_thread_scoped(None, name, func, *args, **kwargs)
+    return to_thread_scoped(_current_task_scope.get(), name, func, *args, **kwargs)
 
 
 def to_thread_scoped[**P, R](
@@ -597,13 +690,13 @@ def run_in_background[**P, R](func: _CoroutineFunc[P, R]) -> Callable[P, Unified
 def run_in_background[**P, R](func: _Func[P, R]) -> Callable[P, UnifiedFuture[R]]: ...
 @overload
 def run_in_background(
-    *, name: str | None = None, owner: object | None = None, lane: TaskLane = TaskLane.DEFAULT
+    *, name: str | None = None, owner: object = MISSING, lane: TaskLane = TaskLane.DEFAULT
 ) -> _DecoratorFuture: ...
 def run_in_background(
     func: Any = None,
     *,
     name: str | None = None,
-    owner: object | None = None,
+    owner: object = MISSING,
     lane: TaskLane = TaskLane.DEFAULT,
 ) -> Any:
     """
@@ -613,7 +706,8 @@ def run_in_background(
     Args:
         func: The function to wrap (when used as `@run_in_background` without parens)
         name: Optional thread name for logging (when used as `@run_in_background(name="...")`)
-        owner: Optional owner object (e.g. workspace) for scoped wait operations.
+        owner: Optional `TaskScope` or owner object for scoped wait operations. Pass `None` to opt out of
+            ambient `TaskScope` inheritance.
         lane: Thread-pool lane (`TaskLane.DEFAULT`, `TaskLane.CLEANUP`, or `TaskLane.WAITER`).
 
     Returns:
@@ -636,7 +730,12 @@ def run_in_background(
             loop = get_qt_loop()
 
             func_name = name or fn.__name__
-            task_owner = owner if owner is not None else _detect_owner(args[0]) if args else None
+            if owner is not MISSING:
+                task_owner = owner
+            elif (ambient := _current_task_scope.get()) is not None:
+                task_owner = ambient
+            else:
+                task_owner = _detect_owner(args[0]) if args else None
 
             return (
                 loop.to_thread_in_lane(lane, task_owner, func_name, asyncio.run, fn(*args, **kwargs))
@@ -659,13 +758,19 @@ def _get_asyncio_running_loop() -> asyncio.AbstractEventLoop | None:
 def _detect_owner(obj: Any) -> object:
     from ..app.workspace import BaseWorkspace
 
-    if hasattr(obj, "workspace") and isinstance(obj.workspace, BaseWorkspace):
-        return obj.workspace
+    def workspace_owner(wk: Any) -> object:
+        return scope if isinstance(scope := getattr(wk, "task_scope", None), TaskScope) else wk
 
-    if isinstance(obj, QObject):
+    if isinstance(obj, TaskScope):
+        return obj
+
+    if hasattr(obj, "workspace") and isinstance(obj.workspace, BaseWorkspace):
+        return workspace_owner(obj.workspace)
+
+    if isinstance(obj, QObject) and is_main_thread():
         p: QObject | None = obj
         while p is not None:
             if isinstance(p, BaseWorkspace):
-                return p
+                return workspace_owner(p)
             p = p.parent()
     return obj

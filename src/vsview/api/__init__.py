@@ -70,8 +70,10 @@ from ..logging import get_console_level, setup_web_logger
 from ..types import Frame, PathLike, Time, is_callable
 from ..vsenv import (
     TaskLane,
+    TaskScope,
     assert_main_thread,
     assert_not_main_thread,
+    current_task_scope,
     from_thread,
     is_main_thread,
     run_in_background,
@@ -170,6 +172,7 @@ __all__ = [
     "SegmentedControl",
     "Spin",
     "TaskLane",
+    "TaskScope",
     "Time",
     "TimeEdit",
     "TimelineProxy",
@@ -185,6 +188,7 @@ __all__ = [
     "assert_not_main_thread",
     "cache_clip",
     "catch_output",
+    "current_task_scope",
     "docs_url",
     "format_whats_this",
     "from_thread",
