@@ -19,7 +19,7 @@ from rich.logging import RichHandler
 from rich.text import Text
 from shiboken6 import Shiboken
 
-from vsview.api import QObjectSet, get_console_level, is_main_thread
+from vsview.api import QObjectSet, get_console_level, is_main_thread, stop_and_delete_timer
 from vsview.app.utils import connect_destroyed, disconnect_destroyed
 
 from .web import ConsoleAppendPayload, MonacoBridge, PyToJsCommand
@@ -210,9 +210,7 @@ class GlobalConsoleHub(Singleton):
     def _stop_flush_timer(self) -> None:
         if (timer := self._flush_timer) is not None:
             self._flush_timer = None
-            if Shiboken.isValid(timer):
-                timer.stop()
-                timer.deleteLater()
+            stop_and_delete_timer(timer)
         with suppress(Empty):
             while True:
                 self._pending_chunks.get_nowait()

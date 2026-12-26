@@ -29,23 +29,16 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 from shiboken6 import Shiboken
-from vsengine import UnifiedFuture
 from vsengine.loops import Cancelled
 
-from vsview.api import (
-    ActionDefinition,
-    IconName,
-    IconReloadMixin,
-    PluginAPI,
-    PluginSettings,
-)
+from vsview.api import ActionDefinition, IconName, IconReloadMixin, PluginAPI, PluginSettings, QtFuture, to_thread_named
 from vsview.api.workspace import PluginWorkspace
 from vsview.app.plugins.manager import PluginManager
 from vsview.app.settings import SettingsManager
 from vsview.app.utils import atomic_write
 from vsview.app.workspace import BaseGenericFileWorkspace, LoadResult, Phase, VSEngineWorkspace, get_default_script
 from vsview.env import getenv_bool
-from vsview.vsenv import QtEventLoop, TaskScope, assert_main_thread, create_environment
+from vsview.vsenv import TaskScope, assert_main_thread, create_environment
 
 from .console import GlobalConsoleHub
 from .lsp import DEV_SERVER_ORIGIN, LSP_PYREFLY_CONFIG, LSPProcessManager
@@ -86,7 +79,6 @@ class MonacoEditorDock(QDockWidget, IconReloadMixin):
     def __init__(
         self,
         parent: QWidget,
-        loop: QtEventLoop,
         api: PluginAPI,
         settings: PluginSettings[GlobalSettings, LocalSettings],
         scope: TaskScope | None = None,
@@ -97,7 +89,6 @@ class MonacoEditorDock(QDockWidget, IconReloadMixin):
         )
         self.setObjectName(self.__class__.__name__)
         self.setAcceptDrops(True)
-        self.loop = loop
         self.api = api
         self.settings = settings
         self._scope = scope or TaskScope("editor")
@@ -383,15 +374,12 @@ class MonacoEditorDock(QDockWidget, IconReloadMixin):
         content: str,
         tab_uri: str | None = None,
         version_id: int | None = None,
-    ) -> UnifiedFuture[Path]:
+    ) -> QtFuture[Path]:
         assert_main_thread("MonacoEditorDock.save_script")
         old_uri = tab_uri or self._active_tab_uri or filepath.resolve().as_uri()
         self.statusSavingScriptStarted.emit("Saving script...")
 
         def on_saved(saved_path: Path) -> None:
-            if not Shiboken.isValid(self) or not Shiboken.isValid(self.editor.bridge):
-                return
-
             if self._active_tab_uri in (None, old_uri):
                 self._active_filepath = saved_path
                 self._active_tab_uri = saved_path.as_uri()
@@ -404,14 +392,12 @@ class MonacoEditorDock(QDockWidget, IconReloadMixin):
             self.editor.bridge.dispatch(PyToJsCommand.TAB_SAVED, payload)
 
         def on_failed(exc: BaseException | None = None) -> None:
-            if not Shiboken.isValid(self):
-                return
             if exc is not None and not isinstance(exc, Cancelled):
                 self.api.notify(f"Error saving script to {filepath}: {exc}", "error", title="Editor", exc_info=exc)
             self.statusSavingScriptErrored.emit("Error while saving script")
 
         future = self._write_script(filepath, content)
-        future.then(on_saved, on_failed, cancel_cb=on_failed, on_loop=True)
+        future.then(on_saved, on_failed, cancel_cb=on_failed, on_loop=True, owner=(self, self.editor.bridge))
         return future
 
     @Slot()
@@ -561,24 +547,22 @@ class MonacoEditorDock(QDockWidget, IconReloadMixin):
             raise Cancelled
 
         def on_formatted(formatted: str) -> None:
-            if not Shiboken.isValid(self) or self._closing or not Shiboken.isValid(self.editor.bridge):
-                return
             payload: ApplyFormatPayload = {"uri": tab_uri, "versionId": version_id, "text": formatted}
             self.editor.bridge.dispatch(PyToJsCommand.APPLY_FORMAT, payload)
             logger.debug("Formatted with Ruff")
 
         def on_error(e: BaseException) -> None:
-            if not Shiboken.isValid(self) or self._closing:
-                return
-            if not isinstance(e, Cancelled):
-                self.api.notify(f"Error formatting code: {e}", "error", title="Editor", exc_info=e)
+            self.api.notify(f"Error formatting code: {e}", "error", title="Editor", exc_info=e)
 
-        def on_done(*_: Any) -> None:
-            if Shiboken.isValid(self):
-                self.format_btn.setEnabled(True)
-
-        fut = self.loop.to_thread_scoped(self._scope, "RuffFormat", run_ruff)
-        fut.then(on_formatted, on_error).add_loop_callback(on_done)
+        fut = self._scope.to_thread("RuffFormat", run_ruff)
+        fut.then(
+            on_formatted,
+            on_error,
+            on_loop=True,
+            owner=(self, self.editor.bridge),
+            when=lambda: not self._closing,
+            ignore_cancelled=True,
+        ).add_loop_callback(lambda _: self.format_btn.setEnabled(True), owner=self)
 
     @Slot()
     def _on_new_clicked(self) -> None:
@@ -627,12 +611,12 @@ class MonacoEditorDock(QDockWidget, IconReloadMixin):
         )
         return reply == QMessageBox.StandardButton.Save
 
-    def _write_script(self, filepath: Path, content: str) -> UnifiedFuture[Path]:
+    def _write_script(self, filepath: Path, content: str) -> QtFuture[Path]:
         def write() -> Path:
             atomic_write(filepath, content, newline="")
             return filepath.resolve()
 
-        return self.loop.to_thread_scoped(self._scope, "SaveScript", write)
+        return self._scope.to_thread("SaveScript", write)
 
     def _on_console_resized(self, width: int) -> None:
         GlobalConsoleHub.set_width(self.editor.bridge, width)
@@ -666,17 +650,22 @@ class MonacoEditorDock(QDockWidget, IconReloadMixin):
                 raise
 
         def on_error(exc: BaseException) -> None:
-            if Shiboken.isValid(self) and not self._closing and not isinstance(exc, Cancelled):
-                self.api.notify(f"Failed to generate VapourSynth stubs: {exc}", "error", title="Editor", exc_info=exc)
-
-        def on_done(_: Any) -> None:
-            if Shiboken.isValid(self) and not self._closing and Shiboken.isValid(self.editor.bridge):
-                self._send_pyrefly_settings()
+            self.api.notify(f"Failed to generate VapourSynth stubs: {exc}", "error", title="Editor", exc_info=exc)
 
         (
-            self.loop.to_thread_scoped(None, "GenerateStubs", generate)
-            .catch(on_error, on_loop=True)
-            .add_loop_callback(on_done)
+            to_thread_named("GenerateStubs", generate)
+            .catch(
+                on_error,
+                on_loop=True,
+                owner=self,
+                when=lambda: not self._closing,
+                ignore_cancelled=True,
+            )
+            .add_loop_callback(
+                lambda _: self._send_pyrefly_settings(),
+                owner=(self, self.editor.bridge),
+                when=lambda: not self._closing,
+            )
         )
 
     def _send_pyrefly_settings(self) -> None:
@@ -819,7 +808,7 @@ class EditorWorkspace(
         self.setTabPosition(Qt.DockWidgetArea.TopDockWidgetArea, QTabWidget.TabPosition.North)
         self.setTabPosition(Qt.DockWidgetArea.BottomDockWidgetArea, QTabWidget.TabPosition.North)
 
-        self.code_dock = MonacoEditorDock(self, self.loop, self.api, self.settings, scope=self.ui_scope.child("editor"))
+        self.code_dock = MonacoEditorDock(self, self.api, self.settings, scope=self.ui_scope.child("editor"))
         self.code_dock.runClicked.connect(self._on_run_clicked)
         self.code_dock.mainFileChanged.connect(self._on_main_file_changed)
         self.code_dock.statusSavingScriptStarted.connect(self.statusLoadingStarted.emit)
@@ -964,7 +953,7 @@ class EditorWorkspace(
             self._replace_content(code)
 
     @override
-    def reload_content(self, code: str | None = None) -> UnifiedFuture[LoadResult]:
+    def reload_content(self, code: str | None = None) -> QtFuture[LoadResult]:
         assert_main_thread("EditorWorkspace.reload_content")
         self._save_current_dock_sizes()
         code = fallback(code, self.code_dock.editor.bridge.main_content)
@@ -1070,12 +1059,8 @@ class EditorWorkspace(
         self._save_current_dock_sizes()
         self.code_dock.run_btn.setDisabled(True)
 
-        def on_done(*_: Any) -> None:
-            if Shiboken.isValid(self) and Shiboken.isValid(self.code_dock):
-                self.code_dock.run_btn.setEnabled(True)
-
         f = self.reload_content(code=self.code_dock.editor.bridge.main_content)
-        f.add_loop_callback(on_done)
+        f.add_loop_callback(lambda _: self.code_dock.run_btn.setEnabled(True), owner=(self, self.code_dock))
 
     @Slot()
     def _focus_code_dock(self) -> None:

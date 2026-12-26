@@ -18,7 +18,7 @@ from vsengine.loops import Cancelled
 
 from ...assets import get_monospace_font
 from ...types import Frame, Time
-from ...vsenv import TaskLane, TaskScope, assert_main_thread, to_thread_in_lane
+from ...vsenv import QtFuture, TaskLane, TaskScope, assert_main_thread, to_thread_in_lane
 from ..garbage import GarbageCollector
 from ..outputs import AudioBuffer, FrameBuffer
 from ..settings import SettingsManager
@@ -665,7 +665,7 @@ class PlaybackManager(QObject):
 
     def _continue_startup[R](
         self,
-        fut: UnifiedFuture[R],
+        fut: QtFuture[R],
         epoch: int,
         on_ok: Callable[[R], None],
         *,
@@ -675,24 +675,18 @@ class PlaybackManager(QObject):
 
         def handle_ok(result: R) -> None:
             nonlocal handed_off
-            if not Shiboken.isValid(self):
-                return
             on_ok(result)
             handed_off = not release_work_on_success
 
         def handle_error(exc: BaseException) -> None:
             if not isinstance(exc, (Exception, Cancelled, CancelledError)):
                 raise exc
-            if not Shiboken.isValid(self):
-                return
             if not isinstance(exc, (Cancelled, CancelledError)):
                 logger.warning("Playback startup failed", exc_info=exc)
             if self._is_playback_current(epoch):
                 self._stop_playback()
 
         def handle_cancel() -> None:
-            if not Shiboken.isValid(self):
-                return
             if self._is_playback_current(epoch):
                 self._stop_playback()
 
@@ -700,7 +694,7 @@ class PlaybackManager(QObject):
             if not handed_off:
                 self._work.decrement()
 
-        fut.then(handle_ok, handle_error, handle_cancel, on_loop=True).add_done_callback(release_work)
+        fut.then(handle_ok, handle_error, handle_cancel, on_loop=True, owner=self).add_done_callback(release_work)
 
     def _prepare_and_buffer(self, epoch: int, play_range: range | None, loop: bool) -> None:
         assert_main_thread("PlaybackManager._prepare_and_buffer")
@@ -880,9 +874,6 @@ class PlaybackManager(QObject):
         expected_frame = self.state.current_frame + 1
 
         def on_frame(res: _PlaybackFrameResult | None) -> None:
-            if not Shiboken.isValid(self) or not self._is_playback_current(epoch) or self.state.buffer is not buffer:
-                return
-
             if res is None:
                 if not buffer.is_invalidated:
                     self._stop_playback()
@@ -899,11 +890,6 @@ class PlaybackManager(QObject):
             self._schedule_or_continue(epoch)
 
         def on_error(exc: BaseException) -> None:
-            if not Shiboken.isValid(self) or not self._is_playback_current(epoch) or self.state.buffer is not buffer:
-                return
-            if isinstance(exc, (Cancelled, CancelledError)):
-                return
-
             self._notify(
                 f"An error occurred during rendering of frame {expected_frame}: ({exc.__class__.__qualname__}) {exc}",
                 Notification.Severity.ERROR,
@@ -922,7 +908,14 @@ class PlaybackManager(QObject):
             voutput,
             plugin_targets,
         )
-        fut.then(on_frame, on_error, on_loop=True)
+        fut.then(
+            on_frame,
+            on_error,
+            on_loop=True,
+            owner=self,
+            when=lambda: self._is_playback_current(epoch) and self.state.buffer is buffer,
+            ignore_cancelled=True,
+        )
 
     def _fetch_playback_frame(
         self,

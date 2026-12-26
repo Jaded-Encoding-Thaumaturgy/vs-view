@@ -30,7 +30,6 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from shiboken6 import Shiboken
 
 from vsview.api import (
     ActionDefinition,
@@ -584,8 +583,6 @@ class SceningPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
             return
 
         def on_success(result: tuple[list[SceneRow], list[str], list[str]]) -> None:
-            if not Shiboken.isValid(self):
-                return
             scenes, failed, without_ranges = result
             self.scenes_model.add_scene(scenes)
 
@@ -603,15 +600,13 @@ class SceningPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
             )
 
         def on_error(exc: BaseException) -> None:
-            if not Shiboken.isValid(self):
-                return
             self.api.notify(f"Importing {', '.join(files)} failed: {exc}", NotificationSeverity.ERROR)
 
         self.parse_imported_files(
             files,
             filters[selected_filter],
             self.ranges_model.end_offset,
-        ).then(on_success, on_error, on_loop=True)
+        ).then(on_success, on_error, on_loop=True, owner=self)
 
     @run_in_background(name="ParseImportedFiles")
     def parse_imported_files(

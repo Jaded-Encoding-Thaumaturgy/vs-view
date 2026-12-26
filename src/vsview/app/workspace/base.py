@@ -8,13 +8,12 @@ from jetpytools import CustomTypeError
 from PySide6.QtCore import QObject
 from PySide6.QtWidgets import QFrame, QMainWindow, QVBoxLayout, QWidget
 from vapoursynth import AudioNode, VideoOutputTuple
-from vsengine import UnifiedFuture
 from vsengine.loops import get_loop
 from vsengine.policy import ManagedEnvironment
 from vsengine.vpy import Script
 
 from ...assets import IconName
-from ...vsenv import QtEventLoop, TaskLane, TaskScope, clear_environment, create_environment, is_main_thread
+from ...vsenv import QtEventLoop, QtFuture, TaskLane, TaskScope, clear_environment, create_environment, is_main_thread
 from ..plugins.exceptions import NoEnvironmentError
 from ..settings import SettingsManager
 from ..settings.models import GlobalSettings
@@ -52,7 +51,7 @@ class BaseWorkspace(QMainWindow):
         self._env: ManagedEnvironment | None = None
         self._destroy_callbacks = CallbackRegistry()
         self._disposals_lock = Lock()
-        self._pending_disposals = set[UnifiedFuture[None]]()
+        self._pending_disposals = set[QtFuture[None]]()
 
     @property
     def loop(self) -> QtEventLoop:
@@ -163,13 +162,13 @@ class BaseWorkspace(QMainWindow):
 
         return result
 
-    def pending_disposals_future(self, *, timeout: float | None = None) -> UnifiedFuture[None]:
+    def pending_disposals_future(self, *, timeout: float | None = None) -> QtFuture[None]:
         """Return a future that completes once all currently queued environment disposals finish."""
         with self._disposals_lock:
             pending = [f for f in self._pending_disposals if not f.done()]
 
         if not pending:
-            return UnifiedFuture.resolve(None)
+            return QtFuture.resolve(None)
 
         def wait_disposals() -> None:
             futs = wait(pending, timeout=timeout)
@@ -231,7 +230,7 @@ class BaseWorkspace(QMainWindow):
         """Confirm if workspace can be closed. Returns True to proceed, False to cancel."""
         return True
 
-    def release_environment(self, *, strict: bool = True, timeout: float | None = None) -> UnifiedFuture[None]:
+    def release_environment(self, *, strict: bool = True, timeout: float | None = None) -> QtFuture[None]:
         """
         Release what this workspace built from its environment, then dispose the environment.
 
@@ -257,7 +256,7 @@ class BaseWorkspace(QMainWindow):
         return fut
 
     @final
-    def teardown(self) -> UnifiedFuture[None]:
+    def teardown(self) -> QtFuture[None]:
         """
         Release everything this workspace holds: its tasks, its environment and its destroy callbacks.
 
@@ -270,7 +269,7 @@ class BaseWorkspace(QMainWindow):
             on a background thread. Otherwise, the future is already done.
         """
         if self.lifecycle.begin_close() is None:
-            return UnifiedFuture.resolve(None)
+            return QtFuture.resolve(None)
 
         logger.debug("%s teardown started", type(self).__name__)
 
@@ -304,7 +303,7 @@ class BaseWorkspace(QMainWindow):
 
     def _dispose_environment(
         self, after: Sequence[Future[Any]] = (), *, timeout: float | None = None
-    ) -> UnifiedFuture[None]:
+    ) -> QtFuture[None]:
         """
         Dispose the environment, or only once every task in `after` has ended.
 
@@ -337,9 +336,9 @@ class BaseWorkspace(QMainWindow):
 
         if not wait_targets or all(f.done() for f in wait_targets):
             if target is None and (target := self._take_environment()) is None:
-                return UnifiedFuture.resolve(None)
+                return QtFuture.resolve(None)
             dispose_target(target)
-            return UnifiedFuture.resolve(None)
+            return QtFuture.resolve(None)
 
         # Disposing a script waits on the lock its still-running body holds, so it must not block the GUI thread.
         logger.debug("Disposing the environment after %d running task(s) end", len(wait_targets))

@@ -401,7 +401,7 @@ class TestEditorDragAndDrop:
         qtbot.addWidget(parent)
         settings = mocker.MagicMock()
         settings.global_.options.theme = "dark"
-        dock = MonacoEditorDock(parent, mocker.MagicMock(), mocker.MagicMock(), settings)
+        dock = MonacoEditorDock(parent, mocker.MagicMock(), settings)
         try:
             yield dock
         finally:
@@ -852,7 +852,7 @@ class TestEditorFrontendMissing:
         settings = mocker.MagicMock()
         settings.global_.options.theme = "dark"
 
-        dock = MonacoEditorDock(parent, mocker.MagicMock(), mocker.MagicMock(), settings)
+        dock = MonacoEditorDock(parent, mocker.MagicMock(), settings)
 
         try:
             load.assert_not_called()

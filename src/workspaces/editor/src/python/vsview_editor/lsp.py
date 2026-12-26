@@ -20,7 +20,7 @@ from PySide6.QtNetwork import QHostAddress
 from PySide6.QtWebSockets import QWebSocket, QWebSocketProtocol, QWebSocketServer
 from shiboken6 import Shiboken
 
-from vsview.api import PluginAPI, QObjectSet, assert_main_thread
+from vsview.api import PluginAPI, QObjectSet, assert_main_thread, safe_delete_later, stop_and_delete_timer
 from vsview.env import getenv_bool
 
 from .utils import find_executable
@@ -222,8 +222,7 @@ class LSPProcessServer(QObject):
                     if quit_conn is not None:
                         with suppress(RuntimeError, TypeError):
                             QObject.disconnect(quit_conn)
-                    if Shiboken.isValid(proc):
-                        proc.deleteLater()
+                    safe_delete_later(proc)
 
                 proc.finished.connect(on_dying_finished)
                 if sys.platform == "win32":
@@ -254,9 +253,7 @@ class LSPProcessServer(QObject):
     def _stop_startup_timer(self) -> None:
         if (timer := self._startup_timer) is not None:
             self._startup_timer = None
-            if Shiboken.isValid(timer):
-                timer.stop()
-                timer.deleteLater()
+            stop_and_delete_timer(timer)
 
     @Slot()
     def _on_process_started(self) -> None:
@@ -310,8 +307,7 @@ class LSPProcessServer(QObject):
         def _on_client_disconnected() -> None:
             if c := client_weak():
                 self.clients.discard(c)
-                if Shiboken.isValid(c):
-                    c.deleteLater()
+                safe_delete_later(c)
             logger.debug("LSP WebSocket connection closed for %r (Python)", self.config.id)
 
         client.disconnected.connect(_on_client_disconnected)

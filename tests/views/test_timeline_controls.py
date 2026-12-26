@@ -777,6 +777,7 @@ def test_hover_popup_repaints_with_the_timeline(
     mocker: MockerFixture,
     change: Any,
     popup_visible: bool,
+    qt_event_loop: QtEventLoop,
 ) -> None:
     timeline_control_bar.show()
     qtbot.waitExposed(timeline_control_bar)

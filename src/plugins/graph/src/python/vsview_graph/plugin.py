@@ -12,7 +12,6 @@ from jetpytools import fallback
 from PySide6.QtCore import QUrl, QUrlQuery, Slot
 from PySide6.QtGui import QCursor, QImage, QShowEvent
 from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QVBoxLayout, QWidget
-from shiboken6 import Shiboken
 from vsengine import Cancelled
 from vsengine.futures import UnifiedFuture
 
@@ -24,8 +23,6 @@ from vsview.api import (
     assert_main_thread,
     assert_not_main_thread,
     format_whats_this,
-    run_in_background,
-    to_thread_scoped,
 )
 from vsview.env import getenv_bool
 
@@ -289,17 +286,18 @@ class GraphPlugin(WidgetPluginBase[GraphSettings, None]):
             return UnifiedFuture.from_call(dispatch_error)
 
         def finish(cached: CachedGraph | None) -> None:
-            if not Shiboken.isValid(self) or generation != self._generation:
-                return
             if cached is None:
                 dispatch_error()
                 return
             self._graph_cache[key] = cached
             apply_graph(cached)
 
-        return to_thread_scoped(self.api.env_scope, "ExtractGraph", self._extract_graph, key, source_clip).map(
-            finish, on_loop=True
-        )
+        return self.api.env_scope.to_thread(
+            "ExtractGraph",
+            self._extract_graph,
+            key,
+            source_clip,
+        ).map(finish, on_loop=True, owner=self, when=lambda: generation == self._generation)
 
     @Slot()
     def _on_web_ready(self) -> None:
@@ -450,7 +448,6 @@ class GraphPlugin(WidgetPluginBase[GraphSettings, None]):
         if cached is None and (source_clip := self._resolve_source_clip(key)) is None:
             return
 
-        @run_in_background(name="CopyNodeInfo", owner=self.api.env_scope)
         def build_info() -> tuple[CachedGraph, str] | None:
             nonlocal cached
             if cached is None and (source_clip is None or (cached := self._extract_graph(key, source_clip)) is None):
@@ -476,7 +473,7 @@ class GraphPlugin(WidgetPluginBase[GraphSettings, None]):
             return cached, text
 
         def on_done(result: tuple[CachedGraph, str] | None) -> None:
-            if not Shiboken.isValid(self) or result is None:
+            if result is None:
                 return
             extracted, text = result
             if generation == self._generation:
@@ -484,7 +481,7 @@ class GraphPlugin(WidgetPluginBase[GraphSettings, None]):
             QApplication.clipboard().setText(text)
             self.api.statusMessage.emit(f"Copied {target.description}")
 
-        build_info().map(on_done, on_loop=True)
+        self.api.env_scope.to_thread("CopyNodeInfo", build_info).map(on_done, on_loop=True, owner=self)
 
     def _export_graph(self, fmt: ExportFormat, clipboard: bool) -> None:
         assert_main_thread("GraphPlugin._export_graph")
@@ -509,7 +506,6 @@ class GraphPlugin(WidgetPluginBase[GraphSettings, None]):
 
         direction = fallback(self._view_direction, self.settings.global_.direction)
 
-        @run_in_background(name="ExportGraph", owner=self.api.env_scope)
         def get_graph() -> tuple[CachedGraph, str] | None:
             nonlocal cached
             if cached is None and (source_clip is None or (cached := self._extract_graph(key, source_clip)) is None):
@@ -534,7 +530,7 @@ class GraphPlugin(WidgetPluginBase[GraphSettings, None]):
             return cached, text
 
         def on_done(result: tuple[CachedGraph, str] | None) -> None:
-            if not Shiboken.isValid(self) or result is None:
+            if result is None:
                 return
             extracted, text = result
             if generation == self._generation:
@@ -545,7 +541,7 @@ class GraphPlugin(WidgetPluginBase[GraphSettings, None]):
             elif selected_path is not None:
                 self.api.statusMessage.emit(f"Saved dependency graph to {selected_path}")
 
-        get_graph().map(on_done, on_loop=True)
+        self.api.env_scope.to_thread("ExportGraph", get_graph).map(on_done, on_loop=True, owner=self)
 
     def _reload(self) -> None:
         self.update_outputs()
@@ -579,7 +575,6 @@ class GraphPlugin(WidgetPluginBase[GraphSettings, None]):
     def _copy_image(self, data_base64: str) -> None:
         assert_main_thread("GraphPlugin._copy_image")
 
-        @run_in_background(name="DecodeImage", owner=self.api.ui_scope)
         def decode_image() -> QImage:
             encoded = data_base64.split(",", 1)[-1].strip()
             image = QImage()
@@ -589,13 +584,11 @@ class GraphPlugin(WidgetPluginBase[GraphSettings, None]):
             return image
 
         def on_decoded(image: QImage) -> None:
-            if not Shiboken.isValid(self):
-                return
             QApplication.clipboard().setImage(image)
             self.api.statusMessage.emit("Copied graph image to clipboard")
             logger.info("Copied graph image to clipboard")
 
-        decode_image().map(on_decoded, on_loop=True)
+        self.api.ui_scope.to_thread("DecodeImage", decode_image).map(on_decoded, on_loop=True, owner=self)
 
     def _save_image(self, path: str, data_base64: str) -> UnifiedFuture[None]:
         def save() -> None:
@@ -607,4 +600,4 @@ class GraphPlugin(WidgetPluginBase[GraphSettings, None]):
             self.api.statusMessage.emit(f"Saved graph image to {path}")
             logger.info("Saved graph image to %s", path)
 
-        return to_thread_scoped(self.api.ui_scope, "SaveImage", save)
+        return self.api.ui_scope.to_thread("SaveImage", save)

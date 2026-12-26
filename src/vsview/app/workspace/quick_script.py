@@ -22,11 +22,9 @@ from PySide6.QtGui import (
     QWheelEvent,
 )
 from PySide6.QtWidgets import QDockWidget, QFileDialog, QHBoxLayout, QPlainTextEdit, QTextEdit, QVBoxLayout, QWidget
-from shiboken6 import Shiboken
-from vsengine.futures import UnifiedFuture
 
 from ...assets import IconName
-from ...vsenv import TaskScope, to_thread_scoped
+from ...vsenv import QtFuture, TaskScope, to_thread_scoped
 from ..icon import IconReloadMixin
 from ..settings import ActionID, SettingsManager, ShortcutManager
 from ..utils import atomic_write
@@ -408,15 +406,13 @@ class CodeEditorDock(QDockWidget, IconReloadMixin):
             fut = to_thread_scoped(self.scope, "SaveScript", atomic_write, filepath, self.editor.toPlainText())
 
             def on_success(*_: Any) -> None:
-                if Shiboken.isValid(self):
-                    self.statusSavingScriptFinished.emit("Saved")
+                self.statusSavingScriptFinished.emit("Saved")
 
             def on_error(exc: BaseException) -> None:
                 logger.error("Error saving script:", exc_info=exc)
-                if Shiboken.isValid(self):
-                    self.statusSavingScriptErrored.emit("Error while saving script")
+                self.statusSavingScriptErrored.emit("Error while saving script")
 
-            fut.then(on_success, on_error, on_loop=True)
+            fut.then(on_success, on_error, on_loop=True, owner=self)
 
 
 class QuickScriptWorkspace(VSEngineWorkspace[CodeContent]):
@@ -481,7 +477,7 @@ class QuickScriptWorkspace(VSEngineWorkspace[CodeContent]):
             self.content = CodeContent(code, self.filename)
 
     @override
-    def reload_content(self) -> UnifiedFuture[LoadResult]:
+    def reload_content(self) -> QtFuture[LoadResult]:
         code = self.code_dock.editor.toPlainText()
 
         # Nothing is loaded yet, or the last run failed, so there is nothing to reload.
@@ -512,9 +508,7 @@ class QuickScriptWorkspace(VSEngineWorkspace[CodeContent]):
     @Slot()
     def _on_run_clicked(self) -> None:
         self.code_dock.run_btn.setDisabled(True)
-
-        def on_done(_: Any) -> None:
-            if Shiboken.isValid(self) and Shiboken.isValid(self.code_dock):
-                self.code_dock.run_btn.setEnabled(True)
-
-        self.reload_content().add_loop_callback(on_done)
+        self.reload_content().add_loop_callback(
+            lambda _: self.code_dock.run_btn.setEnabled(True),
+            owner=(self, self.code_dock),
+        )

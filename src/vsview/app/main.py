@@ -483,15 +483,13 @@ class MainWindow(QMainWindow):
         self._disconnect_workspace_notifications(wk)
 
         def on_disposal_done(disposal: Future[None]) -> None:
-            if not Shiboken.isValid(self):
-                return
             self._pending_disposals.discard(disposal)
             self._unregister_policy_if_idle()
 
         with self._teardown_track:
             disposal = wk.teardown()
         self._pending_disposals.add(disposal)
-        disposal.add_loop_callback(on_disposal_done)
+        disposal.add_loop_callback(on_disposal_done, owner=self)
 
         wk.deleteLater()
         btn.deleteLater()

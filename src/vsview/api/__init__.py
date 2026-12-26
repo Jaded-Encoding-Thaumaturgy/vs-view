@@ -51,7 +51,16 @@ from ..app.settings.widgets import (
     LoginCredentialsInput,
     PathListEditWidget,
 )
-from ..app.utils import ColorGenerator, ObjectType, QObjectCounter, QObjectSet, cache_clip, path_to_hash
+from ..app.utils import (
+    ColorGenerator,
+    ObjectType,
+    QObjectCounter,
+    QObjectSet,
+    cache_clip,
+    path_to_hash,
+    safe_delete_later,
+    stop_and_delete_timer,
+)
 from ..app.views import NotificationSeverity, OutputInfo
 from ..app.views.components import (
     AbstractTableModel,
@@ -69,6 +78,7 @@ from ..assets import app_icon, get_monospace_font, loading_icon
 from ..logging import get_console_level, setup_web_logger
 from ..types import Frame, PathLike, Time, is_callable
 from ..vsenv import (
+    QtFuture,
     TaskLane,
     TaskScope,
     assert_main_thread,
@@ -164,6 +174,7 @@ __all__ = [
     "PluginSettings",
     "QObjectCounter",
     "QObjectSet",
+    "QtFuture",
     "SafeSlot",
     "ScriptRange",
     "ScriptScene",
@@ -211,9 +222,11 @@ __all__ = [
     "register_on_workspace_destroy",
     "run_in_background",
     "run_in_loop",
+    "safe_delete_later",
     "set_output",
     "set_scening",
     "setup_web_logger",
+    "stop_and_delete_timer",
     "to_thread",
     "to_thread_in_lane",
     "to_thread_named",

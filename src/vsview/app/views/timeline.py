@@ -72,6 +72,7 @@ from ..icon import IconReloadMixin
 from ..outputs import AudioOutput
 from ..settings import SettingsManager
 from ..settings.models import ZoneSettings
+from ..utils import safe_delete_later
 from ..whats_this import format_whats_this
 from .components import FrameEdit, SegmentedControl, TimeEdit
 from .zone import ZoneEditor
@@ -1177,8 +1178,7 @@ class Timeline(QWidget):
     @override
     def deleteLater(self) -> None:
         self._hide_hover_popup()
-        if Shiboken.isValid(self.hover_popup):
-            self.hover_popup.deleteLater()
+        safe_delete_later(self.hover_popup)
         super().deleteLater()
 
     def force_cursor(self, x: int | Frame | Time) -> None:

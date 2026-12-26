@@ -14,13 +14,11 @@ from jetpytools import cachedproperty, to_arr
 from PySide6.QtCore import QSignalBlocker, Qt, QTimer, Slot
 from PySide6.QtGui import QDragEnterEvent, QDragMoveEvent, QDropEvent
 from PySide6.QtWidgets import QFileDialog, QWidget
-from shiboken6 import Shiboken
 from vapoursynth import VideoNode
-from vsengine.futures import UnifiedFuture
 
 from ...assets import IconName
 from ...types import PathLike, Time
-from ...vsenv import assert_main_thread, is_main_thread
+from ...vsenv import QtFuture, assert_main_thread, is_main_thread
 from ..settings import SettingsManager
 from ..settings.models import LocalSettings
 from ..views import Notification
@@ -220,7 +218,7 @@ class BaseGenericFileWorkspace[PathLikeT: PathLike](LoaderWorkspace[PathLikeT]):
         frame: int | None = None,
         time: float | None = None,
         tab_index: int | None = None,
-    ) -> UnifiedFuture[LoadResult]:
+    ) -> QtFuture[LoadResult]:
         if is_main_thread():
             remaining_time = self._stop_autosave()
         else:
@@ -229,17 +227,29 @@ class BaseGenericFileWorkspace[PathLikeT: PathLike](LoaderWorkspace[PathLikeT]):
         return (
             super()
             .load_content(content, frame, time, tab_index)
-            .add_loop_callback(lambda f: self._start_autosave(f, remaining_time))
+            .add_loop_callback(
+                lambda f: self._start_autosave(f, remaining_time),
+                owner=self,
+                when=lambda: not self.lifecycle.closing,
+            )
         )
 
     @override
-    def reload_content(self) -> UnifiedFuture[LoadResult]:
+    def reload_content(self) -> QtFuture[LoadResult]:
         if is_main_thread():
             remaining_time = self._stop_autosave()
         else:
             remaining_time = -1
             self.loop.from_thread(self._autosave_timer.stop)
-        return super().reload_content().add_loop_callback(lambda f: self._start_autosave(f, remaining_time))
+        return (
+            super()
+            .reload_content()
+            .add_loop_callback(
+                lambda f: self._start_autosave(f, remaining_time),
+                owner=self,
+                when=lambda: not self.lifecycle.closing,
+            )
+        )
 
     @override
     def clear_failed_load(self, *, loaded_only: bool = False) -> bool:
@@ -256,9 +266,7 @@ class BaseGenericFileWorkspace[PathLikeT: PathLike](LoaderWorkspace[PathLikeT]):
 
     def _start_autosave(self, f: Future[LoadResult], remaining_time: int) -> None:
         if (
-            not Shiboken.isValid(self)
-            or self.lifecycle.closing
-            or f.cancelled()
+            f.cancelled()
             or f.exception() is not None
             or (result := f.result()) is LoadResult.FAILED
             or (result is LoadResult.STOPPED and self.lifecycle.phase is not Phase.LOADED)

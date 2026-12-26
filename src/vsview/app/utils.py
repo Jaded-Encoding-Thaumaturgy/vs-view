@@ -629,6 +629,19 @@ class WeakableSignals(QObject):
         _WeakConnection(self, signal, slot, type)
 
 
+def safe_delete_later(obj: QObject | None) -> None:
+    """Schedule `obj.deleteLater()` if `obj` is not None and its C++ object is still valid."""
+    if obj is not None and Shiboken.isValid(obj):
+        obj.deleteLater()
+
+
+def stop_and_delete_timer(timer: QTimer | None) -> None:
+    """Stop and schedule deletion of `timer` if it is not None and still valid."""
+    if timer is not None and Shiboken.isValid(timer):
+        timer.stop()
+        timer.deleteLater()
+
+
 _destroyed_connections = weakref.WeakKeyDictionary[QObject, dict[Callable[..., Any], QMetaObject.Connection]]()
 
 

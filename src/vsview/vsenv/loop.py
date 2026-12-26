@@ -19,11 +19,368 @@ import vsengine
 from jetpytools import MISSING, CustomTypeError, CustomValueError, clamp
 from PySide6.QtCore import QEventLoop, QObject, Qt, QThread, QThreadPool, Signal, Slot
 from PySide6.QtWidgets import QApplication
+from shiboken6 import Shiboken
 from vsengine.futures import UnifiedFuture
 from vsengine.loops import Cancelled, EventLoop, get_loop
 
 type _CoroutineFunc[**P, R] = Callable[P, Coroutine[Any, Any, R]]
 type _Func[**P, R] = Callable[P, R]
+type LifetimeOwner = QObject | Sequence[QObject]
+
+
+class QtFuture[T](UnifiedFuture[T]):
+    """`UnifiedFuture` subclass with Qt `QObject` lifetime-guarded callbacks."""
+
+    @overload
+    def then[S](
+        self,
+        success_cb: Callable[[T], S],
+        err_cb: None = None,
+        cancel_cb: Callable[[], None] | None = None,
+        *,
+        on_loop: bool = False,
+        owner: None = None,
+        when: Callable[[], bool] | None = None,
+        ignore_cancelled: bool = False,
+    ) -> QtFuture[S]: ...
+    @overload
+    def then[S](
+        self,
+        success_cb: Callable[[T], S],
+        err_cb: None = None,
+        cancel_cb: Callable[[], None] | None = None,
+        *,
+        on_loop: Literal[True],
+        owner: LifetimeOwner,
+        when: Callable[[], bool] | None = None,
+        ignore_cancelled: bool = False,
+    ) -> QtFuture[S]: ...
+    @overload
+    def then[V](
+        self,
+        success_cb: None,
+        err_cb: Callable[[BaseException], V],
+        cancel_cb: Callable[[], None] | None = None,
+        *,
+        on_loop: bool = False,
+        owner: None = None,
+        when: Callable[[], bool] | None = None,
+        ignore_cancelled: bool = False,
+    ) -> QtFuture[T | V]: ...
+    @overload
+    def then[V](
+        self,
+        success_cb: None,
+        err_cb: Callable[[BaseException], V],
+        cancel_cb: Callable[[], None] | None = None,
+        *,
+        on_loop: Literal[True],
+        owner: LifetimeOwner,
+        when: Callable[[], bool] | None = None,
+        ignore_cancelled: bool = False,
+    ) -> QtFuture[T | V]: ...
+    @overload
+    def then[V](
+        self,
+        *,
+        err_cb: Callable[[BaseException], V],
+        cancel_cb: Callable[[], None] | None = None,
+        on_loop: bool = False,
+        owner: None = None,
+        when: Callable[[], bool] | None = None,
+        ignore_cancelled: bool = False,
+    ) -> QtFuture[T | V]: ...
+    @overload
+    def then[V](
+        self,
+        *,
+        err_cb: Callable[[BaseException], V],
+        cancel_cb: Callable[[], None] | None = None,
+        on_loop: Literal[True],
+        owner: LifetimeOwner,
+        when: Callable[[], bool] | None = None,
+        ignore_cancelled: bool = False,
+    ) -> QtFuture[T | V]: ...
+    @overload
+    def then[S, V](
+        self,
+        success_cb: Callable[[T], S],
+        err_cb: Callable[[BaseException], V],
+        cancel_cb: Callable[[], None] | None = None,
+        *,
+        on_loop: bool = False,
+        owner: None = None,
+        when: Callable[[], bool] | None = None,
+        ignore_cancelled: bool = False,
+    ) -> QtFuture[S | V]: ...
+    @overload
+    def then[S, V](
+        self,
+        success_cb: Callable[[T], S],
+        err_cb: Callable[[BaseException], V],
+        cancel_cb: Callable[[], None] | None = None,
+        *,
+        on_loop: Literal[True],
+        owner: LifetimeOwner,
+        when: Callable[[], bool] | None = None,
+        ignore_cancelled: bool = False,
+    ) -> QtFuture[S | V]: ...
+    @overload
+    def then[S, V](
+        self,
+        success_cb: Callable[[T], S] | None = None,
+        err_cb: Callable[[BaseException], V] | None = None,
+        cancel_cb: Callable[[], None] | None = None,
+        *,
+        on_loop: bool = False,
+        owner: None = None,
+        when: Callable[[], bool] | None = None,
+        ignore_cancelled: bool = False,
+    ) -> QtFuture[T | S | V]: ...
+    @overload
+    def then[S, V](
+        self,
+        success_cb: Callable[[T], S] | None = None,
+        err_cb: Callable[[BaseException], V] | None = None,
+        cancel_cb: Callable[[], None] | None = None,
+        *,
+        on_loop: Literal[True],
+        owner: LifetimeOwner,
+        when: Callable[[], bool] | None = None,
+        ignore_cancelled: bool = False,
+    ) -> QtFuture[T | S | V]: ...
+    @override
+    def then[S, V](
+        self,
+        success_cb: Callable[[T], S] | None = None,
+        err_cb: Callable[[BaseException], V] | None = None,
+        cancel_cb: Callable[[], None] | None = None,
+        *,
+        on_loop: bool = False,
+        owner: LifetimeOwner | None = None,
+        when: Callable[[], bool] | None = None,
+        ignore_cancelled: bool = False,
+    ) -> UnifiedFuture[Any]:
+        """
+        Attach fulfilment and/or rejection handlers, returning a new `QtFuture`.
+
+        Args:
+            success_cb: Called with the resolved value, or `None` to pass through.
+            err_cb: Called with the exception, or `None` to pass through.
+            cancel_cb: Optional callback invoked when the returned future is cancelled.
+            on_loop: If True, execute callbacks on the Qt main loop. Required (`on_loop=True`)
+                whenever `owner` is provided.
+            owner: Optional `QObject` or sequence of `QObject`s whose C++ lifetime must remain valid
+                (`Shiboken.isValid`) for the callbacks to run.
+            when: Optional predicate evaluated on the callback thread; if it returns False, the
+                callback is skipped and raises `Cancelled`.
+            ignore_cancelled: If True, `Cancelled` / `CancelledError` exceptions are not passed to
+                `err_cb` and are re-raised on the returned future.
+
+        Raises:
+            CustomValueError: If `owner` is provided without `on_loop=True`.
+        """
+        if owner is not None and not on_loop:
+            raise CustomValueError("on_loop=True is required when owner is provided", self.then)
+
+        if owner is None and when is None and not ignore_cancelled:
+            return super().then(success_cb, err_cb, cancel_cb, on_loop=on_loop)
+
+        targets = owner if isinstance(owner, tuple) else ((owner,) if owner is not None else ())
+
+        def is_alive() -> bool:
+            return all(Shiboken.isValid(obj) for obj in targets) and (when is None or when())
+
+        if success_cb is not None:
+            orig_success = success_cb
+
+            def guarded_success(val: T) -> S:
+                if not is_alive():
+                    raise Cancelled("Callback owner is no longer valid")
+                return orig_success(val)
+
+            success_cb = guarded_success
+
+        if err_cb is not None:
+            orig_err = err_cb
+
+            def guarded_err(exc: BaseException) -> V:
+                if not is_alive():
+                    raise Cancelled("Callback owner is no longer valid")
+                if ignore_cancelled and isinstance(exc, (Cancelled, CancelledError, asyncio.CancelledError)):
+                    raise exc
+                return orig_err(exc)
+
+            err_cb = guarded_err
+
+        if cancel_cb is not None and (owner is not None or when is not None):
+            orig_cancel = cancel_cb
+
+            def guarded_cancel() -> None:
+                if is_alive():
+                    orig_cancel()
+
+            cancel_cb = guarded_cancel
+
+        return super().then(success_cb, err_cb, cancel_cb, on_loop=on_loop)
+
+    @overload
+    def map[V](
+        self,
+        cb: Callable[[T], V],
+        cancel_cb: Callable[[], None] | None = None,
+        *,
+        on_loop: bool = False,
+        owner: None = None,
+        when: Callable[[], bool] | None = None,
+    ) -> QtFuture[V]: ...
+    @overload
+    def map[V](
+        self,
+        cb: Callable[[T], V],
+        cancel_cb: Callable[[], None] | None = None,
+        *,
+        on_loop: Literal[True],
+        owner: LifetimeOwner,
+        when: Callable[[], bool] | None = None,
+    ) -> QtFuture[V]: ...
+    @override
+    def map[V](
+        self,
+        cb: Callable[[T], V],
+        cancel_cb: Callable[[], None] | None = None,
+        *,
+        on_loop: bool = False,
+        owner: LifetimeOwner | None = None,
+        when: Callable[[], bool] | None = None,
+    ) -> QtFuture[V]:
+        """
+        Transform the resolved value with `cb`, returning a new `QtFuture`.
+
+        Args:
+            cb: Called with the resolved value.
+            cancel_cb: Optional callback invoked when the returned future is cancelled.
+            on_loop: If True, execute `cb` on the Qt main loop. Required (`on_loop=True`)
+                whenever `owner` is provided.
+            owner: Optional `QObject` or tuple of `QObject`s whose C++ lifetime must remain valid
+                (`Shiboken.isValid`) for `cb` and `cancel_cb` to run.
+            when: Optional predicate evaluated on the callback thread; if it returns False, `cb`
+                is skipped and raises `Cancelled`.
+
+        Raises:
+            CustomValueError: If `owner` is provided without `on_loop=True`.
+        """
+        if owner is None:
+            return self.then(cb, None, cancel_cb, on_loop=on_loop, when=when)
+        if not on_loop:
+            raise CustomValueError("on_loop=True is required when owner is provided", self.map)
+        return self.then(cb, None, cancel_cb, on_loop=True, owner=owner, when=when)
+
+    @overload
+    def catch[V](
+        self,
+        cb: Callable[[BaseException], V],
+        cancel_cb: Callable[[], None] | None = None,
+        *,
+        on_loop: bool = False,
+        owner: None = None,
+        when: Callable[[], bool] | None = None,
+        ignore_cancelled: bool = False,
+    ) -> QtFuture[T | V]: ...
+    @overload
+    def catch[V](
+        self,
+        cb: Callable[[BaseException], V],
+        cancel_cb: Callable[[], None] | None = None,
+        *,
+        on_loop: Literal[True],
+        owner: LifetimeOwner,
+        when: Callable[[], bool] | None = None,
+        ignore_cancelled: bool = False,
+    ) -> QtFuture[T | V]: ...
+    @override
+    def catch[V](
+        self,
+        cb: Callable[[BaseException], V],
+        cancel_cb: Callable[[], None] | None = None,
+        *,
+        on_loop: bool = False,
+        owner: LifetimeOwner | None = None,
+        when: Callable[[], bool] | None = None,
+        ignore_cancelled: bool = False,
+    ) -> QtFuture[T | V]:
+        """
+        Recover from a rejection by handling the exception with `cb`, returning a new `QtFuture`.
+
+        Args:
+            cb: Called with the exception to produce a recovery value.
+            cancel_cb: Optional callback invoked when the returned future is cancelled.
+            on_loop: If True, execute `cb` on the Qt main loop. Required (`on_loop=True`)
+                whenever `owner` is provided.
+            owner: Optional `QObject` or tuple of `QObject`s whose C++ lifetime must remain valid
+                (`Shiboken.isValid`) for `cb` and `cancel_cb` to run.
+            when: Optional predicate evaluated on the callback thread; if it returns False, `cb`
+                is skipped and raises `Cancelled`.
+            ignore_cancelled: If True, `Cancelled` / `CancelledError` exceptions are not passed to
+                `cb` and are re-raised on the returned future.
+
+        Raises:
+            CustomValueError: If `owner` is provided without `on_loop=True`.
+        """
+        if owner is None:
+            return self.then(None, cb, cancel_cb, on_loop=on_loop, when=when, ignore_cancelled=ignore_cancelled)
+        if not on_loop:
+            raise CustomValueError("on_loop=True is required when owner is provided", self.catch)
+        return self.then(None, cb, cancel_cb, on_loop=True, owner=owner, when=when, ignore_cancelled=ignore_cancelled)
+
+    @override
+    def add_loop_callback(
+        self,
+        func: Callable[[Future[T]], Any],
+        cancel_cb: Callable[[], None] | None = None,
+        *,
+        owner: LifetimeOwner | None = None,
+        when: Callable[[], bool] | None = None,
+    ) -> QtFuture[T]:
+        """
+        Register a completion callback guaranteed to run on the Qt main loop.
+
+        Args:
+            func: Callback receiving the completed future.
+            cancel_cb: Optional callback invoked when the returned future is cancelled.
+            owner: Optional `QObject` or tuple of `QObject`s whose C++ lifetime must remain valid
+                (`Shiboken.isValid`) for `func` and `cancel_cb` to run.
+            when: Optional predicate evaluated on the Qt main loop; if it returns False, the
+                callback is skipped while still forwarding the parent future's outcome.
+        """
+        if owner is None and when is None:
+            return super().add_loop_callback(func, cancel_cb)
+
+        targets = owner if isinstance(owner, tuple) else ((owner,) if owner is not None else ())
+
+        def is_alive() -> bool:
+            return all(Shiboken.isValid(obj) for obj in targets) and (when is None or when())
+
+        orig_func = func
+
+        def guarded_func(f: Future[T]) -> Any:
+            if is_alive():
+                return orig_func(f)
+            return None
+
+        func = guarded_func
+
+        if cancel_cb is not None:
+            orig_cancel = cancel_cb
+
+            def guarded_cancel() -> None:
+                if is_alive():
+                    orig_cancel()
+
+            cancel_cb = guarded_cancel
+
+        return super().add_loop_callback(func, cancel_cb)
+
 
 _logger = getLogger(__name__)
 _current_task_future: ContextVar[UnifiedFuture[Any] | None] = ContextVar("_current_task_future", default=None)
@@ -90,7 +447,7 @@ class TaskScope:
         finally:
             _current_task_scope.reset(token)
 
-    def to_thread[**P, R](self, name: str, func: Callable[P, R], *args: P.args, **kwargs: P.kwargs) -> UnifiedFuture[R]:
+    def to_thread[**P, R](self, name: str, func: Callable[P, R], *args: P.args, **kwargs: P.kwargs) -> QtFuture[R]:
         """Run `func` in the default pool under this scope (preserving any active VS environment)."""
         return to_thread_scoped(self, name, func, *args, **kwargs)
 
@@ -101,7 +458,7 @@ class TaskScope:
         func: Callable[P, R],
         *args: P.args,
         **kwargs: P.kwargs,
-    ) -> UnifiedFuture[R]:
+    ) -> QtFuture[R]:
         """Run `func` in the given `TaskLane` under this scope (preserving any active VS environment)."""
         return to_thread_in_lane(lane, self, name, func, *args, **kwargs)
 
@@ -170,9 +527,9 @@ class QtEventLoop(QObject, EventLoop):
             pending[0]()
 
     @override
-    def from_thread[**P, R](self, func: Callable[P, R], *args: P.args, **kwargs: P.kwargs) -> UnifiedFuture[R]:
+    def from_thread[**P, R](self, func: Callable[P, R], *args: P.args, **kwargs: P.kwargs) -> QtFuture[R]:
         """Schedule func to run on the main Qt thread."""
-        fut = UnifiedFuture[R]()
+        fut = QtFuture[R]()
 
         def wrapper() -> None:
             if not fut.set_running_or_notify_cancel():
@@ -211,7 +568,7 @@ class QtEventLoop(QObject, EventLoop):
         return fut
 
     @override
-    def to_thread[**P, R](self, func: Callable[P, R], *args: P.args, **kwargs: P.kwargs) -> UnifiedFuture[R]:
+    def to_thread[**P, R](self, func: Callable[P, R], *args: P.args, **kwargs: P.kwargs) -> QtFuture[R]:
         """Run func in Qt's global thread pool."""
         if (name := getattr(func, "__name__", MISSING)) is MISSING:
             name = str(func)
@@ -223,7 +580,7 @@ class QtEventLoop(QObject, EventLoop):
         func: Callable[P, R],
         *args: P.args,
         **kwargs: P.kwargs,
-    ) -> UnifiedFuture[R]:
+    ) -> QtFuture[R]:
         """Run func in Qt's global thread pool with a custom thread name."""
         return self.to_thread_scoped(_current_task_scope.get(), name, func, *args, **kwargs)
 
@@ -234,7 +591,7 @@ class QtEventLoop(QObject, EventLoop):
         func: Callable[P, R],
         *args: P.args,
         **kwargs: P.kwargs,
-    ) -> UnifiedFuture[R]:
+    ) -> QtFuture[R]:
         """Run func in Qt's global thread pool with a custom thread name and owner for scoped waits."""
         return self.to_thread_in_lane(TaskLane.DEFAULT, owner, name, func, *args, **kwargs)
 
@@ -246,9 +603,9 @@ class QtEventLoop(QObject, EventLoop):
         func: Callable[P, R],
         *args: P.args,
         **kwargs: P.kwargs,
-    ) -> UnifiedFuture[R]:
+    ) -> QtFuture[R]:
         """Run func on the given thread-pool lane with a custom thread name and owner for scoped waits."""
-        fut = UnifiedFuture[R]()
+        fut = QtFuture[R]()
         info = TaskInfo(fut, name, owner)
 
         with self._tasks_lock:
@@ -313,13 +670,13 @@ class QtEventLoop(QObject, EventLoop):
         return fut
 
     @override
-    def next_cycle(self) -> UnifiedFuture[None]:
+    def next_cycle(self) -> QtFuture[None]:
         """
         Pass control back to the event loop.
 
         If the loop is marked as cancelled, the returned future raises `Cancelled`.
         """
-        fut = UnifiedFuture[None]()
+        fut = QtFuture[None]()
 
         def complete() -> None:
             if fut.set_running_or_notify_cancel():
@@ -500,11 +857,11 @@ def assert_not_main_thread(context: str = "") -> None:
         raise RuntimeError(f"Expected background thread{detail}, got Qt main thread")
 
 
-def from_thread[**P, R](func: Callable[P, R], *args: P.args, **kwargs: P.kwargs) -> UnifiedFuture[R]:
+def from_thread[**P, R](func: Callable[P, R], *args: P.args, **kwargs: P.kwargs) -> QtFuture[R]:
     """
     Schedule func to run on the main Qt thread.
 
-    Same as `vsengine.from_thread`, but requires the `QtEventLoop` and returns a `UnifiedFuture`.
+    Same as `vsengine.from_thread`, but requires the `QtEventLoop` and returns a `QtFuture`.
     This preserves the currently running VapourSynth environment (if any).
     """
 
@@ -516,11 +873,11 @@ def from_thread[**P, R](func: Callable[P, R], *args: P.args, **kwargs: P.kwargs)
     return get_qt_loop().from_thread(wrapper)
 
 
-def to_thread[**P, R](func: Callable[P, R], *args: P.args, **kwargs: P.kwargs) -> UnifiedFuture[R]:
+def to_thread[**P, R](func: Callable[P, R], *args: P.args, **kwargs: P.kwargs) -> QtFuture[R]:
     """
     Run func in Qt's global thread pool.
 
-    Same as `vsengine.to_thread`, but requires the `QtEventLoop` and returns a `UnifiedFuture`.
+    Same as `vsengine.to_thread`, but requires the `QtEventLoop` and returns a `QtFuture`.
     This preserves the currently running VapourSynth environment (if any).
     """
     if (name := getattr(func, "__name__", MISSING)) is MISSING:
@@ -529,7 +886,7 @@ def to_thread[**P, R](func: Callable[P, R], *args: P.args, **kwargs: P.kwargs) -
     return to_thread_named(name, func, *args, **kwargs)
 
 
-def to_thread_named[**P, R](name: str, func: Callable[P, R], *args: P.args, **kwargs: P.kwargs) -> UnifiedFuture[R]:
+def to_thread_named[**P, R](name: str, func: Callable[P, R], *args: P.args, **kwargs: P.kwargs) -> QtFuture[R]:
     """
     Run func in Qt's global thread pool with a custom thread name.
 
@@ -544,7 +901,7 @@ def to_thread_scoped[**P, R](
     func: Callable[P, R],
     *args: P.args,
     **kwargs: P.kwargs,
-) -> UnifiedFuture[R]:
+) -> QtFuture[R]:
     """
     Run func in Qt's global thread pool with a custom thread name and owner for scoped waits.
 
@@ -566,7 +923,7 @@ def to_thread_in_lane[**P, R](
     func: Callable[P, R],
     *args: P.args,
     **kwargs: P.kwargs,
-) -> UnifiedFuture[R]:
+) -> QtFuture[R]:
     """
     Run func in a specific `TaskLane` pool with a custom thread name and owner for scoped waits.
 
@@ -606,9 +963,9 @@ class _DecoratorFuture(Protocol):
     """Protocol for decorators that wrap a function and return a Future."""
 
     @overload
-    def __call__[**P, R](self, func: _CoroutineFunc[P, R]) -> Callable[P, UnifiedFuture[R]]: ...
+    def __call__[**P, R](self, func: _CoroutineFunc[P, R]) -> Callable[P, QtFuture[R]]: ...
     @overload
-    def __call__[**P, R](self, func: _Func[P, R]) -> Callable[P, UnifiedFuture[R]]: ...
+    def __call__[**P, R](self, func: _Func[P, R]) -> Callable[P, QtFuture[R]]: ...
 
 
 class _DecoratorDirect(Protocol):
@@ -621,9 +978,9 @@ class _DecoratorDirect(Protocol):
 
 
 @overload
-def run_in_loop[**P, R](func: _CoroutineFunc[P, R]) -> Callable[P, UnifiedFuture[R]]: ...
+def run_in_loop[**P, R](func: _CoroutineFunc[P, R]) -> Callable[P, QtFuture[R]]: ...
 @overload
-def run_in_loop[**P, R](func: _Func[P, R]) -> Callable[P, UnifiedFuture[R]]: ...
+def run_in_loop[**P, R](func: _Func[P, R]) -> Callable[P, QtFuture[R]]: ...
 @overload
 def run_in_loop(*, return_future: Literal[True]) -> _DecoratorFuture: ...
 @overload
@@ -675,7 +1032,7 @@ def run_in_loop(func: Any = None, *, return_future: bool = True) -> Any:
                             "from a coroutine running on the main thread. Use return_future=True and await it."
                         )
                     task = async_loop.create_task(fn(*args, **kwargs))
-                    fut = UnifiedFuture[Any].from_future(task)
+                    fut = QtFuture[Any].from_future(task)
                     fut.add_done_callback(log_task)
                 else:
                     fut = loop.from_thread(asyncio.run, fn(*args, **kwargs))
@@ -691,9 +1048,9 @@ def run_in_loop(func: Any = None, *, return_future: bool = True) -> Any:
 
 
 @overload
-def run_in_background[**P, R](func: _CoroutineFunc[P, R]) -> Callable[P, UnifiedFuture[R]]: ...
+def run_in_background[**P, R](func: _CoroutineFunc[P, R]) -> Callable[P, QtFuture[R]]: ...
 @overload
-def run_in_background[**P, R](func: _Func[P, R]) -> Callable[P, UnifiedFuture[R]]: ...
+def run_in_background[**P, R](func: _Func[P, R]) -> Callable[P, QtFuture[R]]: ...
 @overload
 def run_in_background(
     *, name: str | None = None, owner: object = MISSING, lane: TaskLane = TaskLane.DEFAULT

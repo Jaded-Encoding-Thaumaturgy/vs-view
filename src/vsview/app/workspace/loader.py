@@ -39,7 +39,7 @@ from ...api.info import Context
 from ...api.scening import ScriptScene
 from ...env import getenv_bool
 from ...types import Frame, Time
-from ...vsenv import TaskLane, assert_main_thread, assert_not_main_thread, unset_environment
+from ...vsenv import QtFuture, TaskLane, assert_main_thread, assert_not_main_thread, unset_environment
 from ...vsenv.loop import TaskInfo
 from ..cache.job import JobState
 from ..error import ResolvedScriptError, ScriptLoadError, resolve_error_location, show_error
@@ -48,7 +48,7 @@ from ..plugins._controller import PluginWorkspaceController
 from ..plugins.api import WidgetPluginBase
 from ..settings import ActionID, SettingsManager, ShortcutManager
 from ..settings.models import CacheRange
-from ..utils import ProcessMemorySnapshot, has_overriding_method, measure_memory
+from ..utils import ProcessMemorySnapshot, has_overriding_method, measure_memory, stop_and_delete_timer
 from ..views import Notification, PluginDock, PluginSplitter
 from ..views.components import BlockableWidget, CustomLoadingPage, DockButton
 from ..views.tab import TabViewWidget
@@ -548,7 +548,7 @@ class LoaderWorkspace[T](BaseWorkspace):
         frame: int | None = None,
         time: float | None = None,
         tab_index: int | None = None,
-    ) -> UnifiedFuture[LoadResult]:
+    ) -> QtFuture[LoadResult]:
         """
         Load `content`. A workspace that holds loaded content releases it first, as a reload does.
 
@@ -557,7 +557,7 @@ class LoaderWorkspace[T](BaseWorkspace):
                 when the load had not released it yet, and fails otherwise.
         """
 
-        def start(f: UnifiedFuture[LoadResult]) -> None:
+        def start(f: QtFuture[LoadResult]) -> None:
             if not Shiboken.isValid(self):
                 f.try_set_result(LoadResult.STOPPED)
                 return
@@ -580,12 +580,12 @@ class LoaderWorkspace[T](BaseWorkspace):
             )
             self._start_run(run)
 
-        fut = UnifiedFuture[LoadResult]()
+        fut = QtFuture[LoadResult]()
         self.loop.from_thread(start, fut).catch(fut.try_set_exception)
         return fut
 
     @Slot()
-    def reload_content(self) -> UnifiedFuture[LoadResult]:
+    def reload_content(self) -> QtFuture[LoadResult]:
         """
         Reload the loaded content, and keep the current tab, frame and view.
 
@@ -594,7 +594,7 @@ class LoaderWorkspace[T](BaseWorkspace):
                 when the reload had not released it yet, and fails otherwise.
         """
 
-        def start(f: UnifiedFuture[LoadResult]) -> None:
+        def start(f: QtFuture[LoadResult]) -> None:
             if not Shiboken.isValid(self):
                 f.try_set_result(LoadResult.STOPPED)
                 return
@@ -608,7 +608,7 @@ class LoaderWorkspace[T](BaseWorkspace):
             run = LoadRun(content=self.content, reload=True, replacing=True, result_fut=f)
             self._start_run(run)
 
-        fut = UnifiedFuture[LoadResult]()
+        fut = QtFuture[LoadResult]()
         self.loop.from_thread(start, fut).catch(fut.try_set_exception)
         return fut
 
@@ -760,11 +760,11 @@ class LoaderWorkspace[T](BaseWorkspace):
             self.content = run.content
             self._continue_run(run, self._ensure_plugins(run), lambda _: self._launch_init_load(run))
 
-    def _ensure_plugins(self, run: LoadRun[T]) -> UnifiedFuture[None]:
+    def _ensure_plugins(self, run: LoadRun[T]) -> QtFuture[None]:
         assert_main_thread("LoaderWorkspace._ensure_plugins_then_load")
         from ..plugins.manager import PluginManager
 
-        fut = UnifiedFuture[None]()
+        fut = QtFuture[None]()
 
         def finish_init() -> None:
             if not Shiboken.isValid(self):
@@ -1264,9 +1264,7 @@ class LoaderWorkspace[T](BaseWorkspace):
             def on_complete(f: Future[int]) -> None:
                 if not Shiboken.isValid(self):
                     return
-                if timer_disable is not None and Shiboken.isValid(timer_disable):
-                    timer_disable.stop()
-                    timer_disable.deleteLater()
+                stop_and_delete_timer(timer_disable)
                 if self._tab_disable_timer is timer_disable:
                     self._tab_disable_timer = None
 
@@ -1314,9 +1312,7 @@ class LoaderWorkspace[T](BaseWorkspace):
     def _cancel_tab_disable_timer(self) -> None:
         if (timer := self._tab_disable_timer) is not None:
             self._tab_disable_timer = None
-            if Shiboken.isValid(timer):
-                timer.stop()
-                timer.deleteLater()
+            stop_and_delete_timer(timer)
 
     @Slot()
     def _on_reload_failed(self) -> None:

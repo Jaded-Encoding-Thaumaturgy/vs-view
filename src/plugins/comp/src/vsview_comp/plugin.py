@@ -1423,8 +1423,6 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
 
         # Run the upload
         def on_cookies_success(cookies: dict[str, str]) -> None:
-            if not Shiboken.isValid(self):
-                return
             if self._is_upload_cancelled:
                 self._on_upload_error()
                 return
@@ -1442,15 +1440,11 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
 
             # Once the upload is finished, reset the progress bar and update the buttons state
             def on_done(_: Any) -> None:
-                if not Shiboken.isValid(self):
-                    return
                 self.progress_bar.reset_progress()
                 self.progress_stack.hide()
                 self._pending_upload = None
 
             def on_upload_success(url: str) -> None:
-                if not Shiboken.isValid(self):
-                    return
                 self.api.notify(
                     f"Upload complete: {url}",
                     NotificationSeverity.SUCCESS,
@@ -1468,8 +1462,6 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
                 self.upload_btn.setDisabled(True)
 
             def on_upload_error(exc: BaseException) -> None:
-                if not Shiboken.isValid(self):
-                    return
                 if isinstance(exc, asyncio.CancelledError):
                     self.api.notify(
                         "Upload cancelled",
@@ -1489,12 +1481,12 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
 
             self._pending_upload = (
                 self.slowpics_worker.upload(src=src, cookies=cookies, progress_cb=self.progress_bar.update_progress)
-                .add_loop_callback(on_done)
-                .then(on_upload_success, on_upload_error, on_loop=True)
+                .add_loop_callback(on_done, owner=self)
+                .then(on_upload_success, on_upload_error, on_loop=True, owner=self)
             )
 
         # Get the cookies and then upload
-        self.slowpics_worker.get_cookies().then(on_cookies_success, self._on_upload_error, on_loop=True)
+        self.slowpics_worker.get_cookies().then(on_cookies_success, self._on_upload_error, on_loop=True, owner=self)
 
     @run_in_loop(return_future=False)
     def _on_upload_error(self, message: SupportsString | None = None) -> None:
