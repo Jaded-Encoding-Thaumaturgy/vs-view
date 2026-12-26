@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple, override
 import vapoursynth as vs
 from vsengine import UnifiedFuture
 
-from ...vsenv import TaskLane, run_in_background
+from ...vsenv import TaskLane, TaskScope, to_thread_in_lane
 from ..settings import SettingsManager
 
 if TYPE_CHECKING:
@@ -47,10 +47,11 @@ def on_error(e: BaseException, msg: str) -> None:
 class _BaseBuffer[B, Ctx](ABC):
     """Shared thread-safe prefetch buffer machinery for video and audio playback."""
 
-    __slots__ = ("_abandoned", "_bundles", "_idle", "_in_flight", "_invalidated", "_play_frames", "_size")
+    __slots__ = ("_abandoned", "_bundles", "_idle", "_in_flight", "_invalidated", "_play_frames", "_scope", "_size")
 
-    def __init__(self, size: int) -> None:
+    def __init__(self, size: int, scope: TaskScope | None = None) -> None:
         self._size = size
+        self._scope = scope
         self._bundles = deque[B]()
         self._abandoned = list[B]()
         self._play_frames: Generator[int] | None = None
@@ -198,8 +199,8 @@ class _BaseBuffer[B, Ctx](ABC):
 class FrameBuffer(_BaseBuffer[FrameBundle, tuple[tuple[str, _PluginNode], ...]]):
     __slots__ = ("_plugin_nodes", "video_output")
 
-    def __init__(self, video_output: VideoOutput) -> None:
-        super().__init__(SettingsManager.global_settings.playback.buffer_size)
+    def __init__(self, video_output: VideoOutput, scope: TaskScope | None = None) -> None:
+        super().__init__(SettingsManager.global_settings.playback.buffer_size, scope)
         self.video_output = video_output
         self._plugin_nodes = dict[str, _PluginNode]()
 
@@ -258,12 +259,16 @@ class FrameBuffer(_BaseBuffer[FrameBundle, tuple[tuple[str, _PluginNode], ...]])
 
         return bundle.n, main_frame, plugin_frames
 
-    @run_in_background(name="ClearBuffer", lane=TaskLane.CLEANUP)
-    def clear(self) -> None:
+    @override
+    def clear(self) -> UnifiedFuture[None]:
         """Clear all buffered frames and trigger garbage collection."""
-        with self._idle:
-            self._plugin_nodes.clear()
-        self._clear_sync("Frame")
+
+        def worker() -> None:
+            with self._idle:
+                self._plugin_nodes.clear()
+            self._clear_sync("Frame")
+
+        return to_thread_in_lane(TaskLane.CLEANUP, self._scope or self, "ClearBuffer", worker)
 
     def _create_play_frames(self, play_range: Iterable[int], loop: bool) -> Generator[int]:
         play_range = cycle(play_range) if loop else play_range
@@ -308,8 +313,8 @@ class FrameBuffer(_BaseBuffer[FrameBundle, tuple[tuple[str, _PluginNode], ...]])
 class AudioBuffer(_BaseBuffer[AudioBundle, None]):
     __slots__ = ("audio_output",)
 
-    def __init__(self, audio_output: AudioOutput) -> None:
-        super().__init__(SettingsManager.global_settings.playback.audio_buffer_size)
+    def __init__(self, audio_output: AudioOutput, scope: TaskScope | None = None) -> None:
+        super().__init__(SettingsManager.global_settings.playback.audio_buffer_size, scope)
         self.audio_output = audio_output
 
     @override
@@ -332,10 +337,10 @@ class AudioBuffer(_BaseBuffer[AudioBundle, None]):
             logger.exception("Failed to get audio frame %d", bundle.n)
             return None
 
-    @run_in_background(name="ClearAudioBuffer", lane=TaskLane.CLEANUP)
-    def clear(self) -> None:
+    @override
+    def clear(self) -> UnifiedFuture[None]:
         """Clear all buffered frames and trigger garbage collection."""
-        self._clear_sync("Audio")
+        return to_thread_in_lane(TaskLane.CLEANUP, self._scope or self, "ClearAudioBuffer", self._clear_sync, "Audio")
 
     def _create_play_frames(self, play_range: Iterable[int], loop: bool) -> Generator[int]:
         play_range = cycle(play_range) if loop else play_range

@@ -9,7 +9,7 @@ from functools import partial
 from logging import getLogger
 from pathlib import Path
 from threading import Lock
-from typing import TYPE_CHECKING, Any, final, override
+from typing import TYPE_CHECKING, Any, NamedTuple, final, override
 from weakref import WeakKeyDictionary
 
 import vapoursynth as vs
@@ -49,6 +49,18 @@ if TYPE_CHECKING:
 
 
 logger = getLogger(__name__)
+
+
+class _ViewFrameTarget(NamedTuple):
+    view_key: str
+    view: PluginGraphicsView
+    node: vs.VideoNode
+
+
+class _PluginFrameTarget(NamedTuple):
+    plugin: WidgetPluginBase[Any, Any]
+    playback_key_map: dict[str, str] | None
+    views: tuple[_ViewFrameTarget, ...]
 
 
 @final
@@ -363,9 +375,16 @@ class PluginWorkspaceController(QObject):
             target_frame = current_frame
 
             def on_frame_ready(f: Future[vs.VideoFrame]) -> None:
-                if not Shiboken.isValid(view):
-                    if not f.exception():
+                if (
+                    not Shiboken.isValid(view)
+                    or not Shiboken.isValid(self.__workspace)
+                    or self.__workspace.lifecycle.closing is True
+                ):
+                    if not f.cancelled() and not f.exception():
                         f.result().close()
+                    return
+
+                if f.cancelled():
                     return
 
                 if exc := f.exception():
@@ -401,15 +420,43 @@ class PluginWorkspaceController(QObject):
         for plugin in self.__workspace.plugins:
             self.init_plugin(plugin, refresh)
 
-    def on_current_frame_changed(self, n: int, plugin_frames: dict[str, vs.VideoFrame] | None = None) -> None:
+    @run_in_loop(return_future=False)
+    def snapshot_frame_targets(self) -> tuple[_PluginFrameTarget, ...]:
+        assert_main_thread("PluginWorkspaceController.snapshot_frame_targets")
+        targets = list[_PluginFrameTarget]()
+
         for plugin in self.__workspace.plugins:
             if not self._is_truly_visible(plugin):
                 continue
 
-            if plugin_frames is not None and (key_map := self.__playback_node_keys.get(id(plugin))) is not None:
+            views = list[_ViewFrameTarget]()
+            for view in self._visible_views(plugin):
+                if view.current_tab != -1 and (node := view.outputs.get(view.current_tab)) is not None:
+                    views.append(_ViewFrameTarget(f"{plugin.identifier}:{id(view)}", view, node))
+
+            key_map = self.__playback_node_keys.get(id(plugin))
+            targets.append(
+                _PluginFrameTarget(
+                    plugin=plugin,
+                    playback_key_map=dict(key_map) if key_map is not None else None,
+                    views=tuple(views),
+                )
+            )
+
+        return tuple(targets)
+
+    def dispatch_frame_changed(
+        self,
+        n: int,
+        targets: tuple[_PluginFrameTarget, ...],
+        plugin_frames: dict[str, vs.VideoFrame] | None = None,
+    ) -> None:
+        for target in targets:
+            plugin = target.plugin
+            if plugin_frames is not None and target.playback_key_map is not None:
                 scoped = {
                     user_key: plugin_frames[buf_key]
-                    for user_key, buf_key in key_map.items()
+                    for user_key, buf_key in target.playback_key_map.items()
                     if buf_key in plugin_frames
                 }
                 with self._isolated("on_playback_frame", plugin.identifier):
@@ -418,18 +465,17 @@ class PluginWorkspaceController(QObject):
                 with self._isolated("on_current_frame_changed", plugin.identifier):
                     plugin.on_current_frame_changed(n)
 
-            for view in self._visible_views(plugin):
-                if view.current_tab == -1 or view.current_tab not in view.outputs:
-                    continue
-
-                view_key = f"{plugin.identifier}:{id(view)}"
-                with self._isolated("on_current_frame_changed", view_key):
-                    if plugin_frames and view_key in plugin_frames:
-                        view.on_current_frame_changed(n, plugin_frames[view_key])
+            for view_target in target.views:
+                with self._isolated("on_current_frame_changed", view_target.view_key):
+                    if plugin_frames and view_target.view_key in plugin_frames:
+                        view_target.view.on_current_frame_changed(n, plugin_frames[view_target.view_key])
                     else:
-                        logger.debug("Synchronous get_frame for %s", view_key)
-                        with self.__workspace.env.use(), view.outputs[view.current_tab].get_frame(n) as frame:
-                            view.on_current_frame_changed(n, frame)
+                        logger.debug("Synchronous get_frame for %s", view_target.view_key)
+                        with view_target.node.get_frame(n) as frame:
+                            view_target.view.on_current_frame_changed(n, frame)
+
+    def on_current_frame_changed(self, n: int, plugin_frames: dict[str, vs.VideoFrame] | None = None) -> None:
+        self.dispatch_frame_changed(n, self.snapshot_frame_targets(), plugin_frames)
 
     def on_frame_displayed(self, n: int) -> None:
         assert_main_thread("PluginWorkspaceController.on_frame_displayed")
@@ -627,6 +673,7 @@ class PluginWorkspaceController(QObject):
 class WorkspaceBlocker:
     def __init__(self, try_hold: Callable[[], bool], release_hold: Callable[[], None]) -> None:
         self._lock = Lock()
+        self._state_lock = Lock()
         self.locked = False
         self._try_hold = try_hold
         self._release_hold = release_hold
@@ -644,19 +691,23 @@ class WorkspaceBlocker:
         if not self._lock.acquire(blocking=block, timeout=t):
             return False
 
-        if not self.locked:
-            if not self._try_hold():
-                self._lock.release()
-                return False
+        if not self._try_hold():
+            self._lock.release()
+            return False
+
+        with self._state_lock:
             self.locked = True
 
         return True
 
     def release(self) -> None:
-        if self.locked:
+        with self._state_lock:
+            if not self.locked:
+                return
             self.locked = False
-            self._release_hold()
-            self._lock.release()
+
+        self._release_hold()
+        self._lock.release()
 
 
 def _controller_factory() -> tuple[

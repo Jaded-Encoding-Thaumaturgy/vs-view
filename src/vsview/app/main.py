@@ -76,7 +76,7 @@ from .settings import ActionID, SecretsManager, SettingsManager, ShortcutManager
 from .settings.dialog import SettingsDialog, ShortcutEditor
 from .settings.models import WindowGeometry
 from .themes import AppearanceManager
-from .utils import WorkTracker, check_leaks
+from .utils import QObjectSet, WorkTracker, check_leaks
 from .views import NotificationManager, StatusWidget
 from .whats_this import WhatsThisLinkFilter, docs_url, format_whats_this
 from .workspace import (
@@ -368,6 +368,7 @@ class MainWindow(QMainWindow):
         self.plugin_manager.call_when_loaded(self._init_view_tools_settings)
 
         self._connected_workspace: BaseWorkspace | None = None
+        self._notification_connected = QObjectSet[BaseWorkspace]()
         self._pending_disposals = set[Future[None]]()
         self._teardown_track = WorkTracker()
 
@@ -388,15 +389,18 @@ class MainWindow(QMainWindow):
                 return
 
         self._save_geometry()
+        self.disconnect_workspace()
 
         # We're deleting the current workspace at the end
         workspace = self.stack.currentWidget()
 
         for btn in self.nav_container.buttons:
-            if btn.workspace is not workspace:
+            if btn.workspace is not workspace and Shiboken.isValid(btn.workspace):
+                self._disconnect_workspace_notifications(btn.workspace)
                 btn.workspace.deleteLater()
 
-        if workspace and Shiboken.isValid(workspace):
+        if isinstance(workspace, BaseWorkspace) and Shiboken.isValid(workspace):
+            self._disconnect_workspace_notifications(workspace)
             workspace.deleteLater()
 
         self.settings_manager.save_global(emit_changed=False)
@@ -437,6 +441,7 @@ class MainWindow(QMainWindow):
             workspace.plugin_controller.statusMessage.connect(self.notification_manager.notify_message)
             workspace.plugin_controller.notificationRequested.connect(self.notification_manager.notify)
             workspace.playback.notificationRequested.connect(self.notification_manager.notify)
+            self._notification_connected.add(workspace)
 
         self.disconnect_workspace()
 
@@ -475,13 +480,11 @@ class MainWindow(QMainWindow):
         self.button_group.removeButton(btn)
         self.nav_container.remove_button(btn)
 
-        if isinstance(wk, LoaderWorkspace):
-            wk.notificationRequested.disconnect(self.notification_manager.notify)
-            wk.plugin_controller.statusMessage.disconnect(self.notification_manager.notify_message)
-            wk.plugin_controller.notificationRequested.disconnect(self.notification_manager.notify)
-            wk.playback.notificationRequested.disconnect(self.notification_manager.notify)
+        self._disconnect_workspace_notifications(wk)
 
         def on_disposal_done(disposal: Future[None]) -> None:
+            if not Shiboken.isValid(self):
+                return
             self._pending_disposals.discard(disposal)
             self._unregister_policy_if_idle()
 
@@ -549,6 +552,16 @@ class MainWindow(QMainWindow):
 
         if isinstance(workspace, LoaderWorkspace) and workspace.outputs_manager.current_voutput:
             workspace._emit_output_info()
+
+    def _disconnect_workspace_notifications(self, wk: BaseWorkspace) -> None:
+        if wk not in self._notification_connected:
+            return
+        self._notification_connected.discard(wk)
+        if isinstance(wk, LoaderWorkspace):
+            wk.notificationRequested.disconnect(self.notification_manager.notify)
+            wk.plugin_controller.statusMessage.disconnect(self.notification_manager.notify_message)
+            wk.plugin_controller.notificationRequested.disconnect(self.notification_manager.notify)
+            wk.playback.notificationRequested.disconnect(self.notification_manager.notify)
 
     def _unregister_policy_if_idle(self) -> None:
         if not self.nav_container.buttons and not self._pending_disposals and self._teardown_track.is_idle:
@@ -779,14 +792,8 @@ class MainWindow(QMainWindow):
     def _on_stack_current_changed(self, index: int) -> None:
         old_widget = self.stack.last_widget
 
-        if (
-            isinstance(old_widget, BaseWorkspace)
-            and Shiboken.isValid(old_widget)
-            and old_widget._env
-            and not old_widget._env.disposed
-        ):
-            logger.debug("Leaving environment %r", old_widget.env._data)
-            old_widget.env.core.clear_cache()
+        if isinstance(old_widget, BaseWorkspace) and Shiboken.isValid(old_widget):
+            old_widget.clear_env_cache_if_alive()
 
         if index < 0:
             self.stack.last_widget = None

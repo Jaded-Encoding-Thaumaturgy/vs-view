@@ -14,7 +14,7 @@ from vsengine.policy import ManagedEnvironment
 from vsengine.vpy import Script
 
 from ...assets import IconName
-from ...vsenv import QtEventLoop, TaskLane, clear_environment, create_environment
+from ...vsenv import QtEventLoop, TaskLane, TaskScope, clear_environment, create_environment, is_main_thread
 from ..plugins.exceptions import NoEnvironmentError
 from ..settings import SettingsManager
 from ..settings.models import GlobalSettings
@@ -45,6 +45,10 @@ class BaseWorkspace(QMainWindow):
         self.current_layout.setContentsMargins(0, 0, 0, 0)
 
         self.lifecycle = WorkspaceLifecycle()
+        self._task_scope = TaskScope(f"workspace:{type(self).__name__}")
+        self._env_scope = self._task_scope.child("env")
+        self._ui_scope = self._task_scope.child("ui")
+        self._env_lock = Lock()
         self._env: ManagedEnvironment | None = None
         self._destroy_callbacks = CallbackRegistry()
         self._disposals_lock = Lock()
@@ -58,6 +62,21 @@ class BaseWorkspace(QMainWindow):
         return loop
 
     @property
+    def task_scope(self) -> TaskScope:
+        """Root task scope for this workspace (covers both environment and UI tasks)."""
+        return self._task_scope
+
+    @property
+    def env_scope(self) -> TaskScope:
+        """Task scope for background tasks that use this workspace's VapourSynth environment."""
+        return self._env_scope
+
+    @property
+    def ui_scope(self) -> TaskScope:
+        """Task scope for workspace-lifetime background tasks that do not use the VapourSynth environment."""
+        return self._ui_scope
+
+    @property
     def env(self) -> ManagedEnvironment:
         """
         Return the managed VapourSynth environment of this workspace.
@@ -68,7 +87,9 @@ class BaseWorkspace(QMainWindow):
                 For a loader workspace: nothing is loaded, the last load failed,
                 a reload is between two environments, or the workspace is closing.
         """
-        if (env := self._env) is None or env.disposed:
+        with self._env_lock:
+            env = self._env
+        if env is None or env.disposed:
             raise NoEnvironmentError(f"{type(self).__name__} holds no VapourSynth environment")
         return env
 
@@ -110,13 +131,62 @@ class BaseWorkspace(QMainWindow):
         Raises:
             NoEnvironmentError: The workspace is closing.
         """
-        if self.lifecycle.closing:
+        with self._env_lock:
+            if self.lifecycle.closing:
+                raise NoEnvironmentError(f"{type(self).__name__} is closing and creates no VapourSynth environment")
+
+            if (env := self._env) is not None and not env.disposed:
+                return env
+
+        created = self.new_environment()
+
+        with self._env_lock:
+            if self.lifecycle.closing:
+                orphan: ManagedEnvironment | None = created
+                result: ManagedEnvironment | None = None
+            elif (existing := self._env) is not None and not existing.disposed:
+                orphan = created
+                result = existing
+            else:
+                self._env = created
+                orphan = None
+                result = created
+
+        if orphan is not None:
+            if is_main_thread():
+                self.loop.to_thread_in_lane(TaskLane.CLEANUP, None, "DiscardOrphanEnv", clear_environment, orphan)
+            else:
+                clear_environment(orphan)
+
+        if result is None:
             raise NoEnvironmentError(f"{type(self).__name__} is closing and creates no VapourSynth environment")
 
-        if (env := self._env) is None or env.disposed:
-            self._env = env = self.new_environment()
+        return result
 
-        return env
+    def pending_disposals_future(self, *, timeout: float | None = None) -> UnifiedFuture[None]:
+        """Return a future that completes once all currently queued environment disposals finish."""
+        with self._disposals_lock:
+            pending = [f for f in self._pending_disposals if not f.done()]
+
+        if not pending:
+            return UnifiedFuture.resolve(None)
+
+        def wait_disposals() -> None:
+            futs = wait(pending, timeout=timeout)
+            if futs.not_done:
+                logger.warning("Timed out waiting for %d pending environment disposal(s)", len(futs.not_done))
+
+        return self.loop.to_thread_in_lane(TaskLane.WAITER, None, "WaitEnvironmentDisposals", wait_disposals)
+
+    def clear_env_cache_if_alive(self) -> None:
+        """Clear the VapourSynth core cache if the workspace holds a live environment and is not closing."""
+        with self._env_lock:
+            if self.lifecycle.closing:
+                return
+            env = self._env
+        if env is not None and not env.disposed and env.vs_environment.alive:
+            logger.debug("Leaving environment %r", env._data)
+            env.core.clear_cache()
 
     def register_on_destroy[**P](self, cb: Callable[P, Any], *args: P.args, **kwargs: P.kwargs) -> CallbackHandle:
         """
@@ -245,16 +315,12 @@ class BaseWorkspace(QMainWindow):
         with self._disposals_lock:
             pending_disposals = [f for f in self._pending_disposals if not f.done()]
 
-        if (target := self._take_environment()) is None:
-            if not pending_disposals:
-                return UnifiedFuture.resolve(None)
-
-            def wait_disposals() -> None:
-                wait(pending_disposals, timeout=timeout)
-
-            return self.loop.to_thread_in_lane(TaskLane.WAITER, None, "ReleaseEnvironment", wait_disposals)
-
+        target = self._take_environment()
         wait_targets = [*after, *pending_disposals]
+
+        def dispose_target(item: ManagedEnvironment | Script[ManagedEnvironment]) -> None:
+            self._before_disposal(item.environment if not isinstance(item, ManagedEnvironment) else item)
+            clear_environment(item)
 
         def dispose() -> None:
             if wait_targets:
@@ -264,11 +330,15 @@ class BaseWorkspace(QMainWindow):
                         "Timed out waiting for %d release future(s) before disposing the environment",
                         len(futs.not_done),
                     )
-            self._before_disposal(target.environment if not isinstance(target, ManagedEnvironment) else target)
-            clear_environment(target)
+            if target is not None:
+                dispose_target(target)
+            elif (late_target := self._take_environment()) is not None:
+                dispose_target(late_target)
 
         if not wait_targets or all(f.done() for f in wait_targets):
-            dispose()
+            if target is None and (target := self._take_environment()) is None:
+                return UnifiedFuture.resolve(None)
+            dispose_target(target)
             return UnifiedFuture.resolve(None)
 
         # Disposing a script waits on the lock its still-running body holds, so it must not block the GUI thread.
@@ -285,8 +355,9 @@ class BaseWorkspace(QMainWindow):
         return fut
 
     def _take_environment(self) -> ManagedEnvironment | Script[ManagedEnvironment] | None:
-        env, self._env = self._env, None
-        return env
+        with self._env_lock:
+            env, self._env = self._env, None
+            return env
 
     def _before_disposal(self, env: ManagedEnvironment) -> None:
         """Run on the background thread, after the remaining tasks ended and right before `env` is disposed."""
