@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import logging
+import threading
 from ipaddress import ip_address
 from typing import Any, Literal, NamedTuple, cast, override
 
-from PySide6.QtCore import Qt, Slot
+from PySide6.QtCore import Qt, Signal, Slot
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -21,11 +22,13 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from shiboken6 import Shiboken
 from vsengine import UnifiedFuture
+from vsengine.loops import Cancelled
 from vsremote import RemoteAuthenticationError, RemoteClient, RemoteTimeoutError, TransportError, VSRemoteError
 from vsremote.protocol import validate_curve_key
 
-from vsview.api import CustomSpinBox, PluginSettings, run_in_background
+from vsview.api import CustomSpinBox, PluginSettings, TaskLane, assert_main_thread, to_thread_in_lane, to_thread_named
 
 from ._metadata import AUTH_CONTEXT, AUTH_KEY, CURVE_CONTEXT, CURVE_KEY
 from ._secrets import SessionSecrets
@@ -35,6 +38,8 @@ logger = logging.getLogger(__name__)
 
 
 class RemoteConnectionDialog(QDialog):
+    secretsError = Signal(str)
+
     def __init__(self, parent: QWidget, settings: PluginSettings[GlobalSettings], secrets: SessionSecrets) -> None:
         super().__init__(parent)
 
@@ -45,6 +50,10 @@ class RemoteConnectionDialog(QDialog):
         self.settings = settings
         self.secrets = secrets
         self._ping_worker: UnifiedFuture[None] | None = None
+        self._ping_generation = 0
+        self._ping_lock = threading.Lock()
+        self._active_ping_client: RemoteClient | None = None
+        self._executing = False
         self._insecure_address_confirmed: str | None = None
         self._secrets_ready = True
         self._secrets_generation = 0
@@ -210,16 +219,32 @@ class RemoteConnectionDialog(QDialog):
 
     @override
     def exec(self) -> int:
+        if self._executing:
+            return QDialog.DialogCode.Rejected
+
+        self._executing = True
         self._insecure_address_confirmed = None
         self.set_status()
         self.refresh_from_settings()
         self._load_secrets()
-        res = super().exec()
-        if self._ping_worker:
+        try:
+            return super().exec()
+        finally:
+            self._cancel_ping()
+            self._secrets_generation += 1
+            self._set_secrets_ready(True)
+            self._executing = False
+
+    def _cancel_ping(self) -> None:
+        self._ping_generation += 1
+        if (worker := self._ping_worker) is not None:
             logger.debug("Cancelling ping task")
-            self._ping_worker.cancel()
             self._ping_worker = None
-        return res
+            worker.cancel()
+        with self._ping_lock:
+            client, self._active_ping_client = self._active_ping_client, None
+        if client is not None:
+            to_thread_in_lane(TaskLane.CLEANUP, None, "ClosePingClient", client.close)
 
     def set_status(self, text: str = "", color: str = "", *, bold: bool = False) -> None:
         style = f"color: {color};" if color else "color: palette(text);"
@@ -254,21 +279,37 @@ class RemoteConnectionDialog(QDialog):
         return True
 
     def _load_secrets(self) -> None:
+        assert_main_thread("RemoteConnectionDialog._load_secrets")
         self._secrets_generation += 1
         generation = self._secrets_generation
         self.token_edit.clear()
         self.curve_secret_key_edit.clear()
         self._set_secrets_ready(False)
 
-        def on_secrets_read(secrets: tuple[str | None, str | None]) -> None:
-            if generation != self._secrets_generation:
+        def read_secrets() -> tuple[str | None, str | None, str | None]:
+            auth_token, auth_error = self.secrets.read(AUTH_CONTEXT, AUTH_KEY)
+            curve_secret_key, curve_error = self.secrets.read(CURVE_CONTEXT, CURVE_KEY)
+            return auth_token, curve_secret_key, auth_error or curve_error
+
+        def on_success(secrets: tuple[str | None, str | None, str | None]) -> None:
+            if not Shiboken.isValid(self) or generation != self._secrets_generation:
                 return
-            auth_token, curve_secret_key = secrets
+            auth_token, curve_secret_key, error = secrets
             self.token_edit.setText(auth_token or "")
             self.curve_secret_key_edit.setText(curve_secret_key or "")
+            if error is not None:
+                self.secretsError.emit(error)
             self._set_secrets_ready(True)
 
-        self._read_secrets().map(on_secrets_read, on_loop=True)
+        def on_error(exc: BaseException) -> None:
+            if not Shiboken.isValid(self) or generation != self._secrets_generation:
+                return
+            if not isinstance(exc, Cancelled):
+                logger.warning("Failed to read saved remote secrets", exc_info=exc)
+                self.set_status(f"Could not read saved secrets: {exc}", "#e74c3c")
+            self._set_secrets_ready(True)
+
+        to_thread_named("ReadRemoteSecrets", read_secrets).then(on_success, on_error, on_loop=True)
 
     def _set_secrets_ready(self, ready: bool) -> None:
         self._secrets_ready = ready
@@ -276,10 +317,6 @@ class RemoteConnectionDialog(QDialog):
         self.curve_secret_key_edit.setEnabled(ready and self.use_curve_cb.isChecked())
         self.button_box.button(QDialogButtonBox.StandardButton.Ok).setEnabled(ready)
         self.test_btn.setEnabled(ready)
-
-    @run_in_background(name="ReadRemoteSecrets")
-    def _read_secrets(self) -> tuple[str | None, str | None]:
-        return self.auth_token, self.curve_secret_key
 
     @Slot(bool)
     def _on_curve_toggled(self, checked: bool) -> None:
@@ -298,14 +335,21 @@ class RemoteConnectionDialog(QDialog):
         if not self._confirm_insecure_connection(cfg):
             return
 
+        self._cancel_ping()
+        generation = self._ping_generation
+
         self.set_status("Connecting...")
         self.test_btn.setDisabled(True)
         self.button_box.button(QDialogButtonBox.StandardButton.Ok).setDisabled(True)
 
         def on_success(_: None) -> None:
+            if not Shiboken.isValid(self) or generation != self._ping_generation:
+                return
             self.set_status("Connected successfully!", "#2ecc71", bold=True)
 
         def on_error(e: BaseException) -> None:
+            if not Shiboken.isValid(self) or generation != self._ping_generation or isinstance(e, Cancelled):
+                return
             match e:
                 case RemoteAuthenticationError():
                     self.set_status("Authentication failed: invalid or missing auth token.", "#e74c3c")
@@ -319,32 +363,52 @@ class RemoteConnectionDialog(QDialog):
                     self.set_status(f"Connection failed: {e}", "#e74c3c")
 
         def restore_state(*_: Any) -> None:
+            if not Shiboken.isValid(self) or generation != self._ping_generation:
+                return
             self.test_btn.setEnabled(self._secrets_ready)
             self.button_box.button(QDialogButtonBox.StandardButton.Ok).setEnabled(self._secrets_ready)
             self._ping_worker = None
 
         self._ping_worker = (
-            self.check_connection(cfg)
-            .then(on_success, on_error, cancel_cb=restore_state, on_loop=True)
+            self.check_connection(cfg, generation=generation)
+            .then(on_success, on_error, on_loop=True)
             .add_loop_callback(restore_state)
         )
 
-    @run_in_background(name="PingServer")
-    def check_connection(self, cfg: ConnectionConfig) -> None:
-        curve_server_key, curve_public_key, curve_secret_key = cfg.active_curve_keys
-        with RemoteClient(
-            cfg.address,
-            compression=cfg.compression,
-            auth_token=cfg.auth_token,
-            curve_server_key=curve_server_key,
-            curve_public_key=curve_public_key,
-            curve_secret_key=curve_secret_key,
-            subscribe_streams=False,
-            forward_logs=False,
-            hwm=cfg.effective_hwm,
-            tcp_keepalive=cfg.tcp_keepalive,
-        ) as client:
-            client.get_stats().result(timeout=5.0)
+    def check_connection(self, cfg: ConnectionConfig, *, generation: int | None = None) -> UnifiedFuture[None]:
+        def ping() -> None:
+            curve_server_key, curve_public_key, curve_secret_key = cfg.active_curve_keys
+            raw_client = RemoteClient(
+                cfg.address,
+                compression=cfg.compression,
+                auth_token=cfg.auth_token,
+                curve_server_key=curve_server_key,
+                curve_public_key=curve_public_key,
+                curve_secret_key=curve_secret_key,
+                subscribe_streams=False,
+                forward_logs=False,
+                hwm=cfg.effective_hwm,
+                tcp_keepalive=cfg.tcp_keepalive,
+            )
+            active_client: RemoteClient = raw_client
+            with self._ping_lock:
+                if generation is not None and generation != self._ping_generation:
+                    return
+                self._active_ping_client = raw_client
+            try:
+                with raw_client as client:
+                    active_client = client
+                    with self._ping_lock:
+                        if generation is not None and generation != self._ping_generation:
+                            return
+                        self._active_ping_client = client
+                    client.get_stats().result(timeout=5.0)
+            finally:
+                with self._ping_lock:
+                    if self._active_ping_client in (raw_client, active_client):
+                        self._active_ping_client = None
+
+        return to_thread_in_lane(TaskLane.DEFAULT, None, "PingServer", ping)
 
 
 class ConnectionConfig(NamedTuple):

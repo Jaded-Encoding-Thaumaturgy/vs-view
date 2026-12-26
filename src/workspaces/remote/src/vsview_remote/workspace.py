@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Sequence
-from concurrent.futures import Future
+from concurrent.futures import CancelledError, Future
 from dataclasses import dataclass
 from logging import getLogger
 from pathlib import Path
@@ -11,6 +11,8 @@ from typing import Any, ClassVar, override
 from PySide6.QtCore import QTimer, Slot
 from PySide6.QtGui import QDropEvent
 from PySide6.QtWidgets import QDialog, QWidget
+from shiboken6 import Shiboken
+from vsengine.loops import Cancelled
 from vsremote import (
     RemoteAuthenticationError,
     RemoteClient,
@@ -22,11 +24,11 @@ from vsremote import (
     VSRemoteError,
 )
 
-from vsview.api import ActionDefinition, IconName, NotificationSeverity, TaskLane, run_in_loop, to_thread_in_lane
+from vsview.api import ActionDefinition, IconName, NotificationSeverity, TaskLane, assert_main_thread, to_thread_in_lane
 from vsview.api.workspace import PluginWorkspace
-from vsview.app.error import StackFrame, show_error
+from vsview.app.error import StackFrame
 from vsview.app.outputs import VideoMetadata
-from vsview.app.workspace import PythonScriptWorkspace
+from vsview.app.workspace import Phase, PythonScriptWorkspace, ScriptLoadError
 
 from ._metadata import AUTH_CONTEXT, AUTH_KEY, CURVE_CONTEXT, CURVE_KEY, WORKSPACE_ID
 from ._secrets import SessionSecrets
@@ -35,6 +37,15 @@ from .exceptions import ConnectionNotConfiguredError
 from .settings import GlobalSettings
 
 logger = getLogger(__name__)
+
+
+class VSViewRemoteClient(RemoteClient):
+    @override
+    def close(self, *, background: bool = False) -> None:
+        if background:
+            to_thread_in_lane(TaskLane.CLEANUP, None, "CloseRemoteClient", super().close)
+        else:
+            super().close()
 
 
 class RemoteWorkspace(PythonScriptWorkspace, PluginWorkspace[GlobalSettings, None]):
@@ -57,12 +68,15 @@ class RemoteWorkspace(PythonScriptWorkspace, PluginWorkspace[GlobalSettings, Non
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self._client: RemoteClient | None = None
+        self._client: VSViewRemoteClient | None = None
         self._client_config: ConnectionConfig | None = None
         self._client_lock = threading.Lock()
         self._config: ConnectionConfig | None = None
-        self._session_secrets = SessionSecrets(self.secrets, self._on_secrets_error)
+        self._active_load_future: Future[Any] | None = None
+        self._load_timeout: float | None = None
+        self._session_secrets = SessionSecrets(self.secrets, self._show_secrets_error)
         self.dialog = RemoteConnectionDialog(self, self.settings, self._session_secrets)
+        self.dialog.secretsError.connect(self._show_secrets_error)
 
         self.api.register_shortcut(self.CONFIGURE_CONNECTION, self._on_configure_connection, self)
 
@@ -83,62 +97,13 @@ class RemoteWorkspace(PythonScriptWorkspace, PluginWorkspace[GlobalSettings, Non
         self._session_secrets.set(CURVE_CONTEXT, CURVE_KEY, value)
 
     @property
-    def client(self) -> RemoteClient:
-        old_client: RemoteClient | None = None
-        was_stopped = False
-
+    def client(self) -> VSViewRemoteClient:
         with self._client_lock:
+            if self.lifecycle.closing:
+                raise Cancelled("Workspace is closing")
             if (config := self._config) is None:
                 raise RuntimeError("This shouldn't happen")
-
-            if self._client and not self._client.is_running:
-                old_client, self._client = self._client, None
-                self._client_config = None
-                was_stopped = True
-            elif self._client and self._client_config != config:
-                old_client, self._client = self._client, None
-                self._client_config = None
-            elif self._client:
-                return self._client
-
-        if was_stopped:
-            self.api.notify(
-                "Remote client transport is not running; reconnecting.",
-                NotificationSeverity.WARNING,
-                title="Remote",
-                key="vsview_remote.transport",
-            )
-        if old_client is not None:
-            self._close_client_async(old_client)
-
-        logger.info("Connecting to vsremote server at %s...", config.address)
-        curve_server_key, curve_public_key, curve_secret_key = config.active_curve_keys
-        new_client = RemoteClient(
-            config.address,
-            compression=config.compression,
-            auth_token=config.auth_token,
-            curve_server_key=curve_server_key,
-            curve_public_key=curve_public_key,
-            curve_secret_key=curve_secret_key,
-            forward_logs=config.forward_logs,
-            subscribe_streams=config.subscribe_streams,
-            replay_history=False,
-            hwm=config.effective_hwm,
-            tcp_keepalive=config.tcp_keepalive,
-        )
-        started = new_client.start()
-
-        with self._client_lock:
-            if self._client is None and self._config == config:
-                self._client = new_client
-                self._client_config = config
-                return started
-            existing = self._client if self._client is not None and self._client_config == config else None
-
-        self._close_client_async(new_client)
-        if existing is not None:
-            return existing
-        raise RuntimeError("Remote connection configuration changed while connecting")
+        return self._get_client(config)
 
     @override
     def dropEvent(self, event: QDropEvent) -> None:
@@ -151,13 +116,31 @@ class RemoteWorkspace(PythonScriptWorkspace, PluginWorkspace[GlobalSettings, Non
 
     @override
     def on_teardown_started(self) -> None:
-        self._discard_client()
+        with self._client_lock:
+            active_load, self._active_load_future = self._active_load_future, None
+            client, self._client = self._client, None
+            self._client_config = None
+
+        if active_load is not None:
+            active_load.cancel()
+        if client is not None:
+            client.close(background=True)
         super().on_teardown_started()
 
     @override
     def _release_content(self) -> Sequence[Future[Any]]:
-        self._output_metadata.clear()
+        self._output_metadata = {}
         return super()._release_content()
+
+    @override
+    def init_load(self, frame: int | None = None, time: float | None = None, tab_index: int | None = None) -> None:
+        super().init_load(frame, time, tab_index)
+        self._snapshot_load_timeout()
+
+    @override
+    def on_before_reload(self) -> None:
+        super().on_before_reload()
+        self._snapshot_load_timeout()
 
     @override
     def loader(self) -> None:
@@ -167,14 +150,35 @@ class RemoteWorkspace(PythonScriptWorkspace, PluginWorkspace[GlobalSettings, Non
             raise FileNotFoundError(msg)
 
         try:
-            if (config := self._config) is None:
+            with self._client_lock:
+                if self.lifecycle.closing:
+                    raise Cancelled("Workspace is closing")
+                config = self._config
+                timeout = self._load_timeout
+
+            if config is None:
                 raise ConnectionNotConfiguredError("Remote connection not configured")
 
             code = self.content.read_text(encoding="utf-8")
-            client = self.client
-            output_items = client.load_code(code, filename=str(self.content)).result(
-                timeout=self.settings.global_.load_timeout
-            )
+            client = self._get_client(config)
+            load_fut = client.load_code(code, filename=str(self.content))
+            with self._client_lock:
+                if not (closing := self.lifecycle.closing):
+                    self._active_load_future = load_fut
+            if closing:
+                load_fut.cancel()
+                raise Cancelled("Workspace is closing")
+
+            try:
+                output_items = load_fut.result(timeout=timeout)
+            except TimeoutError:
+                load_fut.cancel()
+                raise
+            finally:
+                with self._client_lock:
+                    if self._active_load_future is load_fut:
+                        self._active_load_future = None
+
             logger.info("Remote script execution completed successfully (%d outputs)", len(output_items))
 
             for idx, clip in client.get_outputs(
@@ -184,37 +188,37 @@ class RemoteWorkspace(PythonScriptWorkspace, PluginWorkspace[GlobalSettings, Non
             ).items():
                 clip.set_output(idx)
 
-            self._output_metadata.clear()
-            self._output_metadata.update({item.index: VideoMetadata(item.name) for item in output_items if item.name})
-        except (RemoteExecutionError, UnsupportedFormatError) as err:
-            self.statusLoadingErrored.emit("Script error")
-            show_error(
-                _strip_local_paths(err, str(self.content)) if isinstance(err, RemoteError) else err,
-                self,
-                user_script_path=str(self.content),
-                header_suffix=" on the remote server",
-            )
-            err.__traceback__ = None
-            raise RuntimeError(err) from None
-        except (ConnectionNotConfiguredError, UnicodeDecodeError, VSRemoteError, TimeoutError) as err:
-            logger.debug("Full traceback:", exc_info=True)
-            self.statusLoadingErrored.emit(_failure_status(err))
-
-            err.__traceback__ = None
-            show_error(
-                _strip_local_paths(err, str(self.content)) if isinstance(err, RemoteError) else err,
-                self,
-                user_script_path=str(self.content),
-                phase="loading",
-            )
-            raise err from None
+            self._output_metadata = {item.index: VideoMetadata(item.name) for item in output_items if item.name}
+        except (Cancelled, CancelledError):
+            raise Cancelled("Workspace is closing") from None
         except Exception as err:
-            self.api.notify(f"Remote error: {err}", NotificationSeverity.ERROR, title="Remote", exc_info=True)
+            if self.lifecycle.closing:
+                raise Cancelled("Workspace is closing") from None
             err.__traceback__ = None
+            if isinstance(err, (RemoteExecutionError, UnsupportedFormatError)):
+                raise ScriptLoadError(
+                    _strip_local_paths(err, str(self.content)) if isinstance(err, RemoteError) else err,
+                    str(self.content),
+                    "Script error",
+                    header_suffix=" on the remote server",
+                    phase="running",
+                ) from None
+            if isinstance(err, (ConnectionNotConfiguredError, UnicodeDecodeError, VSRemoteError, TimeoutError)):
+                logger.debug("Full traceback:", exc_info=True)
+                raise ScriptLoadError(
+                    _strip_local_paths(err, str(self.content)) if isinstance(err, RemoteError) else err,
+                    str(self.content),
+                    _failure_status(err),
+                    phase="loading",
+                ) from None
+            self.api.notify(f"Remote error: {err}", NotificationSeverity.ERROR, title="Remote", exc_info=True)
             raise err from None
 
     def prompt_connection_dialog(self) -> ConnectionConfig | None:
+        assert_main_thread("RemoteWorkspace.prompt_connection_dialog")
         if self.dialog.exec() != QDialog.DialogCode.Accepted:
+            return None
+        if not Shiboken.isValid(self) or self.lifecycle.closing:
             return None
 
         res = self.dialog.config
@@ -237,49 +241,115 @@ class RemoteWorkspace(PythonScriptWorkspace, PluginWorkspace[GlobalSettings, Non
 
         return res
 
-    @run_in_loop
-    def _on_secrets_error(self, message: str) -> None:
+    def _get_client(self, config: ConnectionConfig) -> VSViewRemoteClient:
+        old_client: VSViewRemoteClient | None = None
+        was_stopped = False
+
+        with self._client_lock:
+            if self.lifecycle.closing:
+                raise Cancelled("Workspace is closing")
+
+            if self._client and not self._client.is_running:
+                old_client, self._client = self._client, None
+                self._client_config = None
+                was_stopped = True
+            elif self._client and self._client_config != config:
+                old_client, self._client = self._client, None
+                self._client_config = None
+            elif self._client:
+                return self._client
+
+        if was_stopped:
+            self.api.notify(
+                "Remote client transport is not running; reconnecting.",
+                NotificationSeverity.WARNING,
+                title="Remote",
+                key="vsview_remote.transport",
+            )
+        if old_client is not None:
+            old_client.close(background=True)
+
+        logger.info("Connecting to vsremote server at %s...", config.address)
+        curve_server_key, curve_public_key, curve_secret_key = config.active_curve_keys
+        new_client = VSViewRemoteClient(
+            config.address,
+            compression=config.compression,
+            auth_token=config.auth_token,
+            curve_server_key=curve_server_key,
+            curve_public_key=curve_public_key,
+            curve_secret_key=curve_secret_key,
+            forward_logs=config.forward_logs,
+            subscribe_streams=config.subscribe_streams,
+            replay_history=False,
+            hwm=config.effective_hwm,
+            tcp_keepalive=config.tcp_keepalive,
+        )
+        try:
+            started = new_client.start()
+        except BaseException:
+            new_client.close(background=True)
+            raise
+
+        with self._client_lock:
+            if not self.lifecycle.closing and self._client is None and self._config == config:
+                self._client = new_client
+                self._client_config = config
+                return started
+            closing = self.lifecycle.closing
+            existing = self._client if self._client is not None and self._client_config == config else None
+
+        new_client.close(background=True)
+        if closing:
+            raise Cancelled("Workspace is closing")
+        if existing is not None:
+            return existing
+        raise RuntimeError("Remote connection configuration changed while connecting")
+
+    def _snapshot_load_timeout(self) -> None:
+        with self._client_lock:
+            self._load_timeout = self.settings.global_.load_timeout
+
+    def _prompt_and_set_config(self) -> bool:
+        if (config := self.prompt_connection_dialog()) is None:
+            return False
+        with self._client_lock:
+            self._config = config
+        return True
+
+    @Slot(str)
+    def _show_secrets_error(self, message: str) -> None:
+        if not Shiboken.isValid(self):
+            return
         self.api.statusMessage.emit(message)
-        self.dialog.set_status(message, "#e74c3c")
+        if Shiboken.isValid(self.dialog):
+            self.dialog.set_status(message, "#e74c3c")
 
     def _connect_and_load(self, path: Path) -> None:
-        if (config := self.prompt_connection_dialog()) is None:
+        if not Shiboken.isValid(self) or self.lifecycle.closing:
             return
-
-        self._config = config
+        if not self._prompt_and_set_config():
+            return
         self.load_content(path)
-
-    def _discard_client(self) -> None:
-        with self._client_lock:
-            client, self._client = self._client, None
-            self._client_config = None
-
-        if client is not None:
-            self._close_client_async(client)
-
-    def _close_client_async(self, client: RemoteClient) -> None:
-        # Closes the client off the GUI thread on the CLEANUP lane so teardown does not block UI or DEFAULT workers.
-        to_thread_in_lane(TaskLane.CLEANUP, self, "CloseRemoteClient", client.close)
 
     @Slot()
     @override
     def _on_open_file_button_clicked(self) -> None:
-        if (config := self.prompt_connection_dialog()) is None:
+        if not self._prompt_and_set_config():
             return
-
-        self._config = config
         super()._on_open_file_button_clicked()
 
     @Slot()
     def _on_configure_connection(self) -> None:
-        if (config := self.prompt_connection_dialog()) is None:
+        if self.lifecycle.phase in (Phase.LOADING, Phase.REPLACING, Phase.CLOSING, Phase.CLOSED):
+            self._warn_refused("configure connection")
             return
 
-        self._config = config
+        if not self._prompt_and_set_config():
+            return
         if not getattr(self, "content", None):
             return
 
-        if self.stack.currentWidget() is self.error_page:
+        if self.lifecycle.phase is Phase.FAILED or self.stack.currentWidget() is self.error_page:
             self.load_content(self.content)
         else:
             self.reload_content()

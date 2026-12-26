@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-import re
 import threading
 import time
 from collections.abc import Callable, Generator
+from concurrent.futures import wait
 from pathlib import Path
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, call
 
 import keyring.errors
 import msgspec
@@ -18,16 +18,17 @@ from PySide6.QtGui import QDropEvent
 from PySide6.QtWidgets import QDialogButtonBox, QFileDialog, QMessageBox
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
-from vsremote import RemoteTimeoutError, TransportClosedError, TransportNotConnectedError
+from vsremote import RemoteClient, RemoteTimeoutError, TransportNotConnectedError
 from vsremote.protocol import Command, StatusCode
 from vsremote.protocol.messages import RemoteErrorPayload, StackFrame
 from vsview_remote._secrets import READ_ERROR_MESSAGE, WRITE_ERROR_MESSAGE
 from vsview_remote.dialog import ConnectionConfig, is_local_address
-from vsview_remote.workspace import RemoteWorkspace
+from vsview_remote.workspace import RemoteWorkspace, VSViewRemoteClient
 
 from vsview.app.plugins.manager import PluginManager
 from vsview.app.settings.secrets import SecretsManager
 from vsview.app.settings.shortcuts import ShortcutManager
+from vsview.app.workspace import LoadResult
 from vsview.vsenv.loop import QtEventLoop, get_qt_loop
 
 pytestmark = [pytest.mark.qt, pytest.mark.integration, pytest.mark.vpy("no-core")]
@@ -266,7 +267,7 @@ def test_client_uses_the_curve_keys_only_when_use_curve_is_set(
     expected_keys: tuple[str | None, str | None, str | None],
 ) -> None:
     store_curve_keys(workspace, use_curve=use_curve)
-    remote_client = mocker.patch("vsview_remote.workspace.RemoteClient")
+    remote_client = mocker.patch("vsview_remote.workspace.VSViewRemoteClient")
     connect_through_load_button(workspace, script, mocker)
 
     assert workspace.client is remote_client.return_value.start.return_value
@@ -296,7 +297,15 @@ def test_connection_check_uses_the_curve_keys_only_when_use_curve_is_set(
     assert (kwargs["curve_server_key"], kwargs["curve_public_key"], kwargs["curve_secret_key"]) == expected_keys
 
 
+def run_failed_load(qtbot: QtBot, ws: RemoteWorkspace, script: Path) -> None:
+    future = RemoteWorkspace.load_content(ws, script)
+    qtbot.waitUntil(future.done, timeout=10000)
+    qtbot.waitUntil(lambda: ws.stack.currentWidget() is ws.error_page, timeout=5000)
+    assert future.result() == LoadResult.FAILED
+
+
 def test_load_button_with_new_settings_connects_to_the_new_server(
+    qtbot: QtBot,
     workspace: RemoteWorkspace,
     servers: Callable[[Handler | None], FakeServer],
     script: Path,
@@ -306,15 +315,12 @@ def test_load_button_with_new_settings_connects_to_the_new_server(
     server_a = servers(error_reply(SCRIPT_ERROR))
     server_b = servers(error_reply(SCRIPT_ERROR))
     connect_through_load_button(workspace, script, mocker, enter_server(workspace, server_a, "old-token"))
-    workspace.content = script
-    with pytest.raises(RuntimeError, match="boom"):
-        workspace.loader()
+    run_failed_load(qtbot, workspace, script)
 
     load_content = connect_through_load_button(
         workspace, script, mocker, enter_server(workspace, server_b, "new-token")
     )
-    with pytest.raises(RuntimeError, match="boom"):
-        workspace.loader()
+    run_failed_load(qtbot, workspace, script)
 
     load_content.assert_called_once_with(script)
     assert server_a.tokens(Command.LOAD_CODE) == ["old-token"]
@@ -323,6 +329,7 @@ def test_load_button_with_new_settings_connects_to_the_new_server(
 
 
 def test_cancelling_the_load_dialog_keeps_the_previous_connection(
+    qtbot: QtBot,
     workspace: RemoteWorkspace,
     servers: Callable[[Handler | None], FakeServer],
     script: Path,
@@ -331,13 +338,10 @@ def test_cancelling_the_load_dialog_keeps_the_previous_connection(
 ) -> None:
     server = servers(error_reply(SCRIPT_ERROR))
     connect_through_load_button(workspace, script, mocker, enter_server(workspace, server, "token"))
-    workspace.content = script
-    with pytest.raises(RuntimeError, match="boom"):
-        workspace.loader()
+    run_failed_load(qtbot, workspace, script)
 
     load_content = connect_through_load_button(workspace, script, mocker, accept=False)
-    with pytest.raises(RuntimeError, match="boom"):
-        workspace.loader()
+    run_failed_load(qtbot, workspace, script)
 
     load_content.assert_not_called()
     assert server.tokens(Command.LOAD_CODE) == ["token", "token"]
@@ -424,7 +428,7 @@ def test_connect_without_a_keyring_backend_keeps_the_secrets_for_the_session(
     mocker: MockerFixture,
     no_keyring_backend: None,
 ) -> None:
-    remote_client = mocker.patch("vsview_remote.workspace.RemoteClient")
+    remote_client = mocker.patch("vsview_remote.workspace.VSViewRemoteClient")
     messages = list[str]()
     workspace.api.statusMessage.connect(messages.append)
     shown = list[tuple[str, str]]()
@@ -447,7 +451,7 @@ def test_connect_without_a_keyring_backend_keeps_the_secrets_for_the_session(
     assert res is not None
     assert res.auth_token == "session-token"
     assert workspace.auth_token == "session-token"
-    assert messages == [READ_ERROR_MESSAGE, READ_ERROR_MESSAGE]
+    assert messages == [READ_ERROR_MESSAGE]
 
 
 def test_dialog_reads_the_keyring_off_the_gui_thread(
@@ -514,54 +518,28 @@ def test_dialog_blocks_connect_until_the_secrets_are_read(
     assert workspace.auth_token == "stored-token"
 
 
-def _record_close_threads(remote_client: MagicMock, error: Exception | None = None) -> list[threading.Thread]:
+def _join_close_threads(timeout: float = 5.0) -> None:
+    # Wait on tracked futures directly instead of pumping Qt events, which would run deleteLater before qtbot teardown.
+    deadline = time.monotonic() + timeout
+    while pending := [
+        task.future for task in get_qt_loop().pending_tasks(names=("CloseRemoteClient", "ClosePingClient"))
+    ]:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            pytest.fail("Timed out waiting for background client close tasks")
+        wait(pending, timeout=remaining)
+
+
+def test_vsview_remote_client_close_background_runs_off_the_gui_thread(mocker: MockerFixture) -> None:
     closed_on = list[threading.Thread]()
+    mocker.patch.object(RemoteClient, "close", side_effect=lambda: closed_on.append(threading.current_thread()))
+    client = VSViewRemoteClient.__new__(VSViewRemoteClient)
 
-    def close() -> None:
-        closed_on.append(threading.current_thread())
-        if error is not None:
-            raise error
-
-    remote_client.return_value.close.side_effect = close
-    return closed_on
-
-
-def _join_close_threads() -> None:
-    # A pool wait, not a Qt wait: processing a deferred delete here would leave qtbot a dead widget at teardown.
-    get_qt_loop()._cleanup_pool.waitForDone(5000)
-
-
-def test_deleting_the_workspace_closes_the_client_off_the_gui_thread(
-    workspace: RemoteWorkspace, script: Path, mocker: MockerFixture
-) -> None:
-    remote_client = mocker.patch("vsview_remote.workspace.RemoteClient")
-    closed_on = _record_close_threads(remote_client)
-    connect_through_load_button(workspace, script, mocker)
-    assert workspace.client is remote_client.return_value.start.return_value
-
-    workspace.deleteLater()
+    client.close(background=True)
     _join_close_threads()
 
     assert len(closed_on) == 1
     assert closed_on[0] is not threading.main_thread()
-
-
-def test_a_stopped_client_is_closed_off_the_gui_thread_and_replaced(
-    workspace: RemoteWorkspace, script: Path, mocker: MockerFixture
-) -> None:
-    remote_client = mocker.patch("vsview_remote.workspace.RemoteClient")
-    closed_on = _record_close_threads(remote_client)
-    connect_through_load_button(workspace, script, mocker)
-    first = workspace.client
-    remote_client.return_value.is_running = False
-
-    second = workspace.client
-    _join_close_threads()
-
-    assert len(closed_on) == 1
-    assert closed_on[0] is not threading.main_thread()
-    assert remote_client.call_count == 2
-    assert second is first
 
 
 OLD_ADDRESS = "tcp://127.0.0.1:5001"
@@ -586,28 +564,23 @@ def _connect_then_configure_a_new_server(workspace: RemoteWorkspace, script: Pat
 def test_configuring_a_new_server_keeps_the_old_client_for_the_loaded_outputs(
     workspace: RemoteWorkspace, script: Path, mocker: MockerFixture
 ) -> None:
-    remote_client = mocker.patch("vsview_remote.workspace.RemoteClient")
-    closed_on = _record_close_threads(remote_client)
+    remote_client = mocker.patch("vsview_remote.workspace.VSViewRemoteClient")
 
     _connect_then_configure_a_new_server(workspace, script, mocker)
-    _join_close_threads()
 
-    assert closed_on == []
+    remote_client.return_value.close.assert_not_called()
     assert [c.args[0] for c in remote_client.call_args_list] == [OLD_ADDRESS]
 
 
 def test_the_next_load_after_a_new_server_closes_the_old_client_and_connects_to_the_new_one(
     workspace: RemoteWorkspace, script: Path, mocker: MockerFixture
 ) -> None:
-    remote_client = mocker.patch("vsview_remote.workspace.RemoteClient")
-    closed_on = _record_close_threads(remote_client)
+    remote_client = mocker.patch("vsview_remote.workspace.VSViewRemoteClient")
     _connect_then_configure_a_new_server(workspace, script, mocker)
 
     _ = workspace.client
-    _join_close_threads()
 
-    assert len(closed_on) == 1
-    assert closed_on[0] is not threading.main_thread()
+    assert remote_client.return_value.close.call_args_list == [call(background=True)]
     assert [c.args[0] for c in remote_client.call_args_list] == [OLD_ADDRESS, NEW_ADDRESS]
 
 
@@ -638,7 +611,7 @@ def test_connect_with_a_failing_keyring_write_keeps_the_secret_for_the_session(
     mocker: MockerFixture,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    remote_client = mocker.patch("vsview_remote.workspace.RemoteClient")
+    remote_client = mocker.patch("vsview_remote.workspace.VSViewRemoteClient")
     messages = list[str]()
     workspace.api.statusMessage.connect(messages.append)
 
@@ -662,6 +635,7 @@ def test_connect_with_a_failing_keyring_write_keeps_the_secret_for_the_session(
 
 
 def load_with_error(
+    qtbot: QtBot,
     ws: RemoteWorkspace,
     servers: Callable[[Handler | None], FakeServer],
     script: Path,
@@ -670,12 +644,11 @@ def load_with_error(
 ) -> None:
     server = servers(error_reply(payload))
     connect_through_load_button(ws, script, mocker, enter_server(ws, server))
-    ws.content = script
-    with pytest.raises(RuntimeError, match="boom"):
-        ws.loader()
+    run_failed_load(qtbot, ws, script)
 
 
 def test_a_server_chosen_filename_is_not_read_from_the_local_disk(
+    qtbot: QtBot,
     workspace: RemoteWorkspace,
     servers: Callable[[Handler | None], FakeServer],
     script: Path,
@@ -687,7 +660,7 @@ def test_a_server_chosen_filename_is_not_read_from_the_local_disk(
     private.write_text("-----BEGIN KEY-----\nTOP-SECRET-KEY-MATERIAL\n-----END KEY-----\n", encoding="utf-8")
     payload = RemoteErrorPayload("ValueError: boom", "ValueError", "boom", str(private), 2, "remote line")
 
-    load_with_error(workspace, servers, script, mocker, payload)
+    load_with_error(qtbot, workspace, servers, script, mocker, payload)
 
     assert len(dialogs) == 1
     assert f"File: <remote:{private}>:2\n>   2 | remote line" in dialogs[0]
@@ -695,6 +668,7 @@ def test_a_server_chosen_filename_is_not_read_from_the_local_disk(
 
 
 def test_a_remote_frame_filename_does_not_replace_the_script(
+    qtbot: QtBot,
     workspace: RemoteWorkspace,
     servers: Callable[[Handler | None], FakeServer],
     script: Path,
@@ -708,7 +682,7 @@ def test_a_remote_frame_filename_does_not_replace_the_script(
         "ValueError: boom", "ValueError", "boom", str(script), 2, frames=[StackFrame(str(private), 2)]
     )
 
-    load_with_error(workspace, servers, script, mocker, payload)
+    load_with_error(qtbot, workspace, servers, script, mocker, payload)
 
     assert len(dialogs) == 1
     assert f"File: {script}:2" in dialogs[0]
@@ -717,6 +691,7 @@ def test_a_remote_frame_filename_does_not_replace_the_script(
 
 
 def test_a_unc_filename_never_reaches_the_filesystem(
+    qtbot: QtBot,
     workspace: RemoteWorkspace,
     servers: Callable[[Handler | None], FakeServer],
     script: Path,
@@ -732,7 +707,7 @@ def test_a_unc_filename_never_reaches_the_filesystem(
     spy = mocker.patch.object(Path, "exists", autospec=True, side_effect=exists)
     payload = RemoteErrorPayload("ValueError: boom", "ValueError", "boom", unc, 1)
 
-    load_with_error(workspace, servers, script, mocker, payload)
+    load_with_error(qtbot, workspace, servers, script, mocker, payload)
 
     assert len(dialogs) == 1
     assert not any(str(call.args[0]).startswith("\\\\") for call in spy.call_args_list)
@@ -845,6 +820,7 @@ def test_load_without_a_connection_shows_the_reason(
 
 
 def test_a_script_that_is_not_utf8_shows_the_reason(
+    qtbot: QtBot,
     workspace: RemoteWorkspace,
     tmp_path: Path,
     dialogs: list[str],
@@ -852,17 +828,15 @@ def test_a_script_that_is_not_utf8_shows_the_reason(
 ) -> None:
     path = tmp_path / "cp1252.vpy"
     path.write_bytes(b"# -*- coding: cp1252 -*-\n# caf\xe9\n")
-    remote_client = mocker.patch("vsview_remote.workspace.RemoteClient")
+    remote_client = mocker.patch("vsview_remote.workspace.VSViewRemoteClient")
     connect_through_load_button(workspace, path, mocker)
-    workspace.content = path
     statuses = list[str]()
     workspace.statusLoadingErrored.connect(statuses.append)
 
-    with pytest.raises(UnicodeDecodeError):
-        workspace.loader()
+    run_failed_load(qtbot, workspace, path)
 
     remote_client.assert_not_called()
-    assert statuses == ["Script is not valid UTF-8"]
+    assert statuses == ["Script is not valid UTF-8", "Error while loading content"]
     assert len(dialogs) == 1
     assert "UnicodeDecodeError" in dialogs[0]
 
@@ -880,6 +854,7 @@ def test_a_script_that_is_not_utf8_shows_the_reason(
     ],
 )
 def test_auth_and_permission_errors_show_the_server_message(
+    qtbot: QtBot,
     workspace: RemoteWorkspace,
     servers: Callable[[Handler | None], FakeServer],
     script: Path,
@@ -891,14 +866,12 @@ def test_auth_and_permission_errors_show_the_server_message(
 ) -> None:
     server = servers(error_reply(RemoteErrorPayload(text, status.name, text), status))
     connect_through_load_button(workspace, script, mocker, enter_server(workspace, server))
-    workspace.content = script
     statuses = list[str]()
     workspace.statusLoadingErrored.connect(statuses.append)
 
-    with pytest.raises(PermissionError, match=re.escape(text)):
-        workspace.loader()
+    run_failed_load(qtbot, workspace, script)
 
-    assert statuses == [status_text]
+    assert statuses == [status_text, "Error while loading content"]
     assert len(dialogs) == 1
     assert dialogs[0].endswith(f"{status.name}: {text}\n")
 
@@ -912,6 +885,7 @@ def test_auth_and_permission_errors_show_the_server_message(
     ],
 )
 def test_timeout_and_transport_errors_show_a_dialog(
+    qtbot: QtBot,
     workspace: RemoteWorkspace,
     script: Path,
     dialogs: list[str],
@@ -919,17 +893,15 @@ def test_timeout_and_transport_errors_show_a_dialog(
     error: Exception,
     status_text: str,
 ) -> None:
-    remote_client = mocker.patch("vsview_remote.workspace.RemoteClient")
+    remote_client = mocker.patch("vsview_remote.workspace.VSViewRemoteClient")
     remote_client.return_value.start.return_value.load_code.return_value.result.side_effect = error
     connect_through_load_button(workspace, script, mocker)
-    workspace.content = script
     statuses = list[str]()
     workspace.statusLoadingErrored.connect(statuses.append)
 
-    with pytest.raises(type(error)):
-        workspace.loader()
+    run_failed_load(qtbot, workspace, script)
 
-    assert statuses == [status_text]
+    assert statuses == [status_text, "Error while loading content"]
     assert len(dialogs) == 1
     assert dialogs[0].endswith(f"{type(error).__name__}: {error}\n".replace(": \n", "\n"))
 
@@ -939,13 +911,14 @@ def test_script_load_has_no_time_limit_by_default(
     script: Path,
     mocker: MockerFixture,
 ) -> None:
-    remote_client = mocker.patch("vsview_remote.workspace.RemoteClient")
+    remote_client = mocker.patch("vsview_remote.workspace.VSViewRemoteClient")
     client = remote_client.return_value.start.return_value
     client.load_code.return_value.result.return_value = []  # pyrefly: ignore[implicit-any-empty-container]
     client.get_outputs.return_value = {}  # pyrefly: ignore[implicit-any-empty-container]
     connect_through_load_button(workspace, script, mocker)
     workspace.content = script
 
+    workspace.init_load()
     workspace.loader()
 
     assert workspace.settings.global_.load_timeout is None
@@ -953,6 +926,7 @@ def test_script_load_has_no_time_limit_by_default(
 
 
 def test_script_load_timeout_setting_limits_the_wait(
+    qtbot: QtBot,
     workspace: RemoteWorkspace,
     servers: Callable[[Handler | None], FakeServer],
     script: Path,
@@ -961,19 +935,17 @@ def test_script_load_timeout_setting_limits_the_wait(
 ) -> None:
     server = servers(None)
     connect_through_load_button(workspace, script, mocker, enter_server(workspace, server))
-    workspace.content = script
     workspace.settings.global_.load_timeout = 1
     statuses = list[str]()
     workspace.statusLoadingErrored.connect(statuses.append)
 
     start = time.perf_counter()
-    with pytest.raises(TimeoutError):
-        workspace.loader()
+    run_failed_load(qtbot, workspace, script)
     elapsed = time.perf_counter() - start
 
     assert 0.9 < elapsed < 10.0
     assert server.tokens(Command.LOAD_CODE) == [None]
-    assert statuses == ["Remote server timed out"]
+    assert statuses == ["Remote server timed out", "Error while loading content"]
     assert len(dialogs) == 1
 
 
@@ -987,25 +959,20 @@ def test_closing_the_client_ends_a_load_with_no_time_limit(
 ) -> None:
     server = servers(None)
     connect_through_load_button(workspace, script, mocker, enter_server(workspace, server))
-    workspace.content = script
-    errors = list[TransportClosedError]()
+    statuses = list[str]()
+    workspace.statusLoadingErrored.connect(statuses.append)
 
-    def load() -> None:
-        try:
-            workspace.loader()
-        except TransportClosedError as e:
-            errors.append(e)
-
-    loader_thread = threading.Thread(target=load, name="RemoteLoaderTest", daemon=True)
-    loader_thread.start()
+    future = RemoteWorkspace.load_content(workspace, script)
     qtbot.waitUntil(lambda: server.tokens(Command.LOAD_CODE) == [None], timeout=5000)
 
     workspace.client.close()
-    loader_thread.join(5)
+    qtbot.waitUntil(future.done, timeout=5000)
+    qtbot.waitUntil(lambda: workspace.stack.currentWidget() is workspace.error_page, timeout=5000)
 
-    assert not loader_thread.is_alive()
-    assert [type(e) for e in errors] == [TransportClosedError]
+    assert future.result() == LoadResult.FAILED
+    assert statuses == ["Connection error", "Error while loading content"]
     assert len(dialogs) == 1
+    assert "TransportClosedError" in dialogs[0]
 
 
 def test_connect_keeps_auto_backlog_and_hwm(workspace: RemoteWorkspace) -> None:
@@ -1047,7 +1014,7 @@ def test_client_hwm_follows_the_backlog_when_auto(
     hwm: int | None,
     expected_hwm: int,
 ) -> None:
-    remote_client = mocker.patch("vsview_remote.workspace.RemoteClient")
+    remote_client = mocker.patch("vsview_remote.workspace.VSViewRemoteClient")
     ping_client = mocker.patch("vsview_remote.dialog.RemoteClient")
     workspace.settings.global_.hwm = hwm
 
@@ -1352,3 +1319,107 @@ def test_invalid_curve_keys_are_ignored_when_curve_is_off(workspace: RemoteWorks
 
     assert res is not None
     assert res.active_curve_keys == (None, None, None)
+
+
+def test_teardown_while_client_start_in_progress_closes_new_client(
+    qtbot: QtBot,
+    workspace: RemoteWorkspace,
+    script: Path,
+    dialogs: list[str],
+    mocker: MockerFixture,
+) -> None:
+    remote_client = mocker.patch("vsview_remote.workspace.VSViewRemoteClient")
+    start_entered = threading.Event()
+    release_start = threading.Event()
+
+    def slow_start() -> Any:
+        start_entered.set()
+        release_start.wait(5.0)
+        return remote_client.return_value
+
+    remote_client.return_value.start.side_effect = slow_start
+    connect_through_load_button(workspace, script, mocker)
+
+    future = RemoteWorkspace.load_content(workspace, script)
+    qtbot.waitUntil(start_entered.is_set, timeout=5000)
+
+    workspace.teardown()
+    release_start.set()
+
+    qtbot.waitUntil(future.done, timeout=5000)
+    qtbot.waitUntil(lambda: remote_client.return_value.close.called, timeout=5000)
+    assert remote_client.return_value.close.call_args_list == [call(background=True)]
+    assert dialogs == []
+
+
+def test_teardown_while_load_code_in_flight_cancels_without_error_dialog(
+    qtbot: QtBot,
+    workspace: RemoteWorkspace,
+    servers: Callable[[Handler | None], FakeServer],
+    script: Path,
+    dialogs: list[str],
+    mocker: MockerFixture,
+) -> None:
+    server = servers(None)
+    connect_through_load_button(workspace, script, mocker, enter_server(workspace, server))
+
+    future = RemoteWorkspace.load_content(workspace, script)
+    qtbot.waitUntil(lambda: server.tokens(Command.LOAD_CODE) == [None], timeout=5000)
+
+    workspace.teardown()
+    qtbot.waitUntil(future.done, timeout=5000)
+    _join_close_threads()
+    qtbot.wait(50)
+
+    assert workspace.lifecycle.closing is True
+    assert dialogs == []
+
+
+def test_closing_dialog_during_ping_does_not_block_workspace_reload(
+    qtbot: QtBot,
+    workspace: RemoteWorkspace,
+    servers: Callable[[Handler | None], FakeServer],
+) -> None:
+    server = servers(None)
+
+    def test_then_cancel() -> None:
+        enter_server(workspace, server)()
+        workspace.dialog.test_btn.click()
+        qtbot.waitUntil(lambda: bool(server.requests), timeout=5000)
+        workspace.dialog.reject()
+
+    when_secrets_ready(workspace, test_then_cancel)
+    start = time.perf_counter()
+    res = workspace.prompt_connection_dialog()
+    _join_close_threads()
+    elapsed = time.perf_counter() - start
+
+    assert res is None
+    assert elapsed < 3.0
+    assert workspace.env_scope.pending_tasks() == []
+    assert workspace.task_scope.pending_tasks() == []
+
+
+def test_unexpected_secrets_read_error_unlocks_dialog(
+    workspace: RemoteWorkspace,
+    mocker: MockerFixture,
+) -> None:
+    mocker.patch.object(workspace.dialog.secrets, "read", side_effect=RuntimeError("vault crashed"))
+    observed = list[tuple[bool, bool, bool, str]]()
+
+    def record_then_cancel() -> None:
+        dialog = workspace.dialog
+        ok_btn = dialog.button_box.button(QDialogButtonBox.StandardButton.Ok)
+        observed.append(
+            (dialog.secrets_ready, dialog.test_btn.isEnabled(), ok_btn.isEnabled(), dialog.status_label.text())
+        )
+        dialog.reject()
+
+    when_secrets_ready(workspace, record_then_cancel)
+    res = workspace.prompt_connection_dialog()
+
+    assert res is None
+    assert len(observed) == 1
+    ready, test_enabled, ok_enabled, status_text = observed[0]
+    assert (ready, test_enabled, ok_enabled) == (True, True, True)
+    assert "vault crashed" in status_text

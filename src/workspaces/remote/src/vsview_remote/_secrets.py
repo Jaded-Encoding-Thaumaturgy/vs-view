@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable
 from logging import getLogger
 
@@ -15,26 +16,35 @@ class SessionSecrets:
     def __init__(self, secrets: PluginSecrets, on_error: Callable[[str], object]) -> None:
         self._secrets = secrets
         self._on_error = on_error
+        self._lock = threading.Lock()
         self._session = dict[tuple[str, str], str | None]()
         self._unreadable = set[tuple[str, str]]()
 
-    def get(self, context: str, key: str) -> str | None:
-        if (context, key) in self._session:
-            return self._session[context, key]
+    def read(self, context: str, key: str) -> tuple[str | None, str | None]:
+        with self._lock:
+            if (context, key) in self._session:
+                return self._session[context, key], None
 
         try:
-            return self._secrets.get(context, key)
+            return self._secrets.get(context, key), None
         except SecretsError:
             logger.warning("Could not read the %s/%s secret from the keyring", context, key, exc_info=True)
-            self._unreadable.add((context, key))
-            self._on_error(READ_ERROR_MESSAGE)
-            return None
+            with self._lock:
+                self._unreadable.add((context, key))
+            return None, READ_ERROR_MESSAGE
+
+    def get(self, context: str, key: str) -> str | None:
+        value, error = self.read(context, key)
+        if error is not None:
+            self._on_error(error)
+        return value
 
     def set(self, context: str, key: str, value: str | None) -> None:
-        # The field of an unreadable secret starts empty, so saving it could erase the stored secret.
-        if (context, key) in self._unreadable:
-            self._session[context, key] = value
-            return
+        with self._lock:
+            # The field of an unreadable secret starts empty, so saving it could erase the stored secret.
+            if (context, key) in self._unreadable:
+                self._session[context, key] = value
+                return
 
         try:
             if value:
@@ -43,7 +53,9 @@ class SessionSecrets:
                 self._secrets.delete(context, key)
         except SecretsError:
             logger.warning("Could not save the %s/%s secret to the keyring", context, key, exc_info=True)
-            self._session[context, key] = value
+            with self._lock:
+                self._session[context, key] = value
             self._on_error(WRITE_ERROR_MESSAGE)
         else:
-            self._session.pop((context, key), None)
+            with self._lock:
+                self._session.pop((context, key), None)
