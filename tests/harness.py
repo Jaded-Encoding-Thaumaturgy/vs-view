@@ -34,7 +34,7 @@ from vsview.app.settings.shortcuts import ShortcutManager
 from vsview.app.views.video import CompMode
 from vsview.app.workspace.callbacks import CallbackHandle, CallbackRegistry
 from vsview.types import Frame, Time
-from vsview.vsenv.loop import QtEventLoop
+from vsview.vsenv.loop import QtEventLoop, TaskScope
 
 
 class MockQObject(QObject):
@@ -425,6 +425,9 @@ class HarnessPluginController(QObject):
         self._tmp_path = tmp_path
         self._file_path: Path | None = (tmp_path / "test_script.vpy") if tmp_path else None
         self.env: ManagedEnvironment | None = env
+        self._task_scope = TaskScope("harness")
+        self._env_scope = self._task_scope.child("env").child("plugins")
+        self._ui_scope = self._task_scope.child("ui").child("plugins")
 
         self._current_frame = Frame(0)
         self._current_tab_index = 0
@@ -470,6 +473,14 @@ class HarnessPluginController(QObject):
     @property
     def file_path(self) -> Path | None:
         return self._file_path
+
+    @property
+    def env_scope(self) -> TaskScope:
+        return self._env_scope
+
+    @property
+    def ui_scope(self) -> TaskScope:
+        return self._ui_scope
 
     @property
     def current_frame(self) -> Frame:

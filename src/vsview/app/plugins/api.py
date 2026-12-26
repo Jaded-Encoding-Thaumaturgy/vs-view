@@ -38,7 +38,7 @@ from vsview.app.settings.action import ActionDefinition
 from vsview.app.views.notifications import Notification
 from vsview.app.views.video import BaseGraphicsView, CompMode
 from vsview.types import Frame, Time
-from vsview.vsenv.loop import run_in_loop
+from vsview.vsenv.loop import TaskScope, run_in_loop
 
 from ._controller import get_controller as _get_controller
 from ._interface import (
@@ -635,6 +635,16 @@ class PluginAPI(QObject):
     def file_path(self) -> Path | None:
         """Return the file path of the currently loaded file, or None if not a file."""
         return _get_controller(self).file_path
+
+    @property
+    def env_scope(self) -> TaskScope:
+        """Task scope for plugin background tasks that use the workspace's VapourSynth environment."""
+        return _get_controller(self).env_scope
+
+    @property
+    def ui_scope(self) -> TaskScope:
+        """Task scope for plugin background tasks tied to workspace lifetime but not the VapourSynth environment."""
+        return _get_controller(self).ui_scope
 
     @property
     def current_frame(self) -> Frame:

@@ -329,6 +329,7 @@ class FrameThumbnailList(QListWidget):
     ) -> None:
         super().__init__(parent)
         self.api = api
+        self._thumb_scope = api.env_scope.child("comp.thumbnails")
         self.included_outputs = list[VideoOutputProxy]()
         self._thumbnails_enabled = thumbnails_enabled
         self._active_vs_index: int | None = None
@@ -640,7 +641,9 @@ class FrameThumbnailList(QListWidget):
 
         for item, item_time, voutput, generation in to_start:
             key = (id(item), voutput.vs_index)
-            fut = to_thread_scoped(self, "FetchThumbnail", self._fetch_thumbnail, item, item_time, voutput, generation)
+            fut = to_thread_scoped(
+                self._thumb_scope, "FetchThumbnail", self._fetch_thumbnail, item, item_time, voutput, generation
+            )
             fut.add_done_callback(partial(on_thumbnail_done, key=key))
 
         self.thumbnailProgress.emit(pending, total_batch)
@@ -717,7 +720,7 @@ class FrameThumbnailList(QListWidget):
                 self._active_vs_index = None
                 self._stop_thumbnails.clear()
 
-        return to_thread_in_lane(TaskLane.WAITER, self, "CancelWaitThumbnails", wait_and_clear)
+        return to_thread_in_lane(TaskLane.WAITER, self.api.env_scope, "CancelWaitThumbnails", wait_and_clear)
 
 
 class ProgressBar(QProgressBar):

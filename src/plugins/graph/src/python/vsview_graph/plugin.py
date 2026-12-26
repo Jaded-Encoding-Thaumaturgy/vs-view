@@ -297,7 +297,9 @@ class GraphPlugin(WidgetPluginBase[GraphSettings, None]):
             self._graph_cache[key] = cached
             apply_graph(cached)
 
-        return to_thread_scoped(self, "ExtractGraph", self._extract_graph, key, source_clip).map(finish, on_loop=True)
+        return to_thread_scoped(self.api.env_scope, "ExtractGraph", self._extract_graph, key, source_clip).map(
+            finish, on_loop=True
+        )
 
     @Slot()
     def _on_web_ready(self) -> None:
@@ -448,7 +450,7 @@ class GraphPlugin(WidgetPluginBase[GraphSettings, None]):
         if cached is None and (source_clip := self._resolve_source_clip(key)) is None:
             return
 
-        @run_in_background(name="CopyNodeInfo", owner=self)
+        @run_in_background(name="CopyNodeInfo", owner=self.api.env_scope)
         def build_info() -> tuple[CachedGraph, str] | None:
             nonlocal cached
             if cached is None and (source_clip is None or (cached := self._extract_graph(key, source_clip)) is None):
@@ -507,7 +509,7 @@ class GraphPlugin(WidgetPluginBase[GraphSettings, None]):
 
         direction = fallback(self._view_direction, self.settings.global_.direction)
 
-        @run_in_background(name="ExportGraph", owner=self)
+        @run_in_background(name="ExportGraph", owner=self.api.env_scope)
         def get_graph() -> tuple[CachedGraph, str] | None:
             nonlocal cached
             if cached is None and (source_clip is None or (cached := self._extract_graph(key, source_clip)) is None):
@@ -577,7 +579,7 @@ class GraphPlugin(WidgetPluginBase[GraphSettings, None]):
     def _copy_image(self, data_base64: str) -> None:
         assert_main_thread("GraphPlugin._copy_image")
 
-        @run_in_background(name="DecodeImage", owner=self)
+        @run_in_background(name="DecodeImage", owner=self.api.ui_scope)
         def decode_image() -> QImage:
             encoded = data_base64.split(",", 1)[-1].strip()
             image = QImage()
@@ -595,12 +597,14 @@ class GraphPlugin(WidgetPluginBase[GraphSettings, None]):
 
         decode_image().map(on_decoded, on_loop=True)
 
-    @run_in_background(name="SaveImage")
-    def _save_image(self, path: str, data_base64: str) -> None:
-        encoded = data_base64.split(",", 1)[-1].strip()
-        if not (data := base64.b64decode(encoded, validate=True)):
-            self.api.notify("Failed to save graph image: the image is empty", "error", self.display_name)
-            return
-        Path(path).write_bytes(data)
-        self.api.statusMessage.emit(f"Saved graph image to {path}")
-        logger.info("Saved graph image to %s", path)
+    def _save_image(self, path: str, data_base64: str) -> UnifiedFuture[None]:
+        def save() -> None:
+            encoded = data_base64.split(",", 1)[-1].strip()
+            if not (data := base64.b64decode(encoded, validate=True)):
+                self.api.notify("Failed to save graph image: the image is empty", "error", self.display_name)
+                return
+            Path(path).write_bytes(data)
+            self.api.statusMessage.emit(f"Saved graph image to {path}")
+            logger.info("Saved graph image to %s", path)
+
+        return to_thread_scoped(self.api.ui_scope, "SaveImage", save)

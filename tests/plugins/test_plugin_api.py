@@ -1,15 +1,18 @@
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable
 from datetime import timedelta
 
 import pytest
+from pytestqt.qtbot import QtBot
 from vsengine import ManagedEnvironment
 
 from tests.harness import HarnessPluginController
 from vsview.app.outputs.video import VideoOutput
 from vsview.app.settings import SettingsManager
 from vsview.app.tools.cropping.plugin import RegionSelectorPlugin
+from vsview.app.workspace import PythonScriptWorkspace
 from vsview.types import Frame
 from vsview.vsenv.loop import QtEventLoop
 
@@ -59,3 +62,33 @@ def test_video_output_proxy_converts_time_to_frame(
     harness: HarnessPluginController, seconds: float, expected: int
 ) -> None:
     assert harness.current_voutput.time_to_frame(timedelta(seconds=seconds)) == Frame(expected)
+
+
+def test_plugin_api_task_scopes_nest_under_workspace_scopes(qtbot: QtBot, qt_event_loop: QtEventLoop) -> None:
+    ws = PythonScriptWorkspace()
+    qtbot.addWidget(ws)
+    api = ws.plugin_controller.api
+
+    env_started = threading.Event()
+    ui_started = threading.Event()
+    release = threading.Event()
+
+    def hold(started: threading.Event) -> None:
+        started.set()
+        release.wait(5.0)
+
+    env_child = api.env_scope.child("test.env")
+    env_fut = env_child.to_thread("PluginEnvTask", hold, env_started)
+    ui_fut = api.ui_scope.to_thread("PluginUiTask", hold, ui_started)
+    try:
+        assert env_started.wait(2.0)
+        assert ui_started.wait(2.0)
+        assert [t.name for t in ws.env_scope.pending_tasks()] == ["PluginEnvTask"]
+        assert [t.name for t in ws.ui_scope.pending_tasks()] == ["PluginUiTask"]
+        assert {t.name for t in ws.task_scope.pending_tasks()} == {"PluginEnvTask", "PluginUiTask"}
+    finally:
+        release.set()
+
+    assert ws.task_scope.wait(timeout_ms=2000) == 0
+    assert env_fut.done()
+    assert ui_fut.done()

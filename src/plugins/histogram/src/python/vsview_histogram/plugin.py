@@ -668,7 +668,7 @@ class HistogramPlugin(WidgetPluginBase[GlobalSettings]):
         cie_render_mode = self.settings.global_.cie.render_mode
         cached_cie_nodes = self.cie_nodes.get(voutput) if active_tab == 4 else None
 
-        @run_in_background(name="UpdateHistogramTab-00-02-03", owner=self)
+        @run_in_background(name="UpdateHistogramTab-00-02-03", owner=self.api.env_scope)
         def get_frame() -> vs.VideoFrame:
             with self.api.blocker(self):
                 return voutput.vs_output.clip.get_frame(frame_n)
@@ -692,7 +692,7 @@ class HistogramPlugin(WidgetPluginBase[GlobalSettings]):
         if active_tab in (0, 2, 3):
             return get_frame().map(update_tabs_simple, on_loop=True)
 
-        @run_in_background(name="UpdateHistogramTab-04", owner=self)
+        @run_in_background(name="UpdateHistogramTab-04", owner=self.api.env_scope)
         def get_cie_reqs() -> tuple[tuple[vs.VideoNode, vs.VideoNode], vs.VideoFrame | None, vs.VideoFrame]:
             clip = voutput.vs_output.clip
             with clip.get_frame(frame_n) as fram:

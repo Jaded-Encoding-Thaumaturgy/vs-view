@@ -25,7 +25,7 @@ from vsview.app.settings import SettingsManager
 from vsview.app.utils import QObjectSet, has_overriding_method
 from vsview.app.views import NotificationSeverity
 from vsview.types import Frame, Time
-from vsview.vsenv.loop import assert_main_thread, run_in_loop
+from vsview.vsenv.loop import TaskScope, assert_main_thread, run_in_loop
 
 from ._interface import _PluginKeyRegistry, _PluginLike, _PluginSettingsStore, _SettingsProxy, _ViewportCursorReset
 from .contracts import AudioOutputProxy, VideoOutputProxy
@@ -75,6 +75,8 @@ class PluginWorkspaceController(QObject):
     def __init__(self, workspace: LoaderWorkspace[Any]) -> None:
         super().__init__(workspace)
         self.__workspace = workspace
+        self._env_scope = workspace.env_scope.child("plugins")
+        self._ui_scope = workspace.ui_scope.child("plugins")
         self.__settings_store = _PluginSettingsStore(self._get_file_path)
         self.__cursor_reset = _ViewportCursorReset()
         self.__missed_while_hidden: QObjectSet[WidgetPluginBase[Any, Any]] = QObjectSet()
@@ -118,6 +120,14 @@ class PluginWorkspaceController(QObject):
     @property
     def file_path(self) -> Path | None:
         return self._get_file_path()
+
+    @property
+    def env_scope(self) -> TaskScope:
+        return self._env_scope
+
+    @property
+    def ui_scope(self) -> TaskScope:
+        return self._ui_scope
 
     @property
     def current_frame(self) -> Frame:

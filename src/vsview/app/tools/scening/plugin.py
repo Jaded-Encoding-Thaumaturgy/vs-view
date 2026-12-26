@@ -554,7 +554,7 @@ class SceningPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
 
     def shutdown_exports(self) -> Any:
         if self.export_manager.is_running:
-            to_thread_in_lane(TaskLane.WAITER, self, "ShutdownSceningExport", self.export_manager.shutdown)
+            to_thread_in_lane(TaskLane.WAITER, self.api.ui_scope, "ShutdownSceningExport", self.export_manager.shutdown)
 
     @Slot()
     def on_new_scene(self) -> None:
