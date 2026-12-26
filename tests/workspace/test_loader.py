@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import threading
+import time
 from collections.abc import Callable, Generator, Sequence
 from concurrent.futures import Future
 from pathlib import Path
@@ -753,7 +754,7 @@ def test_a_reload_is_refused_while_a_task_of_the_workspace_still_runs(
     qtbot.waitUntil(lambda: fut.done() and ws.lifecycle.phase is Phase.LOADED, timeout=3000)
     env_before = ws.env
     gate = threading.Event()
-    task = ws.loop.to_thread_scoped(ws, "SlowPluginTask", gate.wait, 10)
+    task = ws.loop.to_thread_scoped(ws.env_scope, "SlowPluginTask", gate.wait, 10)
 
     fut_refused = ws.reload_content()
     qtbot.waitUntil(fut_refused.done, timeout=5000)
@@ -1411,3 +1412,124 @@ def test_script_scenes_reach_plugins_and_are_replaced_on_reload(qtbot: QtBot, tm
     assert ws.plugin_controller.api.script_scenes == (
         ScriptScene("OP", (ScriptRange(0, 20, "intro"),), outputs=frozenset({0})),
     )
+
+
+def test_init_load_exception_recovers_to_failed_phase(qtbot: QtBot) -> None:
+    class _FailingInitWorkspace(ConcreteLoaderWorkspace):
+        def __init__(self) -> None:
+            super().__init__()
+            self.fail_once = True
+
+        @override
+        def init_load(self, frame: int | None = None, time: float | None = None, tab_index: int | None = None) -> None:
+            if self.fail_once:
+                self.fail_once = False
+                raise RuntimeError("init failed")
+            super().init_load(frame, time, tab_index)
+
+    ws = _FailingInitWorkspace()
+    qtbot.addWidget(ws)
+
+    fut = ws.load_content("first")
+    qtbot.waitUntil(fut.done, timeout=3000)
+
+    with pytest.raises(RuntimeError, match="init failed"):
+        fut.result()
+    assert ws.lifecycle.phase is Phase.FAILED
+    assert ws.stack.currentWidget() is ws.error_page
+
+
+def test_teardown_does_not_block_gui_thread_while_script_is_running(
+    qtbot: QtBot,
+    tmp_path: Path,
+) -> None:
+    started, gate = threading.Event(), threading.Event()
+    script_file = tmp_path / "blocking_teardown.vpy"
+    script_file.write_text(
+        script_source(wait_for_gate) + script_source(blank_clip_script, length=10),
+        encoding="utf-8",
+    )
+    ws = ConcreteScriptWorkspace()
+    qtbot.addWidget(ws)
+    ws.vsargs = {"started": started, "gate": gate}
+
+    ws.load_content(script_file)
+    qtbot.waitUntil(started.is_set, timeout=5000)
+    env = ws.env
+
+    t0 = time.perf_counter()
+    disposal = ws.teardown()
+    elapsed = time.perf_counter() - t0
+    done_before_gate = disposal.done()
+
+    gate.set()
+    qtbot.waitUntil(disposal.done, timeout=5000)
+
+    assert elapsed < 1.0
+    assert done_before_gate is False
+    assert env.disposed is True
+
+
+def _failing_after_gate(*, started: threading.Event, gate: threading.Event) -> None:
+    started.set()
+    gate.wait(5)
+    raise ValueError("boom after close")
+
+
+def test_closing_during_failing_script_suppresses_error_dialog(
+    qtbot: QtBot,
+    tmp_path: Path,
+    mocker: MockerFixture,
+) -> None:
+    mock_dialog = mocker.patch("vsview.app.error.display_error_dialog", return_value=0)
+    started, gate = threading.Event(), threading.Event()
+    script_file = tmp_path / "fail_on_close.vpy"
+    script_file.write_text(script_source(_failing_after_gate), encoding="utf-8")
+    ws = ConcreteScriptWorkspace()
+    qtbot.addWidget(ws)
+    ws.vsargs = {"started": started, "gate": gate}
+
+    fut = ws.load_content(script_file)
+    qtbot.waitUntil(started.is_set, timeout=5000)
+
+    disposal = ws.teardown()
+    gate.set()
+    qtbot.waitUntil(lambda: disposal.done() and fut.done(), timeout=5000)
+
+    assert mock_dialog.called is False
+
+
+def _dual_second_fails_script(length: int = 10) -> None:
+    import vapoursynth as vs
+
+    good = vs.core.std.BlankClip(length=length, width=64, height=64, format=vs.RGB24, fpsnum=24, fpsden=1)
+    good = vs.core.std.SetFrameProps(
+        good, _Matrix=vs.MATRIX_RGB, _Primaries=vs.PRIMARIES_BT709, _Transfer=vs.TRANSFER_BT709
+    )
+
+    def boom(n: int, f: vs.VideoFrame) -> vs.VideoFrame:
+        raise ValueError("broken second output")
+
+    bad = good.std.ModifyFrame(good, boom)
+    good.set_output(0)
+    bad.set_output(1)
+
+
+def test_tab_switch_render_error_restores_loaded_page_enabled(
+    qtbot: QtBot,
+    tmp_path: Path,
+) -> None:
+    script_file = tmp_path / "dual_bad.vpy"
+    script_file.write_text(script_source(_dual_second_fails_script, length=10), encoding="utf-8")
+    ws = ConcreteScriptWorkspace()
+    qtbot.addWidget(ws)
+    ws.global_settings.loaded_page_disable_duration = 10
+
+    fut = ws.load_content(script_file)
+    qtbot.waitUntil(lambda: fut.done() and ws.lifecycle.phase is Phase.LOADED, timeout=5000)
+
+    ws.tab_manager.switch_tab(1)
+    qtbot.waitUntil(lambda: ws.lifecycle.phase is Phase.FAILED, timeout=5000)
+    qtbot.wait(50)
+
+    assert ws.loaded_page.isEnabled() is True

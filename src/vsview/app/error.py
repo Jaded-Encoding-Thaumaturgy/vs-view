@@ -9,6 +9,7 @@ from typing import Any, Literal, NamedTuple, Protocol, runtime_checkable
 
 from PySide6.QtGui import QFontMetrics, Qt
 from PySide6.QtWidgets import QGridLayout, QMessageBox, QSpacerItem, QStyle, QWidget
+from shiboken6 import Shiboken
 from vsengine.vpy import ExecutionError
 
 from ..assets import get_monospace_font
@@ -36,12 +37,42 @@ class ExceptionLike(Protocol):
     frames: Sequence[StackFrame] | None = None
 
 
-class ErrorLocationInfo(NamedTuple):
-    filename: str | None
-    lineno: int | None
+class ResolvedScriptError(NamedTuple):
     exc_type: str
     exc_msg: str
+    filename: str | None
+    lineno: int | None
     code_line: str | None = None
+    formatted_traceback: str | None = None
+    frames: Sequence[StackFrame] | None = None
+
+
+class ErrorLocationInfo(NamedTuple):
+    exc_type: str
+    exc_msg: str
+    filename: str | None
+    lineno: int | None
+    code_line: str | None = None
+
+
+class ScriptLoadError(RuntimeError):
+    """Structured script loading or execution error reported back to the main thread."""
+
+    def __init__(
+        self,
+        error: BaseException | Any,
+        user_script_path: str,
+        status_message: str,
+        *,
+        phase: Literal["loading", "running"] = "running",
+        header_suffix: str = "",
+    ) -> None:
+        super().__init__(str(error))
+        self.error = error
+        self.user_script_path = user_script_path
+        self.status_message = status_message
+        self.phase: Literal["loading", "running"] = phase
+        self.header_suffix = header_suffix
 
 
 def is_user_script_frame(
@@ -135,7 +166,7 @@ def resolve_error_location(
         else:
             filename, lineno, code_line = user_script_path, None, None
 
-        return ErrorLocationInfo(filename or user_script_path, lineno, e.__class__.__name__, str(e), code_line)
+        return ErrorLocationInfo(e.__class__.__name__, str(e), filename or user_script_path, lineno, code_line)
 
     if isinstance(error, ExceptionLike):
         filename = error.filename
@@ -154,11 +185,11 @@ def resolve_error_location(
                         code_line = cl
                     break
 
-        return ErrorLocationInfo(filename or user_script_path, lineno, error.exc_type, error.exc_msg, code_line)
+        return ErrorLocationInfo(error.exc_type, error.exc_msg, filename or user_script_path, lineno, code_line)
 
     if isinstance(error, SyntaxError) and error.filename is not None and error.lineno is not None:
         code_line = error.text.strip() if error.text else None
-        return ErrorLocationInfo(error.filename, error.lineno, "SyntaxError", error.msg or str(error), code_line)
+        return ErrorLocationInfo("SyntaxError", error.msg or str(error), error.filename, error.lineno, code_line)
 
     if isinstance(error, BaseException):
         tb = TracebackException.from_exception(error)
@@ -167,13 +198,16 @@ def resolve_error_location(
             filename, lineno, code_line = result
         else:
             filename, lineno, code_line = user_script_path, None, None
-        return ErrorLocationInfo(filename or user_script_path, lineno, error.__class__.__name__, str(error), code_line)
+        return ErrorLocationInfo(error.__class__.__name__, str(error), filename or user_script_path, lineno, code_line)
 
-    return ErrorLocationInfo(user_script_path, None, getattr(error, "__class__", type(error)).__name__, str(error))
+    return ErrorLocationInfo(getattr(error, "__class__", type(error)).__name__, str(error), user_script_path, None)
 
 
 @run_in_loop(return_future=False)
 def display_error_dialog(parent: QWidget, message: str, title: str = "Error") -> int:
+    if not Shiboken.isValid(parent):
+        return 0
+
     font = get_monospace_font()
     metrics = QFontMetrics(font)
 

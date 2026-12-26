@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import linecache
 import os
+import threading
 from collections.abc import Callable
+from datetime import time
 from importlib.util import find_spec
 from pathlib import Path
 from typing import Any, override
@@ -10,7 +12,7 @@ from typing import Any, override
 import pytest
 import vapoursynth as vs
 from pydantic import BaseModel
-from PySide6.QtCore import QMimeData, QPointF, Qt, QUrl
+from PySide6.QtCore import QMimeData, QPointF, Qt, QTimer, QUrl
 from PySide6.QtGui import QDragEnterEvent, QDragMoveEvent, QDropEvent
 from PySide6.QtWidgets import QFileDialog, QWidget
 from pytest_mock import MockerFixture
@@ -691,3 +693,33 @@ def test_quick_script_failed_save_keeps_the_old_file(
     assert finished == []
     assert target.read_bytes() == b"old content\n"
     assert [p.name for p in tmp_path.iterdir()] == ["script.vpy"]
+
+
+def _gated_autosave_script(*, started: threading.Event, gate: threading.Event) -> None:
+    started.set()
+    gate.wait(5)
+
+
+def test_autosave_timer_does_not_restart_when_workspace_closes_during_load(
+    qtbot: QtBot,
+    python_workspace: PythonScriptWorkspace,
+    tmp_path: Path,
+) -> None:
+    started, gate = threading.Event(), threading.Event()
+    script_file = tmp_path / "closing_autosave.vpy"
+    script_file.write_text(
+        script_source(_gated_autosave_script) + script_source(blank_clip_script, length=5),
+        encoding="utf-8",
+    )
+    SettingsManager.global_settings.autosave = time(0, 0, 1)
+
+    ws = python_workspace
+    ws.vsargs = {"started": started, "gate": gate}
+    fut = ws.load_content(script_file)
+    qtbot.waitUntil(started.is_set, timeout=5000)
+
+    disposal = ws.teardown()
+    gate.set()
+    qtbot.waitUntil(lambda: disposal.done() and fut.done(), timeout=5000)
+
+    assert not any(timer.isActive() for timer in ws.findChildren(QTimer))

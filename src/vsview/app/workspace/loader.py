@@ -6,7 +6,7 @@ import re
 from abc import abstractmethod
 from collections import deque
 from collections.abc import Callable, Iterable, Sequence
-from concurrent.futures import Future, wait
+from concurrent.futures import Future
 from contextlib import ExitStack, suppress
 from dataclasses import dataclass, field
 from functools import partial
@@ -30,7 +30,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 from shiboken6 import Shiboken
-from vsengine import UnifiedFuture, keep_environment
+from vsengine import UnifiedFuture
 from vsengine.loops import Cancelled
 from vsengine.policy import ManagedEnvironment
 from vsengine.vpy import ExecutionError, Script, load_code, load_script
@@ -38,10 +38,11 @@ from vsengine.vpy import ExecutionError, Script, load_code, load_script
 from ...api.info import Context
 from ...api.scening import ScriptScene
 from ...env import getenv_bool
-from ...types import Frame
+from ...types import Frame, Time
 from ...vsenv import TaskLane, assert_main_thread, assert_not_main_thread, unset_environment
 from ...vsenv.loop import TaskInfo
 from ..cache.job import JobState
+from ..error import ResolvedScriptError, ScriptLoadError, resolve_error_location, show_error
 from ..outputs import AudioMetadata, AudioOutput, OutputsManager, VideoMetadata, VideoOutput
 from ..plugins._controller import PluginWorkspaceController
 from ..plugins.api import WidgetPluginBase
@@ -67,7 +68,7 @@ logger = getLogger(__name__)
 
 
 @dataclass(slots=True)
-class _LoadRun[T]:
+class LoadRun[T]:
     content: T
     reload: bool
     replacing: bool
@@ -112,6 +113,8 @@ class LoaderWorkspace[T](BaseWorkspace):
         super().__init__(parent)
 
         self.reload_count = 0
+        self._tab_disable_timer: QTimer | None = None
+        self._tab_switch_token = 0
 
         self.stack = QStackedWidget(self)
         self.current_layout.addWidget(self.stack)
@@ -128,7 +131,7 @@ class LoaderWorkspace[T](BaseWorkspace):
         self.empty_page = QWidget(self)
         self.empty_layout = QVBoxLayout(self.empty_page)
         self.empty_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.load_btn = QPushButton(f"Load {self.title}")
+        self.load_btn = QPushButton(f"Load {self.title}", self.empty_page)
         self.load_btn.setFixedSize(200, 50)
         self.load_btn.setWhatsThis(
             format_whats_this(
@@ -145,7 +148,7 @@ class LoaderWorkspace[T](BaseWorkspace):
         self.error_page = QWidget(self)
         self.error_layout = QHBoxLayout(self.error_page)
         self.error_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.reload_btn = QPushButton(f"Reload {self.title}")
+        self.reload_btn = QPushButton(f"Reload {self.title}", self.error_page)
         self.reload_btn.setFixedSize(200, 50)
         self.reload_btn.setWhatsThis(
             format_whats_this(
@@ -156,7 +159,7 @@ class LoaderWorkspace[T](BaseWorkspace):
         )
         self.reload_btn.clicked.connect(self._on_reload_failed)
         self.error_layout.addWidget(self.reload_btn)
-        self.error_load_btn = QPushButton(f"Load {self.title}")
+        self.error_load_btn = QPushButton(f"Load {self.title}", self.error_page)
         self.error_load_btn.setFixedSize(200, 50)
         self.error_load_btn.setWhatsThis(
             format_whats_this(
@@ -245,6 +248,7 @@ class LoaderWorkspace[T](BaseWorkspace):
             self.tab_manager,
             self.tbar,
             parent=self,
+            scope=self.env_scope.child("playback"),
         )
 
         # Connect PlaybackManager signals to UI handlers
@@ -258,7 +262,12 @@ class LoaderWorkspace[T](BaseWorkspace):
             lambda index: setattr(self.outputs_manager, "current_audio_index", index)
         )
 
-        self.render_cache = RenderCacheController(self.loop, self.outputs_manager, parent=self)
+        self.render_cache = RenderCacheController(
+            self.loop,
+            self.outputs_manager,
+            parent=self,
+            scope=self.env_scope.child("render_cache"),
+        )
         self.render_cache.changed.connect(self._on_render_cache_changed)
         self.render_cache.notificationRequested.connect(self.notificationRequested)
 
@@ -384,51 +393,65 @@ class LoaderWorkspace[T](BaseWorkspace):
         sm.register_shortcut(ActionID.SWITCH_NEXT_TAB, lambda: self.tab_manager.switch_tab(delta=1), self)
 
     @override
+    def clear_env_cache_if_alive(self) -> None:
+        if self.lifecycle.phase not in (Phase.LOADING, Phase.REPLACING, Phase.CLOSING, Phase.CLOSED):
+            super().clear_env_cache_if_alive()
+
+    @override
+    def on_teardown_started(self) -> None:
+        super().on_teardown_started()
+        self._cancel_tab_disable_timer()
+
+    @override
     def _finish_tasks(self) -> Sequence[Future[Any]]:
+        assert_main_thread("LoaderWorkspace._finish_tasks")
+        self._cancel_tab_disable_timer()
         self.playback.stop()
-        self.playback.invalidate_renders()
-        self.playback.state.wait_for_cleanup(0, stall_cb=lambda: self.statusLoadingStarted.emit("Clearing buffer..."))
+        self.playback.invalidate_renders(clear_pending=True)
         render_cache_release = self.render_cache.release()
         self.plugin_controller.on_workspace_destroy()
-        self.loop.wait_for_threads(self.task_timeout_ms, owner=self)
 
-        return [*(task.future for task in self.loop.pending_tasks(owner=self)), render_cache_release]
+        return [
+            *(task.future for task in self.task_scope.pending_tasks()),
+            *self.playback.state.pending_cleanup_futures(),
+            render_cache_release,
+        ]
 
     @override
     def _release_content(self) -> Sequence[Future[Any]]:
+        assert_main_thread("LoaderWorkspace._release_content")
         pending_futures = list[Future[Any]]()
         render_cache_release = self.render_cache.release()
         if not render_cache_release.done():
             pending_futures.append(render_cache_release)
 
-        if (env := self._env) is None or env.disposed:
+        with self._env_lock:
+            env = self._env
+
+        if env is None or env.disposed:
             # Their run's environment is gone, and VapourSynth calls made outside an environment are undefined.
             self._unload_callbacks.take_all()
         else:
             with env.use():
-
-                @keep_environment
-                def run_cb(cb: Callable[[], Any]) -> Any:
-                    return (
-                        None
-                        if isinstance(owner := getattr(cb, "__self__", None), QObject) and not Shiboken.isValid(owner)
-                        else cb()
-                    )
-
-                done, _ = wait(self.loop.from_thread(partial(run_cb, cb)) for cb in self._release_callbacks.snapshot())
-            for f in done:
-                if (exc := f.exception()) is not None:
-                    self._notify(
-                        f"A release callback failed: {exc}",
-                        Notification.Severity.ERROR,
-                        title="Workspace",
-                        exc_info=exc,
-                    )
-                elif (result := f.result()) is not None:
-                    if isinstance(result, Future):
-                        pending_futures.append(result)
-                    elif isinstance(result, Iterable) and not isinstance(result, (str, bytes, enum.Flag)):
-                        pending_futures.extend(item for item in result if isinstance(item, Future))
+                for cb in self._release_callbacks.snapshot():
+                    if isinstance(owner := getattr(cb, "__self__", None), QObject) and not Shiboken.isValid(owner):
+                        continue
+                    try:
+                        result = cb()
+                    except Cancelled as exc:
+                        logger.debug("Release callback %r of %r was cancelled: %s", cb, self, exc)
+                    except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception]
+                        self._notify(
+                            f"A release callback failed: {exc}",
+                            Notification.Severity.ERROR,
+                            title="Workspace",
+                            exc_info=exc,
+                        )
+                    else:
+                        if isinstance(result, Future):
+                            pending_futures.append(result)
+                        elif isinstance(result, Iterable) and not isinstance(result, (str, bytes, enum.Flag)):
+                            pending_futures.extend(item for item in result if isinstance(item, Future))
 
         self.outputs_manager.clear()
 
@@ -477,6 +500,13 @@ class LoaderWorkspace[T](BaseWorkspace):
 
         self.render_cache.set_ranges({})
         self.render_cache.set_concurrency_override(None)
+
+        if frame is not None:
+            self.playback.state.current_frame = frame
+        if time is not None:
+            self.playback.state.current_time = Time(seconds=time)
+        if tab_index is not None:
+            self.outputs_manager.current_video_index = tab_index
 
         try:
             PluginManager.wait_for_loaded()
@@ -539,7 +569,7 @@ class LoaderWorkspace[T](BaseWorkspace):
                 f.try_set_result(LoadResult.STOPPED)
                 return
 
-            run = _LoadRun(
+            run = LoadRun(
                 content=content,
                 reload=False,
                 replacing=phase is Phase.REPLACING,
@@ -575,14 +605,14 @@ class LoaderWorkspace[T](BaseWorkspace):
                 return
 
             logger.debug("Reloading content: %r", self.content)
-            run = _LoadRun(content=self.content, reload=True, replacing=True, result_fut=f)
+            run = LoadRun(content=self.content, reload=True, replacing=True, result_fut=f)
             self._start_run(run)
 
         fut = UnifiedFuture[LoadResult]()
         self.loop.from_thread(start, fut).catch(fut.try_set_exception)
         return fut
 
-    def _start_run(self, run: _LoadRun[T]) -> None:
+    def _start_run(self, run: LoadRun[T]) -> None:
         assert_main_thread("LoaderWorkspace._start_run")
 
         if run.reload and getenv_bool("VSVIEW_DEBUG"):
@@ -592,7 +622,7 @@ class LoaderWorkspace[T](BaseWorkspace):
             if run.replacing:
                 # Disable UI interaction so the user can't fuck this up
                 self.playback.stop()
-                self.playback.invalidate_renders()
+                self.playback.invalidate_renders(clear_pending=True)
                 if run.reload:
                     self.on_before_reload()
                     run.content = self.content
@@ -608,10 +638,11 @@ class LoaderWorkspace[T](BaseWorkspace):
                     self.playback.state.wait_for_cleanup(
                         0.25,
                         stall_cb=lambda: self.statusLoadingStarted.emit("Clearing buffer..."),
+                        max_wait=self.task_timeout_ms / 1000,
                     )
-                    self.loop.wait_for_threads(self.task_timeout_ms, owner=self)
+                    self.env_scope.wait(self.task_timeout_ms)
                     self.loop.next_cycle().result()
-                    return self.loop.pending_tasks(owner=self)
+                    return self.env_scope.pending_tasks()
 
                 def commit_replacement(still_running: list[TaskInfo]) -> None:
                     assert_main_thread("LoaderWorkspace._commit_replacement")
@@ -639,7 +670,7 @@ class LoaderWorkspace[T](BaseWorkspace):
                     disposal = self.release_environment(strict=False, timeout=self.task_timeout_ms / 1000)
                     self._continue_run(run, disposal, lambda _: self._after_disposal(run))
 
-                fut = self.loop.to_thread_in_lane(TaskLane.WAITER, self, run.task_name, wait_for_replacement)
+                fut = self.loop.to_thread_in_lane(TaskLane.WAITER, self.env_scope, run.task_name, wait_for_replacement)
                 self._continue_run(run, fut, commit_replacement)
                 return
 
@@ -647,17 +678,27 @@ class LoaderWorkspace[T](BaseWorkspace):
             self.set_loading_page()
             self.statusLoadingStarted.emit("Loading...")
             self.content = run.content
-            self._ensure_plugins(run).map(lambda _: self._launch_init_load(run))
+
+            def begin_after_disposals(_: None = None) -> None:
+                assert run.generation is not None
+                run.generation.check()
+                self._continue_run(run, self._ensure_plugins(run), lambda _: self._launch_init_load(run))
+
+            self._continue_run(
+                run,
+                self.pending_disposals_future(timeout=self.task_timeout_ms / 1000),
+                begin_after_disposals,
+            )
 
         self._run_stage(run, step)
 
-    def _run_stage(self, run: _LoadRun[T], fn: Callable[[], None]) -> None:
+    def _run_stage(self, run: LoadRun[T], fn: Callable[[], None]) -> None:
         try:
             fn()
         except (StaleGenerationError, Cancelled, Exception) as exc:  # ruff: ignore[catch-exception-or-base-exception]
             self._handle_stage_error(run, exc)
 
-    def _handle_stage_error(self, run: _LoadRun[T], exc: BaseException) -> None:
+    def _handle_stage_error(self, run: LoadRun[T], exc: BaseException) -> None:
         if isinstance(exc, StaleGenerationError):
             logger.debug("The load of %r stopped because the workspace is closing", run.content)
             run.ui.close()
@@ -680,7 +721,7 @@ class LoaderWorkspace[T](BaseWorkspace):
         else:
             raise exc
 
-    def _continue_run[R](self, run: _LoadRun[T], fut: UnifiedFuture[R], on_ok: Callable[[R], None]) -> None:
+    def _continue_run[R](self, run: LoadRun[T], fut: UnifiedFuture[R], on_ok: Callable[[R], None]) -> None:
         def handle_ok(result: R) -> None:
             if not Shiboken.isValid(self):
                 run.resolve(LoadResult.STOPPED)
@@ -701,7 +742,7 @@ class LoaderWorkspace[T](BaseWorkspace):
 
         fut.map(handle_ok, on_loop=True).catch(handle_error, on_loop=True).add_done_callback(on_unhandled)
 
-    def _after_disposal(self, run: _LoadRun[T]) -> None:
+    def _after_disposal(self, run: LoadRun[T]) -> None:
         assert_main_thread("LoaderWorkspace._after_disposal")
         assert run.generation is not None
         run.generation.check()
@@ -717,9 +758,9 @@ class LoaderWorkspace[T](BaseWorkspace):
             self.set_loading_page()
             self.statusLoadingStarted.emit("Loading...")
             self.content = run.content
-            self._ensure_plugins(run).map(lambda _: self._launch_init_load(run))
+            self._continue_run(run, self._ensure_plugins(run), lambda _: self._launch_init_load(run))
 
-    def _ensure_plugins(self, run: _LoadRun[T]) -> UnifiedFuture[None]:
+    def _ensure_plugins(self, run: LoadRun[T]) -> UnifiedFuture[None]:
         assert_main_thread("LoaderWorkspace._ensure_plugins_then_load")
         from ..plugins.manager import PluginManager
 
@@ -735,14 +776,14 @@ class LoaderWorkspace[T](BaseWorkspace):
         PluginManager.call_when_loaded(finish_init)
         return fut
 
-    def _launch_init_load(self, run: _LoadRun[T]) -> None:
+    def _launch_init_load(self, run: LoadRun[T]) -> None:
         assert_main_thread("LoaderWorkspace._launch_init_load")
         assert run.generation is not None
         run.generation.check()
         self.init_load(run.frame, run.time, run.tab_index)
         self._launch_outputs_load(run)
 
-    def _launch_outputs_load(self, run: _LoadRun[T]) -> None:
+    def _launch_outputs_load(self, run: LoadRun[T]) -> None:
         assert_main_thread("LoaderWorkspace._launch_outputs_load")
         assert run.generation is not None
         run.generation.check()
@@ -750,7 +791,7 @@ class LoaderWorkspace[T](BaseWorkspace):
         last_frame = self.playback.state.current_frame
         audio_delay = self.tbar.playback_container.audio_delay
 
-        def load_outputs() -> tuple[list[VideoOutput], list[AudioOutput]] | None:
+        def load_outputs() -> tuple[list[VideoOutput], list[AudioOutput]] | ScriptLoadError | None:
             if run.reload:
                 with loader_lock:
                     if local_packages := find_local_packages():
@@ -761,19 +802,33 @@ class LoaderWorkspace[T](BaseWorkspace):
 
             return self._get_outputs(last_frame=last_frame, audio_delay=audio_delay)
 
-        fut = self.loop.to_thread_scoped(self, "LoadOutputs", load_outputs)
+        fut = self.loop.to_thread_scoped(self.env_scope, "LoadOutputs", load_outputs)
         self._continue_run(run, fut, lambda outputs: self._commit_outputs(run, outputs))
 
-    def _commit_outputs(self, run: _LoadRun[T], outputs: tuple[list[VideoOutput], list[AudioOutput]] | None) -> None:
+    def _commit_outputs(
+        self,
+        run: LoadRun[T],
+        outputs: tuple[list[VideoOutput], list[AudioOutput]] | ScriptLoadError | None,
+    ) -> None:
         assert_main_thread("LoaderWorkspace._commit_outputs")
         assert run.generation is not None
         generation = run.generation
         generation.check()
 
         # The workspace can't be in a state where there is no video output.
-        if not outputs:
+        if not outputs or isinstance(outputs, ScriptLoadError):
             run.ui.close()
+            if isinstance(outputs, ScriptLoadError):
+                self.statusLoadingErrored.emit(outputs.status_message)
             self.clear_failed_load()
+            if isinstance(outputs, ScriptLoadError) and Shiboken.isValid(self) and not self.lifecycle.closing:
+                show_error(
+                    outputs.error,
+                    self,
+                    outputs.user_script_path,
+                    header_suffix=outputs.header_suffix,
+                    phase=outputs.phase,
+                )
             run.resolve(LoadResult.FAILED)
             return
 
@@ -810,12 +865,14 @@ class LoaderWorkspace[T](BaseWorkspace):
 
         def on_complete(f: Future[int]) -> None:
             assert_main_thread("LoaderWorkspace._commit_outputs.on_complete")
+            if not Shiboken.isValid(self):
+                return
             run.ui.close()
 
             if not generation.is_current():
                 return
 
-            if f.exception():
+            if f.cancelled() or f.exception():
                 logger.error("Failed to load content: %r", self.content)
                 self.clear_failed_load()
                 return
@@ -949,8 +1006,9 @@ class LoaderWorkspace[T](BaseWorkspace):
 
     def _destroy_freeze_screenshot(self, screenshot: QLabel) -> None:
         assert_main_thread("LoaderWorkspace._destroy_freeze_screenshot")
-        screenshot.setVisible(False)
-        screenshot.deleteLater()
+        if Shiboken.isValid(screenshot):
+            screenshot.setVisible(False)
+            screenshot.deleteLater()
 
     def clear_failed_load(self, *, loaded_only: bool = False) -> bool:
         """
@@ -969,11 +1027,17 @@ class LoaderWorkspace[T](BaseWorkspace):
             logger.debug("Workspace is %s, skipping clear_failed_load...", self.lifecycle.phase.name.lower())
             return False
 
+        self._cancel_tab_disable_timer()
+        self.loaded_page.setEnabled(True)
         self.playback.stop()
-        self.playback.invalidate_renders()
-        self.playback.state.wait_for_cleanup(0, stall_cb=lambda: self.statusLoadingStarted.emit("Clearing buffer..."))
+        self.playback.invalidate_renders(clear_pending=True)
 
-        self.release_environment(strict=False)
+        still_running = [
+            *(task.future for task in self.env_scope.pending_tasks()),
+            *self.playback.state.pending_cleanup_futures(),
+            *self._release_content(),
+        ]
+        self._dispose_environment(after=still_running, timeout=self.task_timeout_ms / 1000)
 
         with QSignalBlocker(self.tab_manager.tabs):
             self.tab_manager.tabs.clear()
@@ -1107,7 +1171,7 @@ class LoaderWorkspace[T](BaseWorkspace):
         *,
         last_frame: int | None = None,
         audio_delay: float | None = None,
-    ) -> tuple[list[VideoOutput], list[AudioOutput]] | None:
+    ) -> tuple[list[VideoOutput], list[AudioOutput]] | ScriptLoadError | None:
         try:
             with self.prepare_environment().use():
                 self.loader()
@@ -1132,6 +1196,10 @@ class LoaderWorkspace[T](BaseWorkspace):
                 )
 
                 return voutputs, aoutputs
+        except ScriptLoadError as err:
+            return err
+        except Cancelled:
+            raise
         except Exception:
             logger.debug("Full traceback:", exc_info=True)
             return None
@@ -1146,9 +1214,12 @@ class LoaderWorkspace[T](BaseWorkspace):
         check_busy: bool = True,
     ) -> bool:
         assert_main_thread("LoaderWorkspace._on_tab_changed")
+        self._cancel_tab_disable_timer()
+        self._tab_switch_token += 1
+        tab_token = self._tab_switch_token
         self.plugin_controller.reset_viewport_cursor()
         self.playback.stop()
-        self.playback.invalidate_renders()
+        self.playback.invalidate_renders(clear_pending=True)
         self.outputs_manager.current_video_index = index
 
         if not self.outputs_manager.current_voutput:
@@ -1169,7 +1240,7 @@ class LoaderWorkspace[T](BaseWorkspace):
         previous_voutput = self.outputs_manager.voutputs[self.tab_manager.tabs.previous_tab_index]
         current_voutput = self.outputs_manager.current_voutput
 
-        timer_disable = None
+        timer_disable: QTimer | None = None
         if (
             not (previous_voutput.last_frame == current_voutput.last_frame == target_frame)
             or not current_voutput.loaded_once
@@ -1183,21 +1254,39 @@ class LoaderWorkspace[T](BaseWorkspace):
                     if (duration := self.global_settings.loaded_page_disable_duration) < 500:
                         # Disable the loaded page if the frame takes too much time to render
                         timer_disable = QTimer(self, singleShot=True, timerType=Qt.TimerType.PreciseTimer)
-                        timer_disable.timeout.connect(lambda: self.loaded_page.setDisabled(True))
+                        self._tab_disable_timer = timer_disable
+                        timer_disable.timeout.connect(
+                            lambda: self.loaded_page.setDisabled(True) if Shiboken.isValid(self) else None
+                        )
                         timer_disable.start(duration)
                     self.tab_manager.update_current_view(prev_pixmap)
 
             def on_complete(f: Future[int]) -> None:
-                if not f.exception():
-                    if timer_disable:
-                        timer_disable.stop()
-                        timer_disable.deleteLater()
+                if not Shiboken.isValid(self):
+                    return
+                if timer_disable is not None and Shiboken.isValid(timer_disable):
+                    timer_disable.stop()
+                    timer_disable.deleteLater()
+                if self._tab_disable_timer is timer_disable:
+                    self._tab_disable_timer = None
+
+                if tab_token == self._tab_switch_token:
                     self.loaded_page.setEnabled(True)
+
+                if (
+                    not f.cancelled()
+                    and not f.exception()
+                    and tab_token == self._tab_switch_token
+                    and not self.lifecycle.closing
+                ):
                     self.set_loaded_page()
 
                     if f.result() == 0:
-                        with self.env.use():
-                            self.plugin_controller.on_current_voutput_changed(refresh_plugins)
+                        with self._env_lock:
+                            has_env = self._env is not None and not self._env.disposed
+                        if has_env:
+                            with self.env.use():
+                                self.plugin_controller.on_current_voutput_changed(refresh_plugins)
 
                 if cb_render:
                     cb_render(f)
@@ -1221,6 +1310,13 @@ class LoaderWorkspace[T](BaseWorkspace):
             return
 
         self.statusOutputChanged.emit(voutput.info._replace(sar=self.tab_manager.current_view.display_sar))
+
+    def _cancel_tab_disable_timer(self) -> None:
+        if (timer := self._tab_disable_timer) is not None:
+            self._tab_disable_timer = None
+            if Shiboken.isValid(timer):
+                timer.stop()
+                timer.deleteLater()
 
     @Slot()
     def _on_reload_failed(self) -> None:
@@ -1517,11 +1613,12 @@ class VSEngineWorkspace[T](LoaderWorkspace[T]):
 
     @override
     def loader(self) -> None:
-        from ...app.error import show_error
-
         # New mappings per run, so a reload drops the scenes and metadata of the previous run.
         self.script_scenes = scenes = dict[str, ScriptScene]()
         self._output_metadata = output_meta = dict[int, VideoMetadata | AudioMetadata]()
+        script_content = self._script_content
+        script_kwargs = self._script_kwargs
+        user_script_path = self._user_script_path
 
         def add_script_scene(scene: ScriptScene) -> None:
             if scene.name in scenes:
@@ -1553,7 +1650,7 @@ class VSEngineWorkspace[T](LoaderWorkspace[T]):
         with loader_lock:
             match self.content_type:
                 case "script":
-                    chdir = Path(self._user_script_path).parent if self.global_settings.chdir else None
+                    chdir = Path(user_script_path).parent if self.global_settings.chdir else None
                     loader = load_script
                 case "code":
                     chdir = None
@@ -1562,41 +1659,56 @@ class VSEngineWorkspace[T](LoaderWorkspace[T]):
                     assert_never(self.content_type)
 
             try:
-                self.script = loader(self._script_content, self.env, module=module, chdir=chdir, **self._script_kwargs)
+                loaded_script = loader(script_content, self.env, module=module, chdir=chdir, **script_kwargs)
             except (SyntaxError, OSError, ValueError) as skill_issue:
                 load_err = skill_issue
             except TypeError as e:
                 raise RuntimeError("Script loading failed") from e
             else:
+                with self._env_lock:
+                    self.script = loaded_script
                 logger.debug("Running Script...")
 
                 try:
-                    self.script.result()
+                    loaded_script.result()
                     logger.debug("%s execution completed successfully", self.content_type.title())
                 except ExecutionError as e:
                     execution_err = e
 
         if load_err is not None:
-            self.statusLoadingErrored.emit(re.sub(r"(?<=\w)([A-Z])", r" \1", load_err.__class__.__name__))
-            show_error(load_err, self, self._user_script_path, phase="loading")
-            raise RuntimeError("Script loading failed") from None
+            info = resolve_error_location(load_err, user_script_path)
+            resolved = ResolvedScriptError(
+                exc_type=info.exc_type,
+                exc_msg=info.exc_msg,
+                filename=info.filename,
+                lineno=info.lineno,
+                code_line=info.code_line,
+            )
+            status_msg = re.sub(r"(?<=\w)([A-Z])", r" \1", load_err.__class__.__name__)
+            raise ScriptLoadError(resolved, user_script_path, status_msg, phase="loading") from None
 
         if execution_err is not None:
-            self.statusLoadingErrored.emit("Execution error")
-
-            show_error(execution_err, self, self._user_script_path)
-            # Clear traceback to release VS core references held in the exception chain
+            info = resolve_error_location(execution_err, user_script_path)
+            resolved = ResolvedScriptError(
+                exc_type=info.exc_type,
+                exc_msg=info.exc_msg,
+                filename=info.filename,
+                lineno=info.lineno,
+                code_line=info.code_line,
+            )
+            # Clear traceback immediately to release VS core references held in the exception chain
             execution_err.parent_error.__traceback__ = None
             execution_err.__traceback__ = None
-
-            raise RuntimeError("Script execution failed") from None
+            raise ScriptLoadError(resolved, user_script_path, "Execution error", phase="running") from None
 
     @override
     def _take_environment(self) -> ManagedEnvironment | Script[ManagedEnvironment] | None:
-        if not hasattr(self, "script"):
-            return super()._take_environment()
+        with self._env_lock:
+            if not hasattr(self, "script"):
+                env, self._env = self._env, None
+                return env
 
-        script = self.script
-        del self.script
-        self._env = None
-        return script
+            script = self.script
+            del self.script
+            self._env = None
+            return script

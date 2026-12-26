@@ -22,10 +22,11 @@ from PySide6.QtGui import (
     QWheelEvent,
 )
 from PySide6.QtWidgets import QDockWidget, QFileDialog, QHBoxLayout, QPlainTextEdit, QTextEdit, QVBoxLayout, QWidget
+from shiboken6 import Shiboken
 from vsengine.futures import UnifiedFuture
 
 from ...assets import IconName
-from ...vsenv import run_in_background
+from ...vsenv import TaskScope, to_thread_scoped
 from ..icon import IconReloadMixin
 from ..settings import ActionID, SettingsManager, ShortcutManager
 from ..utils import atomic_write
@@ -300,12 +301,14 @@ class CodeEditorDock(QDockWidget, IconReloadMixin):
     runClicked = Signal()
     statusSavingScriptStarted = Signal(str)
     statusSavingScriptFinished = Signal(str)
+    statusSavingScriptErrored = Signal(str)
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(self, parent: QWidget, scope: TaskScope) -> None:
         super().__init__("Code Editor", parent)
         self.setFeatures(
             QDockWidget.DockWidgetFeature.DockWidgetMovable | QDockWidget.DockWidgetFeature.DockWidgetFloatable
         )
+        self.scope = scope
 
         container = DockContainer(self)
         layout = QVBoxLayout(container)
@@ -401,16 +404,19 @@ class CodeEditorDock(QDockWidget, IconReloadMixin):
         )
         if filepath:
             logger.debug("Saving script to %s", filepath)
-            self._save_script(filepath, self.editor.toPlainText())
+            self.statusSavingScriptStarted.emit("Saving script...")
+            fut = to_thread_scoped(self.scope, "SaveScript", atomic_write, filepath, self.editor.toPlainText())
 
-    @run_in_background(name="SaveScript")
-    def _save_script(self, filepath: str, content: str) -> None:
-        self.statusSavingScriptStarted.emit("Saving script...")
-        try:
-            atomic_write(filepath, content)
-            self.statusSavingScriptFinished.emit("Saved")
-        except Exception:
-            logger.exception("Error saving script:")
+            def on_success(*_: Any) -> None:
+                if Shiboken.isValid(self):
+                    self.statusSavingScriptFinished.emit("Saved")
+
+            def on_error(exc: BaseException) -> None:
+                logger.error("Error saving script:", exc_info=exc)
+                if Shiboken.isValid(self):
+                    self.statusSavingScriptErrored.emit("Error while saving script")
+
+            fut.then(on_success, on_error, on_loop=True)
 
 
 class QuickScriptWorkspace(VSEngineWorkspace[CodeContent]):
@@ -424,14 +430,16 @@ class QuickScriptWorkspace(VSEngineWorkspace[CodeContent]):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.filename = (SPath.cwd() / f"<vsview quickscript {uuid4().hex[:8].upper()}>").to_str()
+        self._pending_reload_code: str | None = None
 
         self.tbar.setVisible(False)
         self.content_area.setVisible(False)
 
-        self.code_dock = CodeEditorDock(self)
+        self.code_dock = CodeEditorDock(self, self.ui_scope.child("editor_dock"))
         self.code_dock.runClicked.connect(self._on_run_clicked)
         self.code_dock.statusSavingScriptStarted.connect(self.statusLoadingStarted.emit)
         self.code_dock.statusSavingScriptFinished.connect(self.statusLoadingFinished.emit)
+        self.code_dock.statusSavingScriptErrored.connect(self.statusLoadingErrored.emit)
         self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.code_dock)
 
         self.stack.setCurrentWidget(self.loaded_page)
@@ -466,11 +474,19 @@ class QuickScriptWorkspace(VSEngineWorkspace[CodeContent]):
         return super().loader()
 
     @override
+    def on_before_reload(self) -> None:
+        super().on_before_reload()
+        if (code := self._pending_reload_code) is not None:
+            self._pending_reload_code = None
+            self.content = CodeContent(code, self.filename)
+
+    @override
     def reload_content(self) -> UnifiedFuture[LoadResult]:
-        self.content = CodeContent(self.code_dock.editor.toPlainText(), self.filename)
+        code = self.code_dock.editor.toPlainText()
 
         # Nothing is loaded yet, or the last run failed, so there is nothing to reload.
         if self.lifecycle.phase in (Phase.EMPTY, Phase.FAILED):
+            self.content = CodeContent(code, self.filename)
             return self.load_content(
                 self.content,
                 self.playback.state.current_frame,
@@ -478,6 +494,7 @@ class QuickScriptWorkspace(VSEngineWorkspace[CodeContent]):
                 self.outputs_manager.current_video_index,
             )
 
+        self._pending_reload_code = code
         return super().reload_content()
 
     @override
@@ -496,5 +513,8 @@ class QuickScriptWorkspace(VSEngineWorkspace[CodeContent]):
     def _on_run_clicked(self) -> None:
         self.code_dock.run_btn.setDisabled(True)
 
-        f = self.reload_content()
-        f.add_loop_callback(lambda _: self.code_dock.run_btn.setEnabled(True))
+        def on_done(_: Any) -> None:
+            if Shiboken.isValid(self) and Shiboken.isValid(self.code_dock):
+                self.code_dock.run_btn.setEnabled(True)
+
+        self.reload_content().add_loop_callback(on_done)

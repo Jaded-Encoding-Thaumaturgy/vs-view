@@ -11,6 +11,7 @@ from jetpytools import fallback
 from PySide6.QtCore import QSignalBlocker, QSize, Qt, QTimer, Signal, Slot
 from PySide6.QtGui import QIcon, QImage, QMouseEvent, QPixmap
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QToolButton, QVBoxLayout, QWidget
+from shiboken6 import Shiboken
 
 from ...assets import IconName
 from ...vsenv import assert_main_thread
@@ -451,7 +452,15 @@ class TabManager(QWidget, IconReloadMixin):
             if new_view.pixmap_item.pixmap().isNull():
                 new_view.set_pixmap(QPixmap(prev_view.pixmap_item.pixmap().size()))
 
-            QTimer.singleShot(0, lambda: new_view.update_center(prev_view))
+            QTimer.singleShot(
+                0,
+                self,
+                lambda: (
+                    new_view.update_center(prev_view)
+                    if Shiboken.isValid(new_view) and Shiboken.isValid(prev_view)
+                    else None
+                ),
+            )
 
         self.tabChanged.emit(index)
 

@@ -817,3 +817,21 @@ def test_delete_later_blocks_signals_and_cleans_up(
 
     assert mgr.tabs.signalsBlocked() is True
     spy.assert_called_once()
+
+
+@pytest.mark.vpy("no-core")
+def test_clearing_tabs_before_deferred_scroll_sync_does_not_crash(
+    qtbot: QtBot,
+    tab_manager: TabManager,
+    make_video_output: Callable[..., VideoOutput],
+) -> None:
+    mgr = tab_manager
+    tabs = mgr.create_tabs([make_video_output("A", 0), make_video_output("B", 1)])
+    mgr.swap_tabs(tabs, 0)
+    mgr.update_current_view(QPixmap(64, 64))
+
+    mgr.switch_tab(1)
+    mgr.tabs.clear()
+    qtbot.wait(20)
+
+    assert mgr.tabs.count() == 0

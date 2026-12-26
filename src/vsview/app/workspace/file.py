@@ -14,16 +14,17 @@ from jetpytools import cachedproperty, to_arr
 from PySide6.QtCore import QSignalBlocker, Qt, QTimer, Slot
 from PySide6.QtGui import QDragEnterEvent, QDragMoveEvent, QDropEvent
 from PySide6.QtWidgets import QFileDialog, QWidget
+from shiboken6 import Shiboken
 from vapoursynth import VideoNode
 from vsengine.futures import UnifiedFuture
 
 from ...assets import IconName
 from ...types import PathLike, Time
-from ...vsenv import run_in_loop
+from ...vsenv import assert_main_thread, is_main_thread
 from ..settings import SettingsManager
 from ..settings.models import LocalSettings
 from ..views import Notification
-from .lifecycle import LoadResult
+from .lifecycle import LoadResult, Phase
 from .loader import LoaderWorkspace, VSEngineWorkspace
 
 logger = getLogger(__name__)
@@ -220,7 +221,11 @@ class BaseGenericFileWorkspace[PathLikeT: PathLike](LoaderWorkspace[PathLikeT]):
         time: float | None = None,
         tab_index: int | None = None,
     ) -> UnifiedFuture[LoadResult]:
-        remaining_time = self._stop_autosave()
+        if is_main_thread():
+            remaining_time = self._stop_autosave()
+        else:
+            remaining_time = -1
+            self.loop.from_thread(self._autosave_timer.stop)
         return (
             super()
             .load_content(content, frame, time, tab_index)
@@ -229,7 +234,11 @@ class BaseGenericFileWorkspace[PathLikeT: PathLike](LoaderWorkspace[PathLikeT]):
 
     @override
     def reload_content(self) -> UnifiedFuture[LoadResult]:
-        remaining_time = self._stop_autosave()
+        if is_main_thread():
+            remaining_time = self._stop_autosave()
+        else:
+            remaining_time = -1
+            self.loop.from_thread(self._autosave_timer.stop)
         return super().reload_content().add_loop_callback(lambda f: self._start_autosave(f, remaining_time))
 
     @override
@@ -246,7 +255,14 @@ class BaseGenericFileWorkspace[PathLikeT: PathLike](LoaderWorkspace[PathLikeT]):
             self._restore_layout()
 
     def _start_autosave(self, f: Future[LoadResult], remaining_time: int) -> None:
-        if f.exception() or f.result() is LoadResult.FAILED:
+        if (
+            not Shiboken.isValid(self)
+            or self.lifecycle.closing
+            or f.cancelled()
+            or f.exception() is not None
+            or (result := f.result()) is LoadResult.FAILED
+            or (result is LoadResult.STOPPED and self.lifecycle.phase is not Phase.LOADED)
+        ):
             return
 
         autosave = self.global_settings.autosave
@@ -257,8 +273,8 @@ class BaseGenericFileWorkspace[PathLikeT: PathLike](LoaderWorkspace[PathLikeT]):
 
         self._autosave_timer.start(remaining_time if remaining_time > 0 else full_interval)
 
-    @run_in_loop(return_future=False)
     def _stop_autosave(self) -> int:
+        assert_main_thread("BaseGenericFileWorkspace._stop_autosave")
         remaining_time = self._autosave_timer.remainingTime()
         self._autosave_timer.stop()
         return remaining_time
