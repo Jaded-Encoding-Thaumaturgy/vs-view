@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections import deque
 from collections.abc import Callable, Iterable
-from concurrent.futures import Future, wait
+from concurrent.futures import CancelledError, Future, wait
 from logging import getLogger
 from threading import Lock
 from time import perf_counter_ns
@@ -14,10 +14,11 @@ from PySide6.QtGui import QColor, QFontMetrics, QImage, QPainter, QPolygon
 from PySide6.QtWidgets import QMessageBox, QWidget
 from shiboken6 import Shiboken
 from vsengine.futures import UnifiedFuture
+from vsengine.loops import Cancelled
 
 from ...assets import get_monospace_font
 from ...types import Frame, Time
-from ...vsenv import TaskLane, assert_main_thread, run_in_background, run_in_loop, to_thread_in_lane
+from ...vsenv import TaskLane, TaskScope, assert_main_thread, to_thread_in_lane
 from ..garbage import GarbageCollector
 from ..outputs import AudioBuffer, FrameBuffer
 from ..settings import SettingsManager
@@ -30,7 +31,7 @@ if TYPE_CHECKING:
 
     from ...vsenv import QtEventLoop
     from ..outputs import AudioOutput, OutputsManager, VideoOutput
-    from ..plugins._controller import PluginWorkspaceController
+    from ..plugins._controller import PluginWorkspaceController, _PluginFrameTarget
     from .tab_manager import TabManager
 
 logger = getLogger(__name__)
@@ -54,6 +55,19 @@ class _BufferedPlayback(NamedTuple):
     audio_sample_rate: int
     audio_speed: float
     loop: bool
+
+
+class _FrameRenderOutcome(NamedTuple):
+    code: int
+    image: QImage
+    sar: float
+    error_msg: str = ""
+
+
+class _PlaybackFrameResult(NamedTuple):
+    frame_n: int
+    image: QImage
+    sar: float
 
 
 class PlaybackState(QObject):
@@ -107,7 +121,7 @@ class PlaybackState(QObject):
         self.audio_timer = QTimer(self, timerType=Qt.TimerType.PreciseTimer, singleShot=True)
 
         self._cleanup_lock = Lock()
-        self._cleanup_futures = list[Future[None]]()
+        self._cleanup_futures = set[Future[None]]()
 
     @property
     def has_pending_cleanup(self) -> bool:
@@ -148,20 +162,39 @@ class PlaybackState(QObject):
 
     def track_cleanup(self, future: Future[None]) -> None:
         with self._cleanup_lock:
-            self._cleanup_futures.append(future)
+            self._cleanup_futures.add(future)
 
-    def wait_for_cleanup(self, timeout: float | None = None, stall_cb: Callable[[], None] | None = None) -> None:
+        def discard(done: Future[None]) -> None:
+            with self._cleanup_lock:
+                self._cleanup_futures.discard(done)
+
+        future.add_done_callback(discard)
+
+    def pending_cleanup_futures(self) -> set[Future[None]]:
         with self._cleanup_lock:
-            futures = self._cleanup_futures
-            self._cleanup_futures = []
+            return {f for f in self._cleanup_futures if not f.done()}
 
-        if futures:
-            if timeout is not None and stall_cb:
-                _, undone = wait(futures, timeout=timeout)
-                if undone:
-                    stall_cb()
+    def wait_for_cleanup(
+        self,
+        timeout: float | None = None,
+        stall_cb: Callable[[], None] | None = None,
+        *,
+        max_wait: float | None = None,
+    ) -> bool:
+        if not (futures := self.pending_cleanup_futures()):
+            return True
 
-            wait(futures)
+        if timeout is not None and stall_cb:
+            _, undone = wait(futures, timeout=timeout)
+            if not undone:
+                return True
+            stall_cb()
+            remaining = None if max_wait is None else max(0.0, max_wait - timeout)
+            _, still_undone = wait(undone, timeout=remaining)
+            return not still_undone
+
+        _, still_undone = wait(futures, timeout=max_wait)
+        return not still_undone
 
 
 class PlaybackManager(QObject):
@@ -199,11 +232,13 @@ class PlaybackManager(QObject):
         tab_manager: TabManager,
         tbar: TimelineControlBar,
         parent: QObject | None = None,
+        scope: TaskScope | None = None,
     ) -> None:
         super().__init__(parent)
 
         self._loop = loop
         self._get_env = get_env
+        self._scope = scope or TaskScope("playback")
 
         self._controller = controller
         self._outputs_manager = outputs_manager
@@ -236,8 +271,8 @@ class PlaybackManager(QObject):
 
         # Playback state
         self.state = PlaybackState(self)
-        self.state.video_timer.timeout.connect(self._play_next_frame)
-        self.state.audio_timer.timeout.connect(self._play_next_audio_frame)
+        self.state.video_timer.timeout.connect(self._on_video_timer_timeout)
+        self.state.audio_timer.timeout.connect(self._on_audio_timer_timeout)
 
         self._rendering_frame: Frame | None = None
         self._pending_frame: Frame | None = None
@@ -275,6 +310,7 @@ class PlaybackManager(QObject):
 
     def render_pending_frame(self) -> None:
         """Dispatch rendering for the current pending coalesced frame, if one exists."""
+        assert_main_thread("PlaybackManager.render_pending_frame")
         if self._pending_frame is None:
             self._rendering_frame = None
             return
@@ -284,14 +320,15 @@ class PlaybackManager(QObject):
         self._pending_frame = None
         self._rendering_frame = frame
 
-        @run_in_loop(return_future=False)
         def on_render_complete(f: Future[int]) -> None:
+            if not Shiboken.isValid(self):
+                return
             self.render_pending_frame()
 
         if not self.request_frame(frame, cb_render=on_render_complete):
+            self._rendering_frame = None
             self.seekRefused.emit(self.state.current_frame)
 
-    @run_in_loop(return_future=False)
     def request_frame(
         self,
         n: int,
@@ -305,6 +342,7 @@ class PlaybackManager(QObject):
         `cb_render` is always called, also when no frame is requested.
         `check_busy=False` is for the workspace's own render at the end of a load, which a busy plugin must not stop.
         """
+        assert_main_thread("PlaybackManager.request_frame")
         logger.debug("Frame requested: %d", n)
 
         if not (voutput := self._outputs_manager.current_voutput):
@@ -331,40 +369,89 @@ class PlaybackManager(QObject):
 
         self.invalidate_renders()
         epoch = self._render_epoch
+        is_playing = self.state.is_playing
+        plugin_snapshot = self._controller.snapshot_frame_targets() if notify_plugins else None
+
+        if is_playing:
+            logger.warning("Slow rendering path; this shouldn't happen")
+        else:
+            self.statusLoadingStarted.emit(f"Rendering frame {n}...")
 
         self._work.increment()
-        fut = self._render_frame(n, voutput, epoch, notify_plugins=notify_plugins)
+        result_fut = UnifiedFuture[int]()
+        callback_invoked = False
 
-        def on_success(res: int) -> None:
+        def invoke_cb() -> None:
+            nonlocal callback_invoked
+            if callback_invoked:
+                return
+            callback_invoked = True
+            if cb_render:
+                cb_render(result_fut)
+
+        def on_success(outcome: _FrameRenderOutcome) -> None:
+            result_fut.try_set_result(outcome.code)
+            if not Shiboken.isValid(self):
+                invoke_cb()
+                return
+
             if epoch == self._render_epoch and self._tab_manager.tabs.currentIndex() != -1:
                 voutput.last_frame = n
                 self.state.current_frame = n
                 self.state.current_time = voutput.frame_to_time(n)
 
-                # The frameRendered signal was queued before this callback, so frame n is on screen now.
-                if notify_plugins and res == 0:
-                    self._controller.on_frame_displayed(n)
+                if not self.state.is_playing:
+                    self.statusLoadingFinished.emit("Completed")
 
-            if cb_render:
-                cb_render(fut)
+                self.frameRendered.emit(outcome.image, outcome.sar)
+                self.timelineCursorChanged.emit(n)
+
+                if outcome.code == 1:
+                    show_warning(self._tbar.window(), outcome.error_msg)
+                elif notify_plugins and outcome.code == 0:
+                    self._controller.on_frame_displayed(n)
+            else:
+                logger.debug("Dropping the stale render of frame %d", n)
+
+            invoke_cb()
 
         def on_error(exc: BaseException) -> None:
-            self._notify(
-                f"Frame render failed: {exc}",
-                Notification.Severity.ERROR,
-                "Rendering",
-                key="vsview.playback.render_failed",
-            )
+            result_fut.try_set_exception(exc)
+            if not Shiboken.isValid(self):
+                invoke_cb()
+                return
 
-            if cb_render:
-                cb_render(fut)
+            is_current = epoch == self._render_epoch
+            if is_current and not isinstance(exc, (Cancelled, CancelledError)):
+                self._notify(
+                    f"Frame render failed: {exc}",
+                    Notification.Severity.ERROR,
+                    "Rendering",
+                    key="vsview.playback.render_failed",
+                )
+                invoke_cb()
+                self.loadFailed.emit()
+                return
 
-            self.loadFailed.emit()
+            invoke_cb()
 
-        def on_finally_done(_: Any) -> None:
+        def on_finally_done(done: UnifiedFuture[Any]) -> None:
+            if done.cancelled():
+                result_fut.cancel()
+                if not callback_invoked and cb_render is not None:
+                    self._loop.from_thread(invoke_cb)
             self._work.decrement()
 
-        fut.then(on_success, on_error, on_loop=True).add_done_callback(on_finally_done)
+        raw_fut = self._loop.to_thread_in_lane(
+            TaskLane.DEFAULT,
+            self._scope,
+            "RenderFrame",
+            self._render_frame,
+            n,
+            voutput,
+            plugin_snapshot,
+        )
+        raw_fut.then(on_success, on_error, on_loop=True).add_done_callback(on_finally_done)
         return True
 
     def _notify(
@@ -379,18 +466,16 @@ class PlaybackManager(QObject):
         Notification.log(message, severity, log=log, exc_info=exc_info, stacklevel=3)
         self.notificationRequested.emit(Notification(message, severity, title, key))
 
-    @run_in_background(name="RenderFrame")
-    def _render_frame(self, n: int, voutput: VideoOutput, epoch: int, notify_plugins: bool = True) -> int:
-        """Render a specific frame and show it, unless a newer render or a tab change has replaced it."""
+    def _render_frame(
+        self,
+        n: int,
+        voutput: VideoOutput,
+        plugin_snapshot: tuple[_PluginFrameTarget, ...] | None,
+    ) -> _FrameRenderOutcome:
         logger.debug("Rendering frame %d (background)", n)
 
         failed = False
         error_msg = ""
-
-        if self.state.is_playing:
-            logger.warning("Slow rendering path; this shouldn't happen")
-        else:
-            self.statusLoadingStarted.emit(f"Rendering frame {n}...")
 
         try:
             with voutput.prepared_clip.get_frame(n) as frame:
@@ -414,19 +499,15 @@ class PlaybackManager(QObject):
             logger.error(error_msg)
             failed = True
 
-        if notify_plugins and epoch == self._render_epoch:
-            self._controller.on_current_frame_changed(n, None)
+        if plugin_snapshot is not None:
+            self._controller.dispatch_frame_changed(n, plugin_snapshot, None)
 
-        if not self.state.is_playing:
-            self.statusLoadingFinished.emit("Completed")
-
-        self._show_rendered_frame(epoch, image, n, self._get_sar_from_props(n, voutput))
-
-        if failed:
-            self._loop.from_thread(lambda: show_warning(self._tbar.window(), error_msg)).result()
-            return 1
-
-        return 0
+        return _FrameRenderOutcome(
+            code=int(failed),
+            image=image,
+            sar=self._get_sar_from_props(n, voutput),
+            error_msg=error_msg,
+        )
 
     @Slot(int)
     def seek_frame(self, delta: int) -> None:
@@ -492,10 +573,12 @@ class PlaybackManager(QObject):
 
     def stop(self) -> None:
         """Stop playback externally."""
+        assert_main_thread("PlaybackManager.stop")
         if self.state.is_playing:
             self._stop_playback()
 
     def play_range(self, play_range: range, loop: bool = False) -> None:
+        assert_main_thread("PlaybackManager.play_range")
         if not play_range or self.state.is_playing:
             return
 
@@ -504,6 +587,8 @@ class PlaybackManager(QObject):
             return
 
         def on_rendered(f: Future[int]) -> None:
+            if not Shiboken.isValid(self) or f.cancelled():
+                return
             # A seek made while the first frame rendered replaces this playback.
             if f.exception() is None and f.result() == 0 and self.state.current_frame == play_range.start:
                 self._play(play_range, loop)
@@ -514,19 +599,13 @@ class PlaybackManager(QObject):
         self._tbar.playback_container.play_pause_btn.setChecked(True)
         self._begin_playback(play_range=play_range, loop=loop)
 
-    @run_in_loop(return_future=False)
-    def invalidate_renders(self) -> None:
+    def invalidate_renders(self, *, clear_pending: bool = False) -> None:
         """Drop the result of every frame render that is still running."""
+        assert_main_thread("PlaybackManager.invalidate_renders")
         self._render_epoch += 1
-
-    @run_in_loop(return_future=False)
-    def _show_rendered_frame(self, epoch: int, image: QImage, n: int, sar: float) -> None:
-        if epoch != self._render_epoch:
-            logger.debug("Dropping the stale render of frame %d", n)
-            return
-
-        self.frameRendered.emit(image, sar)
-        self.timelineCursorChanged.emit(n)
+        if clear_pending:
+            self._pending_frame = None
+            self._rendering_frame = None
 
     def _is_playback_current(self, epoch: int) -> bool:
         return epoch == self._playback_epoch and self.state.is_playing
@@ -538,16 +617,8 @@ class PlaybackManager(QObject):
             self._tbar.playback_container.play_pause_btn.setChecked(False)
             return
 
-        self._playback_epoch += 1
-        epoch = self._playback_epoch
-        self.invalidate_renders()
-        self.state.is_playing = True
-        self.playbackStateChanged.emit(True)
-        GarbageCollector.defer_full_collections(self)
-
-        logger.debug("Starting playback")
-
         if self._outputs_manager.current_voutput is None:
+            self._tbar.playback_container.play_pause_btn.setChecked(False)
             return
 
         if self._controller.busy:
@@ -556,8 +627,17 @@ class PlaybackManager(QObject):
                 Notification.Severity.WARNING,
                 key="vsview.playback.busy",
             )
-            self._stop_playback()
+            self._tbar.playback_container.play_pause_btn.setChecked(False)
             return
+
+        self._playback_epoch += 1
+        epoch = self._playback_epoch
+        self.invalidate_renders(clear_pending=True)
+        self.state.is_playing = True
+        self.playbackStateChanged.emit(True)
+        GarbageCollector.defer_full_collections(self)
+
+        logger.debug("Starting playback")
 
         self._tbar.set_playback_controls_enabled(False)
         self._tbar.timeline.is_events_blocked = True
@@ -568,7 +648,7 @@ class PlaybackManager(QObject):
             self._continue_startup(
                 to_thread_in_lane(
                     TaskLane.WAITER,
-                    self,
+                    self._scope,
                     "StartPlayback",
                     # Wait for any pending buffer cleanup before creating new buffer
                     # This prevents accumulation of buffers when user spams play/pause
@@ -601,11 +681,18 @@ class PlaybackManager(QObject):
             handed_off = not release_work_on_success
 
         def handle_error(exc: BaseException) -> None:
-            if not isinstance(exc, Exception):
+            if not isinstance(exc, (Exception, Cancelled, CancelledError)):
                 raise exc
             if not Shiboken.isValid(self):
                 return
-            logger.warning("Playback startup failed", exc_info=exc)
+            if not isinstance(exc, (Cancelled, CancelledError)):
+                logger.warning("Playback startup failed", exc_info=exc)
+            if self._is_playback_current(epoch):
+                self._stop_playback()
+
+        def handle_cancel() -> None:
+            if not Shiboken.isValid(self):
+                return
             if self._is_playback_current(epoch):
                 self._stop_playback()
 
@@ -613,7 +700,7 @@ class PlaybackManager(QObject):
             if not handed_off:
                 self._work.decrement()
 
-        fut.map(handle_ok, on_loop=True).catch(handle_error, on_loop=True).add_done_callback(release_work)
+        fut.then(handle_ok, handle_error, handle_cancel, on_loop=True).add_done_callback(release_work)
 
     def _prepare_and_buffer(self, epoch: int, play_range: range | None, loop: bool) -> None:
         assert_main_thread("PlaybackManager._prepare_and_buffer")
@@ -627,6 +714,8 @@ class PlaybackManager(QObject):
 
             if not (voutput := self._outputs_manager.current_voutput):
                 self._work.decrement()
+                if self._is_playback_current(epoch):
+                    self._stop_playback()
                 return
 
             resolved_range = play_range or range(self.state.current_frame, voutput.vs_output.clip.num_frames)
@@ -639,13 +728,18 @@ class PlaybackManager(QObject):
                 self._stop_playback()
             return
 
-        self._continue_startup(
-            self._buffer_playback(video_buffer, resolved_range, loop, audio_prep),
-            epoch,
-            lambda buff: self._finish_playback_start(epoch, buff),
+        buff_fut = self._loop.to_thread_in_lane(
+            TaskLane.DEFAULT,
+            self._scope,
+            "StartPlayback",
+            self._buffer_playback,
+            video_buffer,
+            resolved_range,
+            loop,
+            audio_prep,
         )
+        self._continue_startup(buff_fut, epoch, lambda buff: self._finish_playback_start(epoch, buff))
 
-    @run_in_background(name="StartPlayback")
     def _buffer_playback(
         self,
         v_buffer: FrameBuffer,
@@ -672,7 +766,7 @@ class PlaybackManager(QObject):
                     audio_num_samples = aoutput.playback_audio.num_samples
                     audio_sr = aoutput.prepared_audio.sample_rate
                     audio_speed = audio_prep.speed
-                    abuffer = AudioBuffer(aoutput)
+                    abuffer = AudioBuffer(aoutput, self._scope)
                     abuffer.allocate(play_range=range(audio_num_frames), loop=loop)
                 else:
                     logger.info("Playback starts past the end of the audio, no audio will be played")
@@ -729,11 +823,11 @@ class PlaybackManager(QObject):
         # Start the render chain.
         # Frame 0 is already on screen, so start audio immediately
         # and schedule the next video frame after 1 interval.
-        self._play_next_audio_frame()
-        self._schedule_or_continue()
+        self._on_audio_timer_timeout()
+        self._schedule_or_continue(epoch)
 
-    @run_in_loop(return_future=False)
     def _stop_playback(self) -> None:
+        assert_main_thread("PlaybackManager._stop_playback")
         logger.debug("Stopping playback")
         self._playback_epoch += 1
         self._stop_audio()
@@ -761,63 +855,97 @@ class PlaybackManager(QObject):
         self.state.reset_audio()
 
     def _restart_playback(self) -> None:
+        assert_main_thread("PlaybackManager._restart_playback")
         self._stop_playback()
         self._begin_playback()
 
     @Slot()
-    @run_in_background(name="PlaybackNextFrame")
-    def _play_next_frame(self) -> None:
-        if not self.state.is_playing:
+    def _on_video_timer_timeout(self) -> None:
+        self._dispatch_next_playback_frame(self._playback_epoch)
+
+    def _dispatch_next_playback_frame(self, epoch: int) -> None:
+        assert_main_thread("PlaybackManager._dispatch_next_playback_frame")
+        if not self._is_playback_current(epoch):
             return
 
         if not (voutput := self._outputs_manager.current_voutput):
             logger.error("No current video output during playback")
-            self.stop()
+            self._stop_playback()
             return
 
-        if buffer := self.state.buffer:
-            try:
-                result = buffer.get_next_frame()
-            except Exception as e:
-                self._notify(
-                    f"An error occurred during rendering of frame {self.state.current_frame + 1}: "
-                    f"({e.__class__.__qualname__}) {e}",
-                    Notification.Severity.ERROR,
-                    title="Rendering",
-                    key="vsview.playback.render_failed",
-                )
-                logger.debug("Full traceback", exc_info=True)
+        if (buffer := self.state.buffer) is None:
+            return
 
-                self.loadFailed.emit()
+        plugin_targets = self._controller.snapshot_frame_targets()
+        expected_frame = self.state.current_frame + 1
+
+        def on_frame(res: _PlaybackFrameResult | None) -> None:
+            if not Shiboken.isValid(self) or not self._is_playback_current(epoch) or self.state.buffer is not buffer:
                 return
 
-            if result:
-                frame_n, frame, plugin_frames = result
+            if res is None:
+                if not buffer.is_invalidated:
+                    self._stop_playback()
+                return
 
-                self._track_fps()
+            self._track_fps()
+            self.state.current_frame = res.frame_n
+            self.state.current_time = voutput.frame_to_time(res.frame_n)
+            voutput.last_frame = res.frame_n
 
-                self.state.current_frame = frame_n
-                self.state.current_time = voutput.frame_to_time(frame_n)
-                voutput.last_frame = frame_n
+            self.frameRendered.emit(res.image, res.sar)
+            self.timelineCursorChanged.emit(res.frame_n)
 
-                try:
-                    image = voutput.packer.frame_to_qimage(frame)
+            self._schedule_or_continue(epoch)
 
-                    self._controller.on_current_frame_changed(frame_n, plugin_frames)
+        def on_error(exc: BaseException) -> None:
+            if not Shiboken.isValid(self) or not self._is_playback_current(epoch) or self.state.buffer is not buffer:
+                return
+            if isinstance(exc, (Cancelled, CancelledError)):
+                return
 
-                    self.frameRendered.emit(image, self._get_sar_from_props(frame_n))
-                    self.timelineCursorChanged.emit(frame_n)
-                finally:
-                    for frame_to_close in plugin_frames.values():
-                        frame_to_close.close()
-                    frame.close()
+            self._notify(
+                f"An error occurred during rendering of frame {expected_frame}: ({exc.__class__.__qualname__}) {exc}",
+                Notification.Severity.ERROR,
+                title="Rendering",
+                key="vsview.playback.render_failed",
+                exc_info=exc,
+            )
+            self.loadFailed.emit()
 
-                self._schedule_or_continue()
-            else:
-                if self.state.buffer is buffer and not buffer.is_invalidated:
-                    self.stop()
+        fut = self._loop.to_thread_in_lane(
+            TaskLane.DEFAULT,
+            self._scope,
+            "PlaybackNextFrame",
+            self._fetch_playback_frame,
+            buffer,
+            voutput,
+            plugin_targets,
+        )
+        fut.then(on_frame, on_error, on_loop=True)
+
+    def _fetch_playback_frame(
+        self,
+        buffer: FrameBuffer,
+        voutput: VideoOutput,
+        plugin_targets: tuple[_PluginFrameTarget, ...],
+    ) -> _PlaybackFrameResult | None:
+        if (result := buffer.get_next_frame()) is None:
+            return None
+
+        frame_n, frame, plugin_frames = result
+        try:
+            image = voutput.packer.frame_to_qimage(frame)
+            self._controller.dispatch_frame_changed(frame_n, plugin_targets, plugin_frames)
+            sar = self._get_sar_from_props(frame_n, voutput)
+            return _PlaybackFrameResult(frame_n, image, sar)
+        finally:
+            for frame_to_close in plugin_frames.values():
+                frame_to_close.close()
+            frame.close()
 
     def _track_fps(self) -> None:
+        assert_main_thread("PlaybackManager._track_fps")
         now = perf_counter_ns()
 
         self.state.fps_history.append(now)
@@ -831,13 +959,14 @@ class PlaybackManager(QObject):
             )
             self.state.last_fps_update_ns = now
 
-    def _schedule_or_continue(self) -> None:
-        if self._tbar.playback_container.settings.uncapped:
-            self._play_next_frame()
-            return None
+    def _schedule_or_continue(self, epoch: int) -> None:
+        assert_main_thread("PlaybackManager._schedule_or_continue")
+        if not self._is_playback_current(epoch):
+            return
 
-        if not self.state.is_playing:
-            return None
+        if self._tbar.playback_container.settings.uncapped:
+            self._dispatch_next_playback_frame(epoch)
+            return
 
         # VFR path
         if self.state.frame_interval_ns == 0 and (voutput := self._outputs_manager.current_voutput):
@@ -859,7 +988,8 @@ class PlaybackManager(QObject):
                         Notification.Severity.WARNING,
                         key="vsview.playback.no_duration",
                     )
-                    return self._stop_playback()
+                    self._stop_playback()
+                    return
 
                 self.state.next_frame_time_ns += cround(
                     1_000_000_000 * dnum / (dden * self._tbar.playback_container.settings.speed)
@@ -869,18 +999,9 @@ class PlaybackManager(QObject):
 
         # Schedule timer only if delay is significant; avoids timer overhead for <1ms delays
         if (delay_ns := self.state.next_frame_time_ns - perf_counter_ns()) > MIN_FRAME_DELAY_NS:
-            epoch = self._playback_epoch
-
-            self._loop.from_thread(
-                lambda: (
-                    self.state.video_timer.start(cround(delay_ns / 1_000_000))
-                    if epoch == self._playback_epoch and self.state.is_playing
-                    else None
-                )
-            )
+            self.state.video_timer.start(cround(delay_ns / 1_000_000))
         else:
-            self._play_next_frame()
-        return None
+            self._dispatch_next_playback_frame(epoch)
 
     def _prepare_video(self, voutput: VideoOutput, play_range: range) -> FrameBuffer:
         assert_main_thread("PlaybackManager._prepare_video")
@@ -906,7 +1027,7 @@ class PlaybackManager(QObject):
                         "Both '_DurationNum' and '_DurationDen' props need to be available for VFR playback"
                     )
 
-        buffer = FrameBuffer(video_output=voutput)
+        buffer = FrameBuffer(voutput, self._scope)
         self._controller.register_plugin_nodes_to_buffer(buffer)
 
         logger.debug(
@@ -960,56 +1081,55 @@ class PlaybackManager(QObject):
         )
 
     @Slot()
-    def _play_next_audio_frame(self) -> None:
-        assert_main_thread("PlaybackManager._play_next_audio_frame")
-        if (
-            not self.state.is_playing
-            or not (aoutput := self._outputs_manager.current_aoutput)
-            or self._tbar.playback_container.is_muted
-            or self.state.audio_frame_interval_ns <= 0
-            or not self.state.audio_buffer
-            or aoutput.sink is None
-        ):
-            self.state.audio_timer.stop()
-            return
+    def _on_audio_timer_timeout(self) -> None:
+        while True:
+            if (
+                not self.state.is_playing
+                or not (aoutput := self._outputs_manager.current_aoutput)
+                or self._tbar.playback_container.is_muted
+                or self.state.audio_frame_interval_ns <= 0
+                or not self.state.audio_buffer
+                or aoutput.sink is None
+            ):
+                self.state.audio_timer.stop()
+                return
 
-        # If audio sink is full, retry when space opens up without advancing audio clock
-        if aoutput.sink.bytesFree() < aoutput.bytes_per_frame:
-            delay_ms = max(
-                1,
-                cround((self.state.next_audio_frame_time_ns - perf_counter_ns()) / 1_000_000)
-                if self.state.next_audio_frame_time_ns > perf_counter_ns()
-                else cround(self.state.audio_frame_interval_ns / 4_000_000),
-            )
-            self.state.audio_timer.start(delay_ms)
-            return
-
-        if not (result := self.state.audio_buffer.get_next_frame()):
-            self.state.audio_timer.stop()
-
-            if self.state.played_audio_frame != self.state.last_audio_frame:
-                self._notify(
-                    f"Audio stopped because audio frame {self.state.played_audio_frame + 1} was not ready in time. "
-                    'Raise the "Audio Buffer Size" playback setting if this happens often.',
-                    Notification.Severity.WARNING,
-                    title="Audio",
-                    key="vsview.playback.audio_late",
+            # If audio sink is full, retry when space opens up without advancing audio clock
+            if aoutput.sink.bytesFree() < aoutput.bytes_per_frame:
+                delay_ms = max(
+                    1,
+                    cround((self.state.next_audio_frame_time_ns - perf_counter_ns()) / 1_000_000)
+                    if self.state.next_audio_frame_time_ns > perf_counter_ns()
+                    else cround(self.state.audio_frame_interval_ns / 4_000_000),
                 )
-            return
+                self.state.audio_timer.start(delay_ms)
+                return
 
-        self.state.played_audio_frame = result[0]
+            if not (result := self.state.audio_buffer.get_next_frame()):
+                self.state.audio_timer.stop()
 
-        with (frame := result[1]):
-            aoutput.render_raw_audio_frame(frame)
+                if self.state.played_audio_frame != self.state.last_audio_frame:
+                    self._notify(
+                        f"Audio stopped because audio frame {self.state.played_audio_frame + 1} was not ready in time. "
+                        'Raise the "Audio Buffer Size" playback setting if this happens often.',
+                        Notification.Severity.WARNING,
+                        title="Audio",
+                        key="vsview.playback.audio_late",
+                    )
+                return
 
-        # Use absolute targets to prevent clock drift; catch up immediately if lagging
-        self.state.next_audio_frame_time_ns += self.state.audio_frame_interval_ns
+            self.state.played_audio_frame = result[0]
 
-        # Audio uses strict 0 to minimize jitter; any lag must be processed immediately
-        if (delay_ns := self.state.next_audio_frame_time_ns - perf_counter_ns()) > 0:
-            self.state.audio_timer.start(max(1, cround(delay_ns / 1_000_000)))
-        else:
-            self._play_next_audio_frame()
+            with (frame := result[1]):
+                aoutput.render_raw_audio_frame(frame)
+
+            # Use absolute targets to prevent clock drift; catch up immediately if lagging
+            self.state.next_audio_frame_time_ns += self.state.audio_frame_interval_ns
+
+            # Audio uses strict 0 to minimize jitter; any lag must be processed immediately
+            if (delay_ns := self.state.next_audio_frame_time_ns - perf_counter_ns()) > 0:
+                self.state.audio_timer.start(max(1, cround(delay_ns / 1_000_000)))
+                return
 
     def _get_sar_from_props(self, n: int, voutput: VideoOutput | None = None) -> float:
         if not (voutput := voutput or self._outputs_manager.current_voutput):

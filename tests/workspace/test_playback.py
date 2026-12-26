@@ -14,6 +14,7 @@ from PySide6.QtGui import QColor, QImage
 from PySide6.QtWidgets import QApplication, QMessageBox
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
+from vsengine.loops import Cancelled
 from vsengine.policy import ManagedEnvironment
 
 from tests.conftest import FakeAudioSink
@@ -638,8 +639,14 @@ def test_playback_manager_buffered_audio_buffer_exhaustion(
         mock_outputs.current_aoutput = None
 
 
-def test_playback_manager_rapid_stop_cancels_startup(playback_manager_setup: PlaybackManagerSetup) -> None:
+def test_playback_manager_rapid_stop_cancels_startup(
+    playback_manager_setup: PlaybackManagerSetup,
+    use_voutput: Callable[[VideoOutput], VideoOutput],
+    qtbot: QtBot,
+) -> None:
     manager, *_ = playback_manager_setup
+    gate = threading.Event()
+    use_voutput(gated_voutput(gate))
 
     def is_playing() -> bool:
         return manager.state.is_playing
@@ -648,7 +655,8 @@ def test_playback_manager_rapid_stop_cancels_startup(playback_manager_setup: Pla
     assert is_playing() is True
 
     manager.stop()
-    assert is_playing() is False
+    gate.set()
+    qtbot.waitUntil(lambda: manager.is_idle, timeout=5000)
 
     assert is_playing() is False
     assert manager.state.video_timer.isActive() is False
@@ -1206,3 +1214,121 @@ def test_playback_proxy_refresh_nodes_restarts_only_when_playing(
 
     manager.stop()
     qtbot.waitUntil(lambda: not manager.state.is_playing and manager.is_idle, timeout=5000)
+
+
+def test_playback_state_wait_for_cleanup_retains_futures_for_concurrent_waiters(
+    qapp: QApplication,
+) -> None:
+    state = PlaybackState(qapp)
+    fut = Future[None]()
+    state.track_cleanup(fut)
+
+    started = threading.Event()
+    results = list[bool]()
+
+    def waiter() -> None:
+        started.set()
+        results.append(state.wait_for_cleanup())
+
+    thread = threading.Thread(target=waiter, daemon=True)
+    thread.start()
+    assert started.wait(timeout=2.0)
+
+    has_pending_while_waiting = state.has_pending_cleanup
+    pending_while_waiting = state.pending_cleanup_futures()
+
+    fut.set_result(None)
+    thread.join(timeout=2.0)
+
+    assert not thread.is_alive()
+    assert results == [True]
+    assert has_pending_while_waiting is True
+    assert pending_while_waiting == {fut}
+    assert state.has_pending_cleanup is False
+    assert state.pending_cleanup_futures() == set()
+
+
+def test_stale_failed_render_does_not_emit_load_failed(
+    playback_manager_setup: PlaybackManagerSetup,
+    use_voutput: Callable[[VideoOutput], VideoOutput],
+    qtbot: QtBot,
+) -> None:
+    manager, _, _, _, _, _ = playback_manager_setup
+    gate = threading.Event()
+    base = make_clip(length=10)
+
+    def select(n: int) -> vs.VideoNode:
+        gate.wait(10)
+        raise vs.Error("stale frame boom")
+
+    clip = base.std.FrameEval(select)
+    voutput = VideoOutput(vs.VideoOutputTuple(clip, None, 0), 0, Packer())
+    voutput.prepared_clip = voutput.packer.pack_clip(clip, None)
+    use_voutput(voutput)
+
+    failures = list[None]()
+    manager.loadFailed.connect(lambda: failures.append(None))
+    completed = list[Future[int]]()
+
+    manager.request_frame(3, cb_render=completed.append)
+    manager.invalidate_renders()
+    gate.set()
+    qtbot.waitUntil(lambda: bool(completed) and manager.is_idle, timeout=5000)
+
+    assert failures == []
+
+
+def test_invalidate_renders_with_clear_pending_drops_queued_seeks(
+    playback_manager_setup: PlaybackManagerSetup,
+    use_voutput: Callable[[VideoOutput], VideoOutput],
+    qtbot: QtBot,
+) -> None:
+    manager, _, _, _, _, _ = playback_manager_setup
+    gate = threading.Event()
+    use_voutput(gated_voutput(gate, length=30))
+    frames = record_frames(manager)
+
+    manager.seek_to_frame_coalesced(Frame(5))
+    manager.seek_to_frame_coalesced(Frame(10))
+    pending_before_invalidate = manager.has_pending_frame
+
+    manager.invalidate_renders(clear_pending=True)
+    gate.set()
+    qtbot.waitUntil(lambda: manager.is_idle and not manager.is_rendering, timeout=5000)
+
+    assert pending_before_invalidate is True
+    assert frames == []
+    assert manager.has_pending_frame is False
+
+
+def test_toggle_playback_with_no_output_does_not_strand_playing_state(
+    playback_manager_setup: PlaybackManagerSetup,
+) -> None:
+    manager, _, _, _, _, tbar = playback_manager_setup
+    states = list[bool]()
+    manager.playbackStateChanged.connect(states.append)
+
+    manager.toggle_playback()
+
+    assert manager.state.is_playing is False
+    assert tbar.playback_container.play_pause_btn.isChecked() is False
+    assert states == []
+
+
+def test_cancelled_playback_startup_restores_controls_and_playing_state(
+    playback_manager_setup: PlaybackManagerSetup,
+    use_voutput: Callable[[VideoOutput], VideoOutput],
+    create_test_video_output: Callable[[int], VideoOutput],
+    mocker: MockerFixture,
+    qtbot: QtBot,
+) -> None:
+    manager, _, _, _, _, tbar = playback_manager_setup
+    use_voutput(create_test_video_output(20))
+    mocker.patch.object(FrameBuffer, "wait_for_first_frame", side_effect=Cancelled("closing"))
+
+    manager.toggle_playback()
+    qtbot.waitUntil(lambda: not manager.state.is_playing and manager.is_idle, timeout=5000)
+
+    assert manager.state.is_playing is False
+    assert tbar.timeline.is_events_blocked is False
+    assert tbar.playback_container.play_pause_btn.isChecked() is False
