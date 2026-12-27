@@ -27,7 +27,6 @@ from pathvalidate import sanitize_filepath
 from PySide6.QtCore import QObject, QThreadPool
 from PySide6.QtGui import QImage
 from vapoursynth import GRAY8, VideoNode
-from vsengine import keep_environment
 from vstools import clip_data_gather, core, depth, get_prop, remap_frames, vs
 
 from vsview.api import NotificationSeverity, Packer, PluginAPI, PluginSecrets, PluginSettings, TaskLane, Time
@@ -138,9 +137,9 @@ class ExtractFramesWorker(QObject):
 
             args = clip, alpha, clip_image_path, frames, pict_types
             if is_fpng_available:
-                f = scope.to_thread_named("ExtractFPNG", keep_environment(self._fpng_extract), *args)
+                f = scope.to_thread_named("ExtractFPNG", self._fpng_extract, *args)
             else:
-                f = scope.to_thread_in_lane(TaskLane.WAITER, "ExtractQt", keep_environment(self._qt_extract), *args)
+                f = scope.to_thread_in_lane(TaskLane.WAITER, "ExtractQt", self._qt_extract, *args)
 
             workers.append(f)
 
