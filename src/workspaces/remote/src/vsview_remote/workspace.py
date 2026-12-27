@@ -26,9 +26,9 @@ from vsremote import (
 
 from vsview.api import ActionDefinition, IconName, NotificationSeverity, TaskLane, assert_main_thread, to_thread_in_lane
 from vsview.api.workspace import PluginWorkspace
-from vsview.app.error import StackFrame
+from vsview.app.error import ScriptLoadError, StackFrame
 from vsview.app.outputs import VideoMetadata
-from vsview.app.workspace import Phase, PythonScriptWorkspace, ScriptLoadError
+from vsview.app.workspace import Phase, PythonScriptWorkspace
 
 from ._metadata import AUTH_CONTEXT, AUTH_KEY, CURVE_CONTEXT, CURVE_KEY, WORKSPACE_ID
 from ._secrets import SessionSecrets
