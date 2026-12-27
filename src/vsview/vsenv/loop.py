@@ -447,9 +447,21 @@ class TaskScope:
         finally:
             _current_task_scope.reset(token)
 
-    def to_thread[**P, R](self, name: str, func: Callable[P, R], *args: P.args, **kwargs: P.kwargs) -> QtFuture[R]:
+    def to_thread[**P, R](self, func: Callable[P, R], *args: P.args, **kwargs: P.kwargs) -> QtFuture[R]:
         """Run `func` in the default pool under this scope (preserving any active VS environment)."""
-        return to_thread_scoped(self, name, func, *args, **kwargs)
+        with self.activate():
+            return to_thread(func, *args, **kwargs)
+
+    def to_thread_named[**P, R](
+        self,
+        name: str,
+        func: Callable[P, R],
+        *args: P.args,
+        **kwargs: P.kwargs,
+    ) -> QtFuture[R]:
+        """Run `func` in the default pool under this scope (preserving any active VS environment)."""
+        with self.activate():
+            return to_thread_named(name, func, *args, **kwargs)
 
     def to_thread_in_lane[**P, R](
         self,

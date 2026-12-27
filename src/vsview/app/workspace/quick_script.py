@@ -24,7 +24,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QDockWidget, QFileDialog, QHBoxLayout, QPlainTextEdit, QTextEdit, QVBoxLayout, QWidget
 
 from ...assets import IconName
-from ...vsenv import QtFuture, TaskScope, to_thread_scoped
+from ...vsenv import QtFuture, TaskScope
 from ..icon import IconReloadMixin
 from ..settings import ActionID, SettingsManager, ShortcutManager
 from ..utils import atomic_write
@@ -403,7 +403,7 @@ class CodeEditorDock(QDockWidget, IconReloadMixin):
         if filepath:
             logger.debug("Saving script to %s", filepath)
             self.statusSavingScriptStarted.emit("Saving script...")
-            fut = to_thread_scoped(self.scope, "SaveScript", atomic_write, filepath, self.editor.toPlainText())
+            fut = self.scope.to_thread_named("SaveScript", atomic_write, filepath, self.editor.toPlainText())
 
             def on_success(*_: Any) -> None:
                 self.statusSavingScriptFinished.emit("Saved")

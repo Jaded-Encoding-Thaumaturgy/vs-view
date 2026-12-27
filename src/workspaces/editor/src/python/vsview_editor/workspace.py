@@ -554,8 +554,7 @@ class MonacoEditorDock(QDockWidget, IconReloadMixin):
         def on_error(e: BaseException) -> None:
             self.api.notify(f"Error formatting code: {e}", "error", title="Editor", exc_info=e)
 
-        fut = self._scope.to_thread("RuffFormat", run_ruff)
-        fut.then(
+        self._scope.to_thread_named("RuffFormat", run_ruff).then(
             on_formatted,
             on_error,
             on_loop=True,
@@ -616,7 +615,7 @@ class MonacoEditorDock(QDockWidget, IconReloadMixin):
             atomic_write(filepath, content, newline="")
             return filepath.resolve()
 
-        return self._scope.to_thread("SaveScript", write)
+        return self._scope.to_thread_named("SaveScript", write)
 
     def _on_console_resized(self, width: int) -> None:
         GlobalConsoleHub.set_width(self.editor.bridge, width)

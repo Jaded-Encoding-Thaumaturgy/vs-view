@@ -292,7 +292,7 @@ class GraphPlugin(WidgetPluginBase[GraphSettings, None]):
             self._graph_cache[key] = cached
             apply_graph(cached)
 
-        return self.api.env_scope.to_thread(
+        return self.api.env_scope.to_thread_named(
             "ExtractGraph",
             self._extract_graph,
             key,
@@ -481,7 +481,7 @@ class GraphPlugin(WidgetPluginBase[GraphSettings, None]):
             QApplication.clipboard().setText(text)
             self.api.statusMessage.emit(f"Copied {target.description}")
 
-        self.api.env_scope.to_thread("CopyNodeInfo", build_info).map(on_done, on_loop=True, owner=self)
+        self.api.env_scope.to_thread_named("CopyNodeInfo", build_info).map(on_done, on_loop=True, owner=self)
 
     def _export_graph(self, fmt: ExportFormat, clipboard: bool) -> None:
         assert_main_thread("GraphPlugin._export_graph")
@@ -541,7 +541,7 @@ class GraphPlugin(WidgetPluginBase[GraphSettings, None]):
             elif selected_path is not None:
                 self.api.statusMessage.emit(f"Saved dependency graph to {selected_path}")
 
-        self.api.env_scope.to_thread("ExportGraph", get_graph).map(on_done, on_loop=True, owner=self)
+        self.api.env_scope.to_thread_named("ExportGraph", get_graph).map(on_done, on_loop=True, owner=self)
 
     def _reload(self) -> None:
         self.update_outputs()
@@ -588,7 +588,7 @@ class GraphPlugin(WidgetPluginBase[GraphSettings, None]):
             self.api.statusMessage.emit("Copied graph image to clipboard")
             logger.info("Copied graph image to clipboard")
 
-        self.api.ui_scope.to_thread("DecodeImage", decode_image).map(on_decoded, on_loop=True, owner=self)
+        self.api.ui_scope.to_thread_named("DecodeImage", decode_image).map(on_decoded, on_loop=True, owner=self)
 
     def _save_image(self, path: str, data_base64: str) -> UnifiedFuture[None]:
         def save() -> None:
@@ -600,4 +600,4 @@ class GraphPlugin(WidgetPluginBase[GraphSettings, None]):
             self.api.statusMessage.emit(f"Saved graph image to {path}")
             logger.info("Saved graph image to %s", path)
 
-        return self.api.ui_scope.to_thread("SaveImage", save)
+        return self.api.ui_scope.to_thread_named("SaveImage", save)

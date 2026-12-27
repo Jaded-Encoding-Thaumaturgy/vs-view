@@ -78,8 +78,8 @@ def test_plugin_api_task_scopes_nest_under_workspace_scopes(qtbot: QtBot, qt_eve
         release.wait(5.0)
 
     env_child = api.env_scope.child("test.env")
-    env_fut = env_child.to_thread("PluginEnvTask", hold, env_started)
-    ui_fut = api.ui_scope.to_thread("PluginUiTask", hold, ui_started)
+    env_fut = env_child.to_thread_named("PluginEnvTask", hold, env_started)
+    ui_fut = api.ui_scope.to_thread_named("PluginUiTask", hold, ui_started)
     try:
         assert env_started.wait(2.0)
         assert ui_started.wait(2.0)

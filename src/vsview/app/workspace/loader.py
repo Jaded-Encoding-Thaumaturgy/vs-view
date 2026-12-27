@@ -802,7 +802,7 @@ class LoaderWorkspace[T](BaseWorkspace):
 
             return self._get_outputs(last_frame=last_frame, audio_delay=audio_delay)
 
-        fut = self.loop.to_thread_scoped(self.env_scope, "LoadOutputs", load_outputs)
+        fut = self.env_scope.to_thread_named("LoadOutputs", load_outputs)
         self._continue_run(run, fut, lambda outputs: self._commit_outputs(run, outputs))
 
     def _commit_outputs(

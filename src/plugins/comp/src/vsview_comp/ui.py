@@ -98,7 +98,6 @@ from vsview.api import (
     loading_icon,
     run_in_loop,
     to_thread_in_lane,
-    to_thread_scoped,
 )
 
 from .models import ExtractedOutput, FrameSourceProvider, TMDBTitle
@@ -641,8 +640,8 @@ class FrameThumbnailList(QListWidget):
 
         for item, item_time, voutput, generation in to_start:
             key = (id(item), voutput.vs_index)
-            fut = to_thread_scoped(
-                self._thumb_scope, "FetchThumbnail", self._fetch_thumbnail, item, item_time, voutput, generation
+            fut = self._thumb_scope.to_thread_named(
+                "FetchThumbnail", self._fetch_thumbnail, item, item_time, voutput, generation
             )
             fut.add_done_callback(partial(on_thumbnail_done, key=key))
 
