@@ -151,7 +151,10 @@ class Application(QApplication):
     def register_app_user_model_id() -> bool:
         if sys.platform == "win32":
             try:
-                ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("jet.vsview")
+                set_app_id = ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID
+                set_app_id.argtypes = [ctypes.c_wchar_p]
+                set_app_id.restype = ctypes.HRESULT
+                set_app_id("jet.vsview")
                 return True
             except Exception:
                 logger.exception("Can't register app ID")

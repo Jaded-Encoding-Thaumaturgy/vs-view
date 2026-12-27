@@ -19,6 +19,7 @@ from cyclopts.help.specs import DefaultStyled, TableSpec, get_default_command_co
 if TYPE_CHECKING:
     from rich.console import Console, ConsoleOptions, RenderableType
 
+    from .app.main import MainWindow
     from .app.workspace import BaseWorkspace
 
 from .env import getenv_bool
@@ -255,9 +256,10 @@ def main(
         vsengine_log_level: VSEngine log level.
         qt_log_level: Qt log level.
     """
+    from PySide6.QtCore import QTimer
+
     from .app.main import Application, MainWindow
     from .app.plugins.manager import PluginManager
-    from .app.settings import SettingsManager
 
     # Setup env vars
     os.environ["JETPYTOOLS_NO_COLOR"] = "true"
@@ -329,30 +331,11 @@ def main(
 
     target_workspaces = _resolve_workspaces(workspace, strict=True) if not files and workspace else []
     main_window = MainWindow()
-    # Show window first for faster perceived startup
     main_window.show()
 
-    if files:
-        for file in files:
-            if file.suffix.lower() in [".py", ".vpy"]:
-                main_window.load_new_script(file, **arg)
-            else:
-                main_window.load_new_file(file)
-    elif workspace or not no_default_workspace:
-        if not workspace:
-            target_workspaces = _resolve_workspaces(SettingsManager.global_settings.default_workspaces)
-
-        app.processEvents()
-
-        with main_window.stack.disable_animation():
-            for target in target_workspaces:
-                try:
-                    main_window.add_workspace(target)
-                except Exception:
-                    logger.exception("Failed to create the %r workspace", target.title)
-
-            if buttons := main_window.button_group.buttons():
-                buttons[0].click()
+    if files or workspace or not no_default_workspace:
+        # Defer initial workspace creation until the event loop is running so Windows can query WM_GETICON promptly
+        QTimer.singleShot(0, main_window, lambda: _load_initial(files, main_window, workspace, target_workspaces, arg))
 
     raise SystemExit(app.exec())
 
@@ -488,3 +471,34 @@ def _resolve_workspaces(choices: Sequence[str], *, strict: bool = False) -> list
         logger.warning("The default workspace %r doesn't exist. Pick from %s", choice, available)
 
     return resolved
+
+
+def _load_initial(
+    files: Sequence[Path],
+    main_window: MainWindow,
+    workspace: Sequence[str],
+    target_workspaces: list[type[BaseWorkspace]],
+    arg: Mapping[str, str],
+) -> None:
+    from .app.settings import SettingsManager
+
+    if files:
+        for file in files:
+            if file.suffix.lower() in [".py", ".vpy"]:
+                main_window.load_new_script(file, **arg)
+            else:
+                main_window.load_new_file(file)
+    else:
+        resolved = (
+            target_workspaces if workspace else _resolve_workspaces(SettingsManager.global_settings.default_workspaces)
+        )
+
+        with main_window.stack.disable_animation():
+            for target in resolved:
+                try:
+                    main_window.add_workspace(target)
+                except Exception:
+                    logger.exception("Failed to create the %r workspace", target.title)
+
+            if buttons := main_window.button_group.buttons():
+                buttons[0].click()
