@@ -23,7 +23,7 @@ from shiboken6 import Shiboken
 from vsengine.futures import UnifiedFuture
 from vsengine.loops import Cancelled, EventLoop, get_loop
 
-type _CoroutineFunc[**P, R] = Callable[P, Coroutine[Any, Any, R]]
+type _CoroFunc[**P, R] = Callable[P, Coroutine[Any, Any, R]]
 type _Func[**P, R] = Callable[P, R]
 type LifetimeOwner = QObject | Sequence[QObject]
 
@@ -447,30 +447,68 @@ class TaskScope:
         finally:
             _current_task_scope.reset(token)
 
-    def to_thread[**P, R](self, func: Callable[P, R], *args: P.args, **kwargs: P.kwargs) -> QtFuture[R]:
+    @overload
+    def to_thread[**P, R](self, func: _CoroFunc[P, R], *args: P.args, **kwargs: P.kwargs) -> QtFuture[R]: ...
+    @overload
+    def to_thread[**P, R](self, func: _Func[P, R], *args: P.args, **kwargs: P.kwargs) -> QtFuture[R]: ...
+    def to_thread[**P](self, func: Callable[P, Any], *args: P.args, **kwargs: P.kwargs) -> QtFuture[Any]:
         """Run `func` in the default pool under this scope (preserving any active VS environment)."""
         with self.activate():
             return to_thread(func, *args, **kwargs)
 
+    @overload
     def to_thread_named[**P, R](
         self,
         name: str,
-        func: Callable[P, R],
+        func: _CoroFunc[P, R],
         *args: P.args,
         **kwargs: P.kwargs,
-    ) -> QtFuture[R]:
+    ) -> QtFuture[R]: ...
+    @overload
+    def to_thread_named[**P, R](
+        self,
+        name: str,
+        func: _Func[P, R],
+        *args: P.args,
+        **kwargs: P.kwargs,
+    ) -> QtFuture[R]: ...
+    def to_thread_named[**P](
+        self,
+        name: str,
+        func: Callable[P, Any],
+        *args: P.args,
+        **kwargs: P.kwargs,
+    ) -> QtFuture[Any]:
         """Run `func` in the default pool under this scope (preserving any active VS environment)."""
         with self.activate():
             return to_thread_named(name, func, *args, **kwargs)
 
+    @overload
     def to_thread_in_lane[**P, R](
         self,
         lane: TaskLane,
         name: str,
-        func: Callable[P, R],
+        func: _CoroFunc[P, R],
         *args: P.args,
         **kwargs: P.kwargs,
-    ) -> QtFuture[R]:
+    ) -> QtFuture[R]: ...
+    @overload
+    def to_thread_in_lane[**P, R](
+        self,
+        lane: TaskLane,
+        name: str,
+        func: _Func[P, R],
+        *args: P.args,
+        **kwargs: P.kwargs,
+    ) -> QtFuture[R]: ...
+    def to_thread_in_lane[**P](
+        self,
+        lane: TaskLane,
+        name: str,
+        func: Callable[P, Any],
+        *args: P.args,
+        **kwargs: P.kwargs,
+    ) -> QtFuture[Any]:
         """Run `func` in the given `TaskLane` under this scope (preserving any active VS environment)."""
         return to_thread_in_lane(lane, self, name, func, *args, **kwargs)
 
@@ -579,45 +617,103 @@ class QtEventLoop(QObject, EventLoop):
 
         return fut
 
+    @overload
+    def to_thread[**P, R](self, func: _CoroFunc[P, R], *args: P.args, **kwargs: P.kwargs) -> QtFuture[R]: ...
+    @overload
+    def to_thread[**P, R](self, func: _Func[P, R], *args: P.args, **kwargs: P.kwargs) -> QtFuture[R]: ...
     @override
-    def to_thread[**P, R](self, func: Callable[P, R], *args: P.args, **kwargs: P.kwargs) -> QtFuture[R]:
+    def to_thread[**P](self, func: Callable[P, Any], *args: P.args, **kwargs: P.kwargs) -> QtFuture[Any]:
         """Run func in Qt's global thread pool."""
         if (name := getattr(func, "__name__", MISSING)) is MISSING:
             name = str(func)
         return self.to_thread_named(name, func, *args, **kwargs)
 
+    @overload
     def to_thread_named[**P, R](
         self,
         name: str,
-        func: Callable[P, R],
+        func: _CoroFunc[P, R],
         *args: P.args,
         **kwargs: P.kwargs,
-    ) -> QtFuture[R]:
+    ) -> QtFuture[R]: ...
+    @overload
+    def to_thread_named[**P, R](
+        self,
+        name: str,
+        func: _Func[P, R],
+        *args: P.args,
+        **kwargs: P.kwargs,
+    ) -> QtFuture[R]: ...
+    def to_thread_named[**P](
+        self,
+        name: str,
+        func: Callable[P, Any],
+        *args: P.args,
+        **kwargs: P.kwargs,
+    ) -> QtFuture[Any]:
         """Run func in Qt's global thread pool with a custom thread name."""
         return self.to_thread_scoped(_current_task_scope.get(), name, func, *args, **kwargs)
 
+    @overload
     def to_thread_scoped[**P, R](
         self,
         owner: object,
         name: str,
-        func: Callable[P, R],
+        func: _CoroFunc[P, R],
         *args: P.args,
         **kwargs: P.kwargs,
-    ) -> QtFuture[R]:
+    ) -> QtFuture[R]: ...
+    @overload
+    def to_thread_scoped[**P, R](
+        self,
+        owner: object,
+        name: str,
+        func: _Func[P, R],
+        *args: P.args,
+        **kwargs: P.kwargs,
+    ) -> QtFuture[R]: ...
+    def to_thread_scoped[**P](
+        self,
+        owner: object,
+        name: str,
+        func: Callable[P, Any],
+        *args: P.args,
+        **kwargs: P.kwargs,
+    ) -> QtFuture[Any]:
         """Run func in Qt's global thread pool with a custom thread name and owner for scoped waits."""
         return self.to_thread_in_lane(TaskLane.DEFAULT, owner, name, func, *args, **kwargs)
 
+    @overload
     def to_thread_in_lane[**P, R](
         self,
         lane: TaskLane,
         owner: object,
         name: str,
-        func: Callable[P, R],
+        func: _CoroFunc[P, R],
         *args: P.args,
         **kwargs: P.kwargs,
-    ) -> QtFuture[R]:
+    ) -> QtFuture[R]: ...
+    @overload
+    def to_thread_in_lane[**P, R](
+        self,
+        lane: TaskLane,
+        owner: object,
+        name: str,
+        func: _Func[P, R],
+        *args: P.args,
+        **kwargs: P.kwargs,
+    ) -> QtFuture[R]: ...
+    def to_thread_in_lane[**P](
+        self,
+        lane: TaskLane,
+        owner: object,
+        name: str,
+        func: Callable[P, Any],
+        *args: P.args,
+        **kwargs: P.kwargs,
+    ) -> QtFuture[Any]:
         """Run func on the given thread-pool lane with a custom thread name and owner for scoped waits."""
-        fut = QtFuture[R]()
+        fut = QtFuture[Any]()
         info = TaskInfo(fut, name, owner)
 
         with self._tasks_lock:
@@ -636,12 +732,14 @@ class QtEventLoop(QObject, EventLoop):
                 if not fut.set_running_or_notify_cancel():
                     return
 
-                def fn_wrapped() -> R:
+                def fn_wrapped() -> Any:
                     _current_task_future.set(fut)
                     if isinstance(owner, TaskScope):
                         _current_task_scope.set(owner)
                     elif owner is None:
                         _current_task_scope.set(None)
+                    if iscoroutinefunction(func):
+                        return asyncio.run(func(*args, **kwargs))
                     return func(*args, **kwargs)
 
                 try:
@@ -885,7 +983,11 @@ def from_thread[**P, R](func: Callable[P, R], *args: P.args, **kwargs: P.kwargs)
     return get_qt_loop().from_thread(wrapper)
 
 
-def to_thread[**P, R](func: Callable[P, R], *args: P.args, **kwargs: P.kwargs) -> QtFuture[R]:
+@overload
+def to_thread[**P, R](func: _CoroFunc[P, R], *args: P.args, **kwargs: P.kwargs) -> QtFuture[R]: ...
+@overload
+def to_thread[**P, R](func: _Func[P, R], *args: P.args, **kwargs: P.kwargs) -> QtFuture[R]: ...
+def to_thread[**P](func: Callable[P, Any], *args: P.args, **kwargs: P.kwargs) -> QtFuture[Any]:
     """
     Run func in Qt's global thread pool.
 
@@ -898,7 +1000,11 @@ def to_thread[**P, R](func: Callable[P, R], *args: P.args, **kwargs: P.kwargs) -
     return to_thread_named(name, func, *args, **kwargs)
 
 
-def to_thread_named[**P, R](name: str, func: Callable[P, R], *args: P.args, **kwargs: P.kwargs) -> QtFuture[R]:
+@overload
+def to_thread_named[**P, R](name: str, func: _CoroFunc[P, R], *args: P.args, **kwargs: P.kwargs) -> QtFuture[R]: ...
+@overload
+def to_thread_named[**P, R](name: str, func: _Func[P, R], *args: P.args, **kwargs: P.kwargs) -> QtFuture[R]: ...
+def to_thread_named[**P](name: str, func: Callable[P, Any], *args: P.args, **kwargs: P.kwargs) -> QtFuture[Any]:
     """
     Run func in Qt's global thread pool with a custom thread name.
 
@@ -907,47 +1013,69 @@ def to_thread_named[**P, R](name: str, func: Callable[P, R], *args: P.args, **kw
     return to_thread_scoped(_current_task_scope.get(), name, func, *args, **kwargs)
 
 
+@overload
 def to_thread_scoped[**P, R](
     owner: object,
     name: str,
-    func: Callable[P, R],
+    func: _CoroFunc[P, R],
     *args: P.args,
     **kwargs: P.kwargs,
-) -> QtFuture[R]:
+) -> QtFuture[R]: ...
+@overload
+def to_thread_scoped[**P, R](
+    owner: object,
+    name: str,
+    func: _Func[P, R],
+    *args: P.args,
+    **kwargs: P.kwargs,
+) -> QtFuture[R]: ...
+def to_thread_scoped[**P](
+    owner: object,
+    name: str,
+    func: Callable[P, Any],
+    *args: P.args,
+    **kwargs: P.kwargs,
+) -> QtFuture[Any]:
     """
     Run func in Qt's global thread pool with a custom thread name and owner for scoped waits.
 
     This preserves the currently running VapourSynth environment (if any).
     """
-
-    @wraps(func)
-    @vsengine.keep_environment
-    def wrapper() -> R:
-        return func(*args, **kwargs)
-
-    return get_qt_loop().to_thread_scoped(owner, name, wrapper)
+    return to_thread_in_lane(TaskLane.DEFAULT, owner, name, func, *args, **kwargs)
 
 
+@overload
 def to_thread_in_lane[**P, R](
     lane: TaskLane,
     owner: object,
     name: str,
-    func: Callable[P, R],
+    func: _CoroFunc[P, R],
     *args: P.args,
     **kwargs: P.kwargs,
-) -> QtFuture[R]:
+) -> QtFuture[R]: ...
+@overload
+def to_thread_in_lane[**P, R](
+    lane: TaskLane,
+    owner: object,
+    name: str,
+    func: _Func[P, R],
+    *args: P.args,
+    **kwargs: P.kwargs,
+) -> QtFuture[R]: ...
+def to_thread_in_lane[**P](
+    lane: TaskLane,
+    owner: object,
+    name: str,
+    func: Callable[P, Any],
+    *args: P.args,
+    **kwargs: P.kwargs,
+) -> QtFuture[Any]:
     """
     Run func in a specific `TaskLane` pool with a custom thread name and owner for scoped waits.
 
     This preserves the currently running VapourSynth environment (if any).
     """
-
-    @wraps(func)
-    @vsengine.keep_environment
-    def wrapper() -> R:
-        return func(*args, **kwargs)
-
-    return get_qt_loop().to_thread_in_lane(lane, owner, name, wrapper)
+    return get_qt_loop().to_thread_in_lane(lane, owner, name, vsengine.keep_environment(func), *args, **kwargs)
 
 
 def wait_for_threads(owner: object, timeout_ms: int = 500, *, names: Sequence[str] | None = None) -> int:
@@ -975,7 +1103,7 @@ class _DecoratorFuture(Protocol):
     """Protocol for decorators that wrap a function and return a Future."""
 
     @overload
-    def __call__[**P, R](self, func: _CoroutineFunc[P, R]) -> Callable[P, QtFuture[R]]: ...
+    def __call__[**P, R](self, func: _CoroFunc[P, R]) -> Callable[P, QtFuture[R]]: ...
     @overload
     def __call__[**P, R](self, func: _Func[P, R]) -> Callable[P, QtFuture[R]]: ...
 
@@ -984,13 +1112,13 @@ class _DecoratorDirect(Protocol):
     """Protocol for decorators that wrap a function and return the result directly."""
 
     @overload
-    def __call__[**P, R](self, func: _CoroutineFunc[P, R]) -> Callable[P, R]: ...
+    def __call__[**P, R](self, func: _CoroFunc[P, R]) -> Callable[P, R]: ...
     @overload
     def __call__[**P, R](self, func: _Func[P, R]) -> Callable[P, R]: ...
 
 
 @overload
-def run_in_loop[**P, R](func: _CoroutineFunc[P, R]) -> Callable[P, QtFuture[R]]: ...
+def run_in_loop[**P, R](func: _CoroFunc[P, R]) -> Callable[P, QtFuture[R]]: ...
 @overload
 def run_in_loop[**P, R](func: _Func[P, R]) -> Callable[P, QtFuture[R]]: ...
 @overload
@@ -1060,7 +1188,7 @@ def run_in_loop(func: Any = None, *, return_future: bool = True) -> Any:
 
 
 @overload
-def run_in_background[**P, R](func: _CoroutineFunc[P, R]) -> Callable[P, QtFuture[R]]: ...
+def run_in_background[**P, R](func: _CoroFunc[P, R]) -> Callable[P, QtFuture[R]]: ...
 @overload
 def run_in_background[**P, R](func: _Func[P, R]) -> Callable[P, QtFuture[R]]: ...
 @overload
@@ -1112,11 +1240,7 @@ def run_in_background(
             else:
                 task_owner = _detect_owner(args[0]) if args else None
 
-            return (
-                loop.to_thread_in_lane(lane, task_owner, func_name, asyncio.run, fn(*args, **kwargs))
-                if iscoroutinefunction(fn)
-                else loop.to_thread_in_lane(lane, task_owner, func_name, fn, *args, **kwargs)
-            )
+            return loop.to_thread_in_lane(lane, task_owner, func_name, fn, *args, **kwargs)
 
         return wrapper
 

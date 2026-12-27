@@ -399,6 +399,7 @@ def isolate_windows_asyncio(monkeypatch: pytest.MonkeyPatch) -> Generator[None]:
         yield
         return
 
+    import _overlapped
     from asyncio.proactor_events import BaseProactorEventLoop
 
     def dummy_init(self: Any, proactor: Any) -> None:
@@ -412,9 +413,16 @@ def isolate_windows_asyncio(monkeypatch: pytest.MonkeyPatch) -> Generator[None]:
         self._csock = MagicMock()
         self._internal_fds = 0
 
+    def wake_proactor(self: Any) -> None:
+        if (iocp := getattr(self._proactor, "_iocp", None)) is not None:
+            with suppress(OSError):
+                # Non-zero overlapped sentinel (GetQueuedCompletionStatus treats 0 as an error);
+                # key=0 avoids CloseHandle in IocpProactor._poll.
+                _overlapped.PostQueuedCompletionStatus(iocp, 0, 0, 1)
+
     monkeypatch.setattr(BaseProactorEventLoop, "__init__", dummy_init)
     monkeypatch.setattr(BaseProactorEventLoop, "_loop_self_reading", lambda self, f=None: None)
-    monkeypatch.setattr(BaseProactorEventLoop, "_write_to_self", lambda self: None)
+    monkeypatch.setattr(BaseProactorEventLoop, "_write_to_self", wake_proactor)
     monkeypatch.setattr(BaseProactorEventLoop, "_close_self_pipe", lambda self: None)
     yield
 

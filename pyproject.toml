@@ -108,6 +108,7 @@ dev = [
 ]
 test = [
     "pytest>=9.0.0, <10.0.0",
+    "pytest-asyncio>=1.5.0",
     "pytest-cov>=7.0.0",
     "pytest-env>=1.7.0",
     "pytest-mock>=3.15.0",
@@ -209,6 +210,8 @@ markers = [
     "vpy: Tests interacting with VapourSynth environments (managed by vsengine)",
     "network: Tests making live HTTP requests",
 ]
+asyncio_mode = "strict"
+asyncio_default_fixture_loop_scope = "function"
 
 [tool.coverage.run]
 disable_warnings = ["couldnt-parse"]

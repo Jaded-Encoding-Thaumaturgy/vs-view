@@ -14,7 +14,18 @@ from shiboken6 import Shiboken
 from vsengine.futures import UnifiedFuture
 from vsengine.loops import Cancelled, set_loop
 
-from vsview.vsenv.loop import QtEventLoop, TaskLane, TaskScope, current_task_scope, run_in_background, run_in_loop
+from vsview.vsenv.loop import (
+    QtEventLoop,
+    TaskLane,
+    TaskScope,
+    current_task_scope,
+    run_in_background,
+    run_in_loop,
+    to_thread,
+    to_thread_in_lane,
+    to_thread_named,
+    to_thread_scoped,
+)
 
 pytestmark = [pytest.mark.integration, pytest.mark.qt, pytest.mark.vpy("no-core")]
 
@@ -682,3 +693,33 @@ def test_task_scope_activate_context_manager(qt_loop: QtEventLoop) -> None:
         inherited = qt_loop.to_thread_named("AmbientTask", current_task_scope).result(timeout=2.0)
     assert inherited is scope
     assert current_task_scope() is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("isolate_windows_asyncio")
+async def test_to_thread_coroutine_functions(qt_loop: QtEventLoop) -> None:
+    main_thread = threading.current_thread()
+    scope = TaskScope("async-scope")
+
+    async def compute(a: int, b: int) -> tuple[int, str, TaskScope | None]:
+        assert threading.current_thread() != main_thread
+        await asyncio.sleep(0)
+        return a + b, threading.current_thread().name, current_task_scope()
+
+    async def fail() -> None:
+        await asyncio.sleep(0)
+        raise ValueError("async boom")
+
+    async with asyncio.timeout(2.0):
+        assert await to_thread(compute, 2, 3) == (5, "compute", None)
+    async with asyncio.timeout(2.0):
+        assert await to_thread_named("AsyncNamed", compute, 4, 5) == (9, "AsyncNamed", None)
+    async with asyncio.timeout(2.0):
+        assert await to_thread_scoped(scope, "AsyncScoped", compute, 6, 7) == (13, "AsyncScoped", scope)
+    async with asyncio.timeout(2.0):
+        assert await to_thread_in_lane(TaskLane.WAITER, scope, "AsyncLane", compute, 8, 9) == (17, "AsyncLane", scope)
+    async with asyncio.timeout(2.0):
+        assert await scope.to_thread_named("ScopeAsync", compute, 1, 2) == (3, "ScopeAsync", scope)
+
+    with pytest.raises(ValueError, match="async boom"):
+        to_thread(fail).result(timeout=2.0)
