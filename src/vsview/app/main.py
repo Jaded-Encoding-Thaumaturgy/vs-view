@@ -502,7 +502,7 @@ class MainWindow(QMainWindow):
             with check_leaks.ctx():
                 gc.collect()
 
-        QTimer.singleShot(0, gccollect)
+        QTimer.singleShot(0, self, gccollect)
 
         return True
 

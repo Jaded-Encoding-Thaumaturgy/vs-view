@@ -325,9 +325,7 @@ class RemoteWorkspace(PythonScriptWorkspace, PluginWorkspace[GlobalSettings, Non
             self.dialog.set_status(message, "#e74c3c")
 
     def _connect_and_load(self, path: Path) -> None:
-        if not Shiboken.isValid(self) or self.lifecycle.closing:
-            return
-        if not self._prompt_and_set_config():
+        if self.lifecycle.closing or not self._prompt_and_set_config():
             return
         self.load_content(path)
 

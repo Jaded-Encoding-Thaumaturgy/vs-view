@@ -988,8 +988,6 @@ class EditorWorkspace(
             QTimer.singleShot(0, self, self._restore_dock_sizes)
 
     def _apply_default_dock_sizes(self) -> None:
-        if not Shiboken.isValid(self) or not Shiboken.isValid(self.code_dock) or not Shiboken.isValid(self.stack_dock):
-            return
         if (w := self.width()) > 0:
             code_w = max(1, w // 3)
             stack_w = max(1, w - code_w)
@@ -1004,8 +1002,6 @@ class EditorWorkspace(
                 self._saved_dock_sizes = (cw, sw)
 
     def _restore_dock_sizes(self) -> None:
-        if not Shiboken.isValid(self) or not Shiboken.isValid(self.code_dock) or not Shiboken.isValid(self.stack_dock):
-            return
         if state := self.settings.local_.dock_state:
             res = self.restoreState(state)
             if not res:

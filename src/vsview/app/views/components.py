@@ -315,7 +315,7 @@ class CustomLoadingPage(QWidget):
         super().showEvent(event)
 
         if self.icon_animation.state() != QAbstractAnimation.State.Running:
-            QTimer.singleShot(0, self.icon_animation.start)
+            QTimer.singleShot(0, self, self.icon_animation.start)
 
     @override
     def hideEvent(self, event: QHideEvent) -> None:
