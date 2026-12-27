@@ -437,6 +437,7 @@ class HarnessPluginController(QObject):
         self._aoutputs = list[AudioOutputProxy]()
         self._current_aoutput: AudioOutputProxy | None = None
         self._busy = False
+        self._generation = 0
         self.refused_holds = 0
         self.script_scenes = tuple[ScriptScene, ...]()
 
@@ -510,7 +511,7 @@ class HarnessPluginController(QObject):
 
     @property
     def generation(self) -> int:
-        return 0
+        return self._generation
 
     @property
     def voutputs(self) -> list[VideoOutputProxy]:
@@ -705,6 +706,7 @@ class HarnessPluginController(QObject):
 
     def destroy(self) -> None:
         """Notify managed plugins and execute all registered destroy callbacks."""
+        self._generation += 1
         self.on_workspace_destroy()
         for cb in self.destroy_callbacks.take_all():
             cb()

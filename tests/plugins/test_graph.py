@@ -463,7 +463,7 @@ def test_graph_plugin_discards_graph_extracted_across_reload(
     qtbot: QtBot,
 ) -> None:
     """A graph whose extraction straddles a workspace reload is neither cached nor sent."""
-    _, plugin = populated_harness
+    harness, plugin = populated_harness
     dispatched = list[str]()
     plugin.view.bridge.dispatchCommandSignal.connect(lambda cmd, _: dispatched.append(cmd))
 
@@ -474,7 +474,7 @@ def test_graph_plugin_discards_graph_extracted_across_reload(
     real_get_graph = vsgraph.get_graph
 
     def get_graph_during_reload(clip: vs.VideoNode) -> vsgraph.Graph[Any]:
-        plugin.on_destroy()
+        harness.destroy()
         return real_get_graph(clip)
 
     mocker.patch.object(vsgraph, "get_graph", side_effect=get_graph_during_reload)

@@ -67,7 +67,6 @@ class GraphPlugin(WidgetPluginBase[GraphSettings, None]):
         self._selected_node_id: str | None = None
 
         self._graph_cache = dict[int, CachedGraph]()
-        self._generation = 0
         self._sent_key: tuple[int, int] | None = None
         self._last_sent_timings = dict[str, int]()
 
@@ -182,7 +181,6 @@ class GraphPlugin(WidgetPluginBase[GraphSettings, None]):
             self.update_graph()
 
     def on_destroy(self) -> None:
-        self._generation += 1
         self._selected_idx = None
         self._graph_cache.clear()
         self._sent_key = None
@@ -229,7 +227,7 @@ class GraphPlugin(WidgetPluginBase[GraphSettings, None]):
             return UnifiedFuture.resolve(None)
 
         self._is_dirty = False
-        generation = self._generation
+        generation = self.api.generation
         key = self._current_output_key()
 
         if refresh:
@@ -297,7 +295,7 @@ class GraphPlugin(WidgetPluginBase[GraphSettings, None]):
             self._extract_graph,
             key,
             source_clip,
-        ).map(finish, on_loop=True, owner=self, when=lambda: generation == self._generation)
+        ).map(finish, on_loop=True, owner=self, when=lambda: generation == self.api.generation)
 
     @Slot()
     def _on_web_ready(self) -> None:
@@ -441,7 +439,7 @@ class GraphPlugin(WidgetPluginBase[GraphSettings, None]):
             self.api.statusMessage.emit(f"Copied {target.description}")
             return
 
-        generation = self._generation
+        generation = self.api.generation
         key = self._current_output_key()
         cached = self._graph_cache.get(key)
         source_clip: vs.VideoNode | None = None
@@ -476,7 +474,7 @@ class GraphPlugin(WidgetPluginBase[GraphSettings, None]):
             if result is None:
                 return
             extracted, text = result
-            if generation == self._generation:
+            if generation == self.api.generation:
                 self._graph_cache[key] = extracted
             QApplication.clipboard().setText(text)
             self.api.statusMessage.emit(f"Copied {target.description}")
@@ -497,7 +495,7 @@ class GraphPlugin(WidgetPluginBase[GraphSettings, None]):
                 return
             selected_path = selected
 
-        generation = self._generation
+        generation = self.api.generation
         key = self._current_output_key()
         cached = self._graph_cache.get(key)
         source_clip: vs.VideoNode | None = None
@@ -533,7 +531,7 @@ class GraphPlugin(WidgetPluginBase[GraphSettings, None]):
             if result is None:
                 return
             extracted, text = result
-            if generation == self._generation:
+            if generation == self.api.generation:
                 self._graph_cache[key] = extracted
             if clipboard:
                 QApplication.clipboard().setText(text)
