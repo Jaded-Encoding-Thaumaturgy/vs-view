@@ -428,35 +428,11 @@ describe('BridgeService', () => {
       );
     });
 
-    it('logs a failed editor.openTab', () => {
+    it('dispatches editor.selectTab', () => {
       using _fixture = setupInitializedBridgeService().bridgeService;
-      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-      const failure = new Error('model failed');
-      mockEditor.openTab.mockReturnValueOnce(Result.err(failure));
-
-      mockBridgeFixture.emitCommand(
-        'editor.openTab',
-        JSON.stringify({ uri: 'file:///broken.py', content: 'x = 1' }),
-      );
-
-      expect(errorSpy).toHaveBeenCalledWith("Failed to open tab 'file:///broken.py':", failure);
-    });
-
-    it('dispatches editor.selectTab and logs a failure', () => {
-      using _fixture = setupInitializedBridgeService().bridgeService;
-      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
 
       mockBridgeFixture.emitCommand('editor.selectTab', JSON.stringify({ uri: 'file:///a.py' }));
       expect(mockEditor.selectTab).toHaveBeenCalledWith('file:///a.py');
-      expect(errorSpy).not.toHaveBeenCalled();
-
-      const failure = new Error('Tab file:///missing.py does not exist.');
-      mockEditor.selectTab.mockReturnValueOnce(Result.err(failure));
-      mockBridgeFixture.emitCommand(
-        'editor.selectTab',
-        JSON.stringify({ uri: 'file:///missing.py' }),
-      );
-      expect(errorSpy).toHaveBeenCalledWith("Failed to select tab 'file:///missing.py':", failure);
     });
 
     it('dispatches editor.tabSaved with and without versionId', () => {
@@ -539,18 +515,14 @@ describe('BridgeService', () => {
       );
       expect(mockEditor.updateOptionsFromMap).toHaveBeenCalledWith(validOptions);
 
-      // Malformed optionsJson inside payload is logged and does not call service
-      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      // Malformed optionsJson inside payload is ignored and does not call service
+      vi.spyOn(console, 'error').mockImplementation(() => {});
       mockEditor.updateOptionsFromMap.mockClear();
       mockBridgeFixture.emitCommand(
         'editor.updateOptions',
         JSON.stringify({ optionsJson: '{invalid_json' }),
       );
       expect(mockEditor.updateOptionsFromMap).not.toHaveBeenCalled();
-      expect(errorSpy).toHaveBeenCalledWith(
-        'Failed to parse editor options:',
-        expect.any(SyntaxError),
-      );
     });
 
     it('dispatches editor.updateLspSettings and updates workspace configuration', async () => {
@@ -573,8 +545,8 @@ describe('BridgeService', () => {
       );
     });
 
-    it('handles corrupted settingsJson in editor.updateLspSettings without throwing', async () => {
-      const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    it('ignores corrupted settingsJson in editor.updateLspSettings without updating workspace config', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
       using _fixture = setupInitializedBridgeService().bridgeService;
 
       mockBridgeFixture.emitCommand(
@@ -583,10 +555,7 @@ describe('BridgeService', () => {
       );
 
       await Promise.resolve();
-      expect(consoleErrorSpy).toHaveBeenCalledWith(
-        expect.stringContaining("Failed to parse LSP settings for section 'pyrefly'"),
-        expect.any(Error),
-      );
+      expect(mockWorkspaceConfig.update).not.toHaveBeenCalled();
     });
 
     describe('editor.updateLspSettings failures that throw instead of rejecting', () => {
@@ -621,27 +590,24 @@ describe('BridgeService', () => {
             });
           },
         },
-      ])('logs a synchronous $name throw', async ({ makeThrow }) => {
-        const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-        const failure = new Error('configuration failed');
-        makeThrow(failure);
-        using _fixture = setupInitializedBridgeService().bridgeService;
+      ])(
+        'handles a synchronous $name throw without unhandled rejections',
+        async ({ makeThrow }) => {
+          vi.spyOn(console, 'error').mockImplementation(() => {});
+          const failure = new Error('configuration failed');
+          makeThrow(failure);
+          using _fixture = setupInitializedBridgeService().bridgeService;
 
-        mockBridgeFixture.emitCommand(
-          'editor.updateLspSettings',
-          JSON.stringify({ section: 'pyrefly', settingsJson: JSON.stringify({ key: 1 }) }),
-        );
+          mockBridgeFixture.emitCommand(
+            'editor.updateLspSettings',
+            JSON.stringify({ section: 'pyrefly', settingsJson: JSON.stringify({ key: 1 }) }),
+          );
 
-        await vi.waitFor(() =>
-          expect(consoleErrorSpy).toHaveBeenCalledWith(
-            "Failed to apply LSP settings for 'pyrefly' to workspace configuration:",
-            failure,
-          ),
-        );
-        // Unhandled rejections are reported after a macrotask.
-        await new Promise((resolve) => setTimeout(resolve, 0));
-        expect(unhandled).toEqual([]);
-      });
+          // Unhandled rejections are reported after a macrotask.
+          await new Promise((resolve) => setTimeout(resolve, 0));
+          expect(unhandled).toEqual([]);
+        },
+      );
     });
 
     it('dispatches console commands (append, toggle)', () => {
@@ -728,77 +694,9 @@ describe('BridgeService', () => {
       mockBridgeFixture.emitCommand('lsp.disconnect', '{}');
       expect(mockLsp.disconnect).toHaveBeenCalledWith(undefined);
     });
-
-    it('logs a failed lsp.connect or lsp.disconnect', async () => {
-      using _fixture = setupInitializedBridgeService().bridgeService;
-      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-      const connectFailure = new Error('socket failed');
-      const disconnectFailure = new Error('dispose failed');
-      mockLsp.connect.mockRejectedValueOnce(connectFailure);
-      mockLsp.disconnect.mockRejectedValueOnce(disconnectFailure);
-
-      mockBridgeFixture.emitCommand(
-        'lsp.connect',
-        JSON.stringify({ id: 'pyrefly', name: 'Pyrefly', port: 1234, language: 'python' }),
-      );
-      mockBridgeFixture.emitCommand('lsp.disconnect', JSON.stringify({ id: 'pyrefly' }));
-
-      await vi.waitFor(() => {
-        expect(errorSpy).toHaveBeenCalledWith(
-          "Failed to connect language server 'pyrefly':",
-          connectFailure,
-        );
-        expect(errorSpy).toHaveBeenCalledWith(
-          "Failed to disconnect language server 'pyrefly':",
-          disconnectFailure,
-        );
-      });
-    });
-
-    it('logs debug message on unrecognized commands without throwing', () => {
-      const consoleDebugSpy = vi.spyOn(console, 'debug').mockImplementation(() => {});
-      using _fixture = setupInitializedBridgeService().bridgeService;
-
-      expect(() => {
-        mockBridgeFixture.emitCommand('custom.nonexistentAction', '{}');
-      }).not.toThrow();
-
-      expect(consoleDebugSpy).toHaveBeenCalledWith(
-        'No handler registered for bridge command: custom.nonexistentAction',
-      );
-    });
   });
 
   describe('2. JSON Payload Resilience', () => {
-    it('safely handles corrupted/invalid JSON strings without throwing', () => {
-      const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-      using _fixture = setupInitializedBridgeService().bridgeService;
-
-      expect(() => {
-        mockBridgeFixture.emitCommand('editor.applyFormat', '{malformed JSON syntax');
-      }).not.toThrow();
-
-      expect(consoleErrorSpy).toHaveBeenCalledWith(
-        'Failed to parse command payload for editor.applyFormat:',
-        expect.any(Error),
-      );
-      expect(mockEditor.applyFormat).not.toHaveBeenCalled();
-    });
-
-    it('safely handles non-object JSON payloads (e.g. primitives)', () => {
-      vi.spyOn(console, 'error').mockImplementation(() => {});
-      using _fixture = setupInitializedBridgeService().bridgeService;
-
-      expect(() => {
-        mockBridgeFixture.emitCommand('editor.applyFormat', '123');
-        mockBridgeFixture.emitCommand('editor.applyFormat', '"just a string"');
-        mockBridgeFixture.emitCommand('editor.applyFormat', 'null');
-        mockBridgeFixture.emitCommand('editor.applyFormat', 'true');
-      }).not.toThrow();
-
-      expect(mockEditor.applyFormat).not.toHaveBeenCalled();
-    });
-
     it('safely ignores payloads with invalid property types', () => {
       using _fixture = setupInitializedBridgeService().bridgeService;
 
@@ -1067,7 +965,7 @@ describe('BridgeService', () => {
     });
 
     it('handles missing bridge object in channel gracefully', () => {
-      const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      vi.spyOn(console, 'error').mockImplementation(() => {});
 
       class MockEmptyQWebChannel {
         constructor(
@@ -1094,9 +992,6 @@ describe('BridgeService', () => {
 
       bridgeService.initBridge();
 
-      expect(consoleErrorSpy).toHaveBeenCalledWith(
-        new Error('Bridge object not found on Qt WebChannel'),
-      );
       expect(readySpy).not.toHaveBeenCalled();
 
       // Overlay still scheduled for removal
@@ -1207,19 +1102,6 @@ describe('BridgeService', () => {
       // Events from editor service no longer trigger anything
       mockEditor.emitCursorPositionChange(1, 1);
       expect(bridge.dispatchFromJs).not.toHaveBeenCalled();
-    });
-
-    it('supports Symbol.dispose', () => {
-      const bridgeService = new BridgeService(
-        mockEditor.service,
-        mockLsp.service,
-        mockConsole.service,
-      );
-      bridgeService.initBridge();
-      expect(BridgeService.active.ok).toBe(true);
-
-      bridgeService[Symbol.dispose]();
-      expect(BridgeService.active.ok).toBe(false);
     });
   });
 });

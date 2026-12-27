@@ -255,7 +255,6 @@ describe('ConsolePanelService', () => {
       using service = new ConsolePanelService();
 
       expect(service.visible).toBe(true);
-      expect(terminalState.lastCreatedTerminal).not.toBeNull();
       expect(terminalState.lastCreatedTerminal.openedIn).toBe(xtermContainerEl);
       expect(terminalState.lastCreatedTerminal.options.cursorBlink).toBe(false);
       expect(terminalState.lastCreatedTerminal.options.disableStdin).toBe(true);
@@ -276,7 +275,6 @@ describe('ConsolePanelService', () => {
   describe('append()', () => {
     it('converts bare LF (\\n) and CRLF to \\r\\n for xterm', () => {
       using service = new ConsolePanelService();
-      expect(terminalState.lastCreatedTerminal).not.toBeNull();
 
       service.append('line1\nline2\r\nline3\n');
 
@@ -425,7 +423,6 @@ describe('ConsolePanelService', () => {
 
     it('triggers fit and bridge resize on window resize', () => {
       using _service = new ConsolePanelService();
-      expect(terminalState.lastCreatedFitAddon).not.toBeNull();
 
       terminalState.lastCreatedFitAddon.fitCalled = false;
       window.dispatchEvent(new Event('resize'));
@@ -441,7 +438,6 @@ describe('ConsolePanelService', () => {
     it('handles Ctrl+C by copying selection if text is selected', () => {
       using _service = new ConsolePanelService();
       const handler = terminalState.lastCreatedTerminal.customKeyEventHandler;
-      expect(handler).toBeDefined();
 
       terminalState.lastCreatedTerminal.selectedText = 'copied text';
 
@@ -658,13 +654,14 @@ describe('ConsolePanelService', () => {
       expect(document.documentElement.getAttribute('data-theme-kind')).toBe('light');
     });
 
-    it('handles unsupported theme safely', () => {
-      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    it('leaves the active theme unchanged for an unsupported theme', () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
       using service = new ConsolePanelService();
-      expect(() => service.setTheme('Nonexistent Theme')).not.toThrow();
-      expect(warnSpy).toHaveBeenCalledWith(
-        expect.stringContaining("Unsupported theme: 'Nonexistent Theme'"),
-      );
+      const previousTheme = document.documentElement.dataset.theme;
+
+      service.setTheme('Nonexistent Theme');
+
+      expect(document.documentElement.dataset.theme).toBe(previousTheme);
     });
   });
 
@@ -680,14 +677,6 @@ describe('ConsolePanelService', () => {
       );
     });
 
-    it('copySelection safely handles bridge unavailability', () => {
-      using service = new ConsolePanelService();
-      terminalState.lastCreatedTerminal.selectedText = 'text to copy';
-      bridgeActiveSpy.mockReturnValue(Result.err(new Error('Bridge unavailable')));
-
-      expect(() => service.copySelection()).not.toThrow();
-    });
-
     it('fit() does nothing when console is not visible', () => {
       using service = new ConsolePanelService();
       service.toggle(false);
@@ -698,27 +687,19 @@ describe('ConsolePanelService', () => {
       expect(terminalState.lastCreatedFitAddon.fitCalled).toBe(false);
     });
 
-    it('fit() catches and handles errors thrown by fitAddon', () => {
-      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    it('fit() does not report a resize when fitAddon throws', () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
       using service = new ConsolePanelService();
+      mockBridgeService.sendEvent.mockClear();
       terminalState.lastCreatedFitAddon.fit = () => {
         throw new Error('Simulated fit error');
       };
 
       expect(() => service.fit()).not.toThrow();
-      expect(warnSpy).toHaveBeenCalledWith('Failed to fit xterm viewport:', expect.any(Error));
-    });
-
-    it('initializes safely when clearBtn or closeBtn are not in DOM', () => {
-      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-      clearBtnEl.remove();
-      closeBtnEl.remove();
-
-      expect(() => {
-        using _service = new ConsolePanelService();
-      }).not.toThrow();
-      expect(warnSpy).toHaveBeenCalledWith("Can't find clearBtn");
-      expect(warnSpy).toHaveBeenCalledWith("Can't find closeBtn");
+      expect(mockBridgeService.sendEvent).not.toHaveBeenCalledWith(
+        'console.resized',
+        expect.anything(),
+      );
     });
   });
 

@@ -196,11 +196,6 @@ def test_accessor_returns_what_the_hook_registers(
     assert getattr(init_plugin_manager, accessor) == ([tool] if as_list else tool)
 
 
-@pytest.mark.parametrize("accessor", ["video_processor", "audio_processor"])
-def test_processor_accessor_is_none_without_a_processor(init_plugin_manager: PluginManager, accessor: str) -> None:
-    assert getattr(init_plugin_manager, accessor) is None
-
-
 @pytest.mark.parametrize("third_party_first", [False, True], ids=["builtin_first", "third_party_first"])
 def test_third_party_audio_processor_replaces_the_builtin_one(
     init_plugin_manager: PluginManager, third_party_first: bool

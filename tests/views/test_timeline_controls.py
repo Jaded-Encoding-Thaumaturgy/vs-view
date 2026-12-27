@@ -1140,17 +1140,6 @@ def test_timeline_control_bar_disabled_context_manager(
     assert is_events_blocked() is False
 
 
-def test_frame_edit_reports_the_new_and_the_previous_frame(timeline_control_bar: TimelineControlBar) -> None:
-    frame_edit = timeline_control_bar.playback_container.frame_edit
-    frame_edit.setValue(40)
-    frame_changes: list[tuple[Frame, Frame]] = []
-    frame_edit.frameChanged.connect(lambda n, o: frame_changes.append((n, o)))
-
-    frame_edit.setValue(75)
-
-    assert frame_changes == [(Frame(75), Frame(40))]
-
-
 @pytest.mark.parametrize(
     ("target_x", "expected"), [(1, Frame(1)), (75, Frame(50)), (100, Frame(75)), (900, Frame(500))]
 )

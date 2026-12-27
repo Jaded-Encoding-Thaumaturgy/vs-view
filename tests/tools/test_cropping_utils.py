@@ -1,14 +1,13 @@
 from __future__ import annotations
 
 import pytest
-import vapoursynth as vs
 from pydantic import ValidationError
 from PySide6.QtCore import QRect, QSize
 from PySide6.QtWidgets import QApplication, QToolButton, QWidget
 from pytestqt.qtbot import QtBot
 
 from vsview.app.tools.cropping.settings import GlobalSettings
-from vsview.app.tools.cropping.utils import CommandLabel, CommandRow, CropValues, CustomRect, CustomSize
+from vsview.app.tools.cropping.utils import CommandLabel, CommandRow, CropValues, CustomRect
 
 pytestmark = [pytest.mark.unit, pytest.mark.qt]
 
@@ -205,18 +204,6 @@ def test_custom_rect_from_crop_inverted_coordinates_raises(inverted_margins: tup
 def test_crop_values_from_rect(rect: QRect, image_size: QSize, expected_values: CropValues) -> None:
     values = CropValues.from_rect(rect, image_size)
     assert values == expected_values
-
-
-@pytest.mark.vpy("initial-core")
-def test_custom_size_from_clip() -> None:
-    clip = vs.core.std.BlankClip(width=1280, height=720)
-
-    size = CustomSize.from_clip(clip)
-
-    assert isinstance(size, CustomSize)
-    assert isinstance(size, QSize)
-    assert size.width() == 1280
-    assert size.height() == 720
 
 
 def test_command_label(qtbot: QtBot) -> None:

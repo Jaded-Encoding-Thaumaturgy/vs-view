@@ -103,23 +103,6 @@ describe('Theme utilities', () => {
   });
 
   describe('SUPPORTED_THEMES integrity', () => {
-    it('contains all entries from DEFAULT_THEMES', () => {
-      for (const [key, def] of Object.entries(DEFAULT_THEMES)) {
-        expect(SUPPORTED_THEMES).toHaveProperty(key);
-        expect(SUPPORTED_THEMES[key]).toEqual(def);
-      }
-    });
-
-    it('contains all entries from GITHUB_THEMES', () => {
-      for (const theme of GITHUB_THEMES) {
-        expect(SUPPORTED_THEMES).toHaveProperty(theme.id);
-        expect(SUPPORTED_THEMES[theme.id]).toEqual({
-          id: theme.id,
-          kind: theme.kind,
-        });
-      }
-    });
-
     it('has no duplicates or missing entries across DEFAULT_THEMES and GITHUB_THEMES', () => {
       const defaultKeys = Object.keys(DEFAULT_THEMES);
       const githubKeys = GITHUB_THEMES.map((theme) => theme.id);

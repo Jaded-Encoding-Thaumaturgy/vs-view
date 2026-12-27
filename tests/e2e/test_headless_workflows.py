@@ -18,7 +18,6 @@ from vsview.app.tools.colorpicker.plugin import ColorPickerPlugin
 from vsview.app.tools.cropping.plugin import RegionSelectorPlugin
 from vsview.app.tools.scening.plugin import SceningPlugin
 from vsview.app.tools.scening.serializer import QPFileSerializer
-from vsview.app.workspace import PythonScriptWorkspace, VideoFileWorkspace
 from vsview.vsenv import QtEventLoop, unregister_policy
 
 pytestmark = [pytest.mark.integration, pytest.mark.qt, pytest.mark.vpy("no-policy")]
@@ -275,7 +274,6 @@ def test_e2e_multiple_concurrent_workspaces(
     # 2. Add Workspace 1 (Script) and load script
     btn1, fut1 = main_window.load_new_script(script_1)
     ws1 = btn1.workspace
-    assert isinstance(ws1, PythonScriptWorkspace)
     qtbot.waitUntil(lambda: fut1.done() and ws1.stack.currentWidget() is ws1.loaded_page, timeout=5000)
     assert fut1.result() == 0
     assert isinstance(ws1.outputs_manager.current_voutput, VideoOutput)
@@ -284,7 +282,6 @@ def test_e2e_multiple_concurrent_workspaces(
     # 3. Add Workspace 2 (Video File) and load media via load_new_file
     btn2, fut2 = main_window.load_new_file(fixture_video_file)
     ws2 = btn2.workspace
-    assert isinstance(ws2, VideoFileWorkspace)
     qtbot.waitUntil(lambda: fut2.done() and ws2.stack.currentWidget() is ws2.loaded_page, timeout=5000)
     assert fut2.result() == 0
     assert isinstance(ws2.outputs_manager.current_voutput, VideoOutput)

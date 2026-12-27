@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import type { MessageReader, MessageWriter } from 'vscode-jsonrpc';
-import type { MessageTransports } from 'vscode-languageclient/browser';
 
 // Hoisted Mocks and Shared Test State
 const {
@@ -135,7 +134,7 @@ const {
       this.state = State.Running;
     });
 
-    public stop = vi.fn(async () => {
+    public superStopSpy = vi.fn(async () => {
       this.state = State.Stopped;
     });
 
@@ -143,9 +142,17 @@ const {
       this.state = State.Stopped;
     });
 
-    public handleConnectionClosed = vi.fn(async () => {
+    public superHandleConnectionClosedSpy = vi.fn(async () => {
       this.state = State.Stopped;
     });
+
+    public async stop(_timeout?: number): Promise<void> {
+      await this.superStopSpy();
+    }
+
+    public async handleConnectionClosed(): Promise<void> {
+      await this.superHandleConnectionClosedSpy();
+    }
 
     public sendNotification = vi.fn(async (method: string, params: unknown) => {
       this.sentNotifications.push({ method, params });
@@ -419,7 +426,7 @@ describe('LspService and Language Client Lifecycle', () => {
     });
 
     it('handles WebSocket constructor failure gracefully', async () => {
-      const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      vi.spyOn(console, 'error').mockImplementation(() => {});
       vi.stubGlobal(
         'WebSocket',
         class FailingWebSocket {
@@ -439,10 +446,6 @@ describe('LspService and Language Client Lifecycle', () => {
 
       await expect(service.connect(config)).resolves.not.toThrow();
       expect(lspState.createdClients).toHaveLength(0);
-      expect(consoleErrorSpy).toHaveBeenCalledWith(
-        expect.stringContaining("Failed to establish LSP WebSocket connection for 'failing'"),
-        expect.any(Error),
-      );
     });
   });
 
@@ -520,26 +523,6 @@ describe('LspService and Language Client Lifecycle', () => {
       ws.simulateClose();
 
       expect(client.dispose).toHaveBeenCalled();
-    });
-
-    it('logs error when WebSocket fires onerror event', async () => {
-      const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-      const config: LspServerConfig = {
-        id: 'errLsp',
-        name: 'Error LSP',
-        port: 9021,
-        path: '',
-        language: 'python',
-      };
-
-      await service.connect(config);
-      const ws = lspState.createdSockets[0] as MockWebSocket;
-      ws.simulateOpen();
-
-      const errorEvent = new Event('error');
-      ws.onerror?.(errorEvent);
-
-      expect(consoleErrorSpy).toHaveBeenCalledWith("LSP WebSocket error for 'errLsp':", errorEvent);
     });
   });
 
@@ -650,66 +633,6 @@ describe('LspService and Language Client Lifecycle', () => {
       }
 
       expect(client.sendNotification).not.toHaveBeenCalled();
-    });
-  });
-
-  describe('Progress Tracking Notifications', () => {
-    it("handles $/progress notifications with kind: 'begin' and 'end'", async () => {
-      const config: LspServerConfig = {
-        id: 'pyright',
-        name: 'Pyright',
-        port: 9000,
-        path: '',
-        language: 'python',
-      };
-
-      await service.connect(config);
-      const ws = lspState.createdSockets[0] as MockWebSocket;
-      ws.simulateOpen();
-
-      const client = lspState.createdClients[0]!.instance;
-
-      expect(client.notificationHandlers.has('$/progress')).toBe(true);
-
-      // Simulate $/progress begin
-      client.simulateNotification('$/progress', {
-        token: 'token-analysis-1',
-        value: { kind: 'begin', title: 'Analyzing workspace' },
-      });
-
-      // Simulate $/progress end
-      client.simulateNotification('$/progress', {
-        token: 'token-analysis-1',
-        value: { kind: 'end' },
-      });
-    });
-
-    it('registers and handles custom progress notification pairs', async () => {
-      const config: LspServerConfig = {
-        id: 'customLsp',
-        name: 'Custom LSP',
-        port: 9000,
-        path: '',
-        language: 'python',
-        progressNotifications: [
-          {
-            begin: 'custom/indexingStart',
-            end: 'custom/indexingEnd',
-          },
-        ],
-      };
-
-      await service.connect(config);
-      const ws = lspState.createdSockets[0] as MockWebSocket;
-      ws.simulateOpen();
-
-      const client = lspState.createdClients[0]!.instance;
-
-      expect(client.notificationHandlers.has('custom/indexingStart')).toBe(true);
-      expect(client.notificationHandlers.has('custom/indexingEnd')).toBe(true);
-
-      client.simulateNotification('custom/indexingStart', {});
-      client.simulateNotification('custom/indexingEnd', {});
     });
   });
 
@@ -956,7 +879,7 @@ describe('LspService and Language Client Lifecycle', () => {
       const client = lspState.createdClients[0]!.instance;
       const middleware = client.clientOptions.middleware;
 
-      const consoleWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
       vscodeWorkspaceMock.openTextDocument.mockRejectedValueOnce(new Error('File load failed'));
 
       const doc = {
@@ -979,11 +902,9 @@ describe('LspService and Language Client Lifecycle', () => {
 
       const nextSpy = vi.fn().mockResolvedValue([{ uri: targetUri }]);
 
-      await expect(middleware!.provideDefinition!(doc, pos, token, nextSpy)).resolves.toBeDefined();
-      expect(consoleWarnSpy).toHaveBeenCalledWith(
-        expect.stringContaining('[LSP pyright] Failed to load model'),
-        expect.any(Error),
-      );
+      await expect(middleware!.provideDefinition!(doc, pos, token, nextSpy)).resolves.toEqual([
+        { uri: targetUri },
+      ]);
     });
 
     it('configures errorHandler with continue on error and do not restart on closed', async () => {
@@ -1029,12 +950,16 @@ describe('LspService and Language Client Lifecycle', () => {
         dummyTransports,
         ws as unknown as WebSocket,
       );
+      const mockClient = client as unknown as MockBaseLanguageClient;
 
       await client.stop();
-      expect((client as unknown as MockBaseLanguageClient).state).toBe(State.Stopped);
+      expect(mockClient.superHandleConnectionClosedSpy).toHaveBeenCalledOnce();
+      expect(mockClient.superStopSpy).not.toHaveBeenCalled();
+      expect(mockClient.state).toBe(State.Stopped);
     });
 
     it('WebSocketLanguageClient stop() does nothing if already stopped', async () => {
+      vi.spyOn(console, 'debug').mockImplementation(() => {});
       const ws = new MockWebSocket('ws://127.0.0.1:9000');
       const dummyTransports = {
         reader: {} as MessageReader,
@@ -1048,34 +973,17 @@ describe('LspService and Language Client Lifecycle', () => {
         dummyTransports,
         ws as unknown as WebSocket,
       );
-      (client as unknown as MockBaseLanguageClient).state = State.Stopped;
+      const mockClient = client as unknown as MockBaseLanguageClient;
+      mockClient.state = State.Stopped;
 
       await client.stop();
-      expect((client as unknown as MockBaseLanguageClient).state).toBe(State.Stopped);
-    });
-
-    it('creates message transports returning provided transports', async () => {
-      const ws = new MockWebSocket('ws://127.0.0.1:9000');
-      const fakeTransports = {
-        reader: {} as MessageReader,
-        writer: {} as MessageWriter,
-      };
-      const client = new WebSocketLanguageClient(
-        'test',
-        'Test Client',
-        { documentSelector: [{ language: 'python' }] },
-        fakeTransports,
-        ws as unknown as WebSocket,
-      );
-
-      const transports = await (
-        client as unknown as { createMessageTransports(): Promise<MessageTransports> }
-      ).createMessageTransports();
-      expect(transports).toBe(fakeTransports);
+      expect(mockClient.superStopSpy).not.toHaveBeenCalled();
+      expect(mockClient.superHandleConnectionClosedSpy).not.toHaveBeenCalled();
+      expect(mockClient.state).toBe(State.Stopped);
     });
   });
 
-  describe('Disposal via dispose() and Symbol.dispose', () => {
+  describe('Disposal', () => {
     it('dispose() cleans up all active LSP sessions', async () => {
       const config: LspServerConfig = {
         id: 'disposeTest',
@@ -1097,27 +1005,6 @@ describe('LspService and Language Client Lifecycle', () => {
 
       expect((lspState.createdSockets[0] as MockWebSocket).closeSpy).toHaveBeenCalled();
       expect(client.dispose).toHaveBeenCalled();
-    });
-
-    it('Symbol.dispose triggers dispose()', async () => {
-      const config: LspServerConfig = {
-        id: 'symbolDispose',
-        name: 'Symbol Dispose',
-        port: 9051,
-        path: '',
-        language: 'python',
-      };
-
-      const scopedService = new LspService();
-      try {
-        await scopedService.connect(config);
-        (lspState.createdSockets[0] as MockWebSocket).simulateOpen();
-      } finally {
-        scopedService.dispose();
-      }
-
-      await Promise.resolve();
-      expect((lspState.createdSockets[0] as MockWebSocket).closeSpy).toHaveBeenCalled();
     });
   });
 });

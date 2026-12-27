@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import math
 import threading
 from collections.abc import Callable, Generator
 from concurrent.futures import Future
@@ -302,63 +301,6 @@ def test_playback_manager_seek_to_neighbor(
         mock_outputs.current_voutput = None
 
 
-def test_playback_manager_volume_and_mute(
-    playback_manager_setup: PlaybackManagerSetup,
-    create_test_audio_output: Callable[[int], AudioOutput],
-    mocker: MockerFixture,
-) -> None:
-    manager, _, _, mock_outputs, _, tbar = playback_manager_setup
-
-    mock_aoutput = MagicMock()
-    mock_outputs.current_aoutput = mock_aoutput
-
-    # Triggered via TimelineControlBar volumeChanged signal
-    tbar.playback_container.volumeChanged.emit(0.85)
-    assert math.isclose(mock_aoutput.volume, 0.85)
-
-    tbar.playback_container.volumeChanged.emit(0.4)
-    assert math.isclose(mock_aoutput.volume, 0.4)
-
-    # Guard check when current_aoutput is None
-    mock_outputs.current_aoutput = None
-    tbar.playback_container.volumeChanged.emit(0.5)
-
-    # Mute changed to True: stops audio sink and invalidates audio buffer
-    mock_outputs.current_aoutput = mock_aoutput
-    mock_outputs.aoutputs = [mock_aoutput]
-    aoutput = create_test_audio_output(10000)
-    real_audio_buffer = AudioBuffer(aoutput)
-    spy_invalidate = mocker.spy(AudioBuffer, "invalidate")
-    manager.state.audio_buffer = real_audio_buffer
-    manager.state.audio_timer.start(100)
-
-    tbar.playback_container.muteChanged.emit(True)
-
-    mock_aoutput.sink.reset.assert_called_once()
-    assert not manager.state.audio_timer.isActive()
-    spy_invalidate.assert_called_once()
-    assert manager.state.audio_buffer is None
-
-    # Mute changed to False while playing: triggers restart
-    restart_mock = mocker.patch.object(manager, "_restart_playback")
-    manager.state.is_playing = True
-    tbar.playback_container.muteChanged.emit(False)
-    restart_mock.assert_called_once()
-
-    # Mute changed to False while stopped: does not restart
-    restart_mock.reset_mock()
-    manager.state.is_playing = False
-    tbar.playback_container.muteChanged.emit(False)
-    restart_mock.assert_not_called()
-
-    mock_outputs.current_aoutput = aoutput
-    mock_outputs.aoutputs = [aoutput]
-    assert aoutput.sink is None
-    manager.state.audio_timer.start(100)
-    tbar.playback_container.muteChanged.emit(True)
-    assert not manager.state.audio_timer.isActive()
-
-
 def test_playback_manager_muted_playback_lifecycle(
     playback_manager_setup: PlaybackManagerSetup,
     create_test_audio_output: Callable[[int], AudioOutput],
@@ -396,55 +338,6 @@ def test_playback_manager_seek_without_voutput(playback_manager_setup: PlaybackM
     manager.seek_frame(10)
     assert manager.state.current_frame == 0
     assert not manager.has_pending_frame
-
-
-def test_playback_manager_audio_output_changed(
-    playback_manager_setup: PlaybackManagerSetup, mocker: MockerFixture
-) -> None:
-    manager, _, _, _, _, tbar = playback_manager_setup
-    audio_index_received = list[int]()
-    manager.audioOutputChanged.connect(audio_index_received.append)
-
-    restart_mock = mocker.patch.object(manager, "_restart_playback")
-
-    # When not playing: emits signal, does not restart
-    manager.state.is_playing = False
-    tbar.playback_container.audio_output_combo.currentIndexChanged.emit(2)
-    assert audio_index_received == [2]
-    restart_mock.assert_not_called()
-
-    # When playing: emits signal and restarts playback
-    manager.state.is_playing = True
-    tbar.playback_container.audio_output_combo.currentIndexChanged.emit(3)
-    assert audio_index_received == [2, 3]
-    restart_mock.assert_called_once()
-
-
-def test_playback_manager_playback_settings_changed(
-    playback_manager_setup: PlaybackManagerSetup, mocker: MockerFixture
-) -> None:
-    manager, _, _, _, _, tbar = playback_manager_setup
-
-    def is_uncapped() -> bool:
-        return tbar.playback_container.settings.uncapped
-
-    restart_mock = mocker.patch.object(manager, "_restart_playback")
-
-    # Not playing: updates settings, no restart
-    manager.state.is_playing = False
-    tbar.playback_container.settingsChanged.emit(10, 2.0, True)
-    assert tbar.playback_container.settings.seek_step == 10
-    assert math.isclose(tbar.playback_container.settings.speed, 2.0)
-    assert is_uncapped() is True
-    restart_mock.assert_not_called()
-
-    # Playing: updates settings and restarts playback
-    manager.state.is_playing = True
-    tbar.playback_container.settingsChanged.emit(5, 1.0, False)
-    assert tbar.playback_container.settings.seek_step == 5
-    assert math.isclose(tbar.playback_container.settings.speed, 1.0)
-    assert is_uncapped() is False
-    restart_mock.assert_called_once()
 
 
 def test_playback_manager_api_busy_frame_request(

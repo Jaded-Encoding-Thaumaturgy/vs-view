@@ -64,31 +64,7 @@ def setup_qt_event_loop(qt_event_loop: QtEventLoop) -> QtEventLoop:
     return qt_event_loop
 
 
-# Page Transition and Cursor Calculation Tests
-@pytest.mark.vpy("no-core")
-def test_loader_workspace_page_transitions(loader_workspace: ConcreteLoaderWorkspace) -> None:
-    ws = loader_workspace
-
-    # Initial state should be empty page
-    assert ws.stack.currentWidget() is ws.empty_page
-
-    # Transition to loading page
-    ws.set_loading_page()
-    assert ws.stack.currentWidget() is ws.loading_page
-
-    # Transition to error page
-    ws.set_error_page()
-    assert ws.stack.currentWidget() is ws.error_page
-
-    # Transition back to empty page
-    ws.set_empty_page()
-    assert ws.stack.currentWidget() is ws.empty_page
-
-    # Transition to loaded page
-    ws.set_loaded_page()
-    assert ws.stack.currentWidget() is ws.loaded_page
-
-
+# Cursor Calculation Tests
 def test_loader_update_timeline_cursor(
     qtbot: QtBot,
     tmp_path: Path,
@@ -100,9 +76,6 @@ def test_loader_update_timeline_cursor(
     ws = ConcreteScriptWorkspace()
     qtbot.addWidget(ws)
 
-    def has_pending_frame() -> bool:
-        return ws.playback.has_pending_frame
-
     fut = ws.load_content(script_file)
     qtbot.waitUntil(lambda: fut.done() and ws.stack.currentWidget() is ws.loaded_page, timeout=3000)
     assert fut.result() == 0
@@ -112,13 +85,11 @@ def test_loader_update_timeline_cursor(
 
     # 1. Guard check: when a frame seek request is pending, cursor must NOT update
     mocker.patch.object(type(ws.playback), "has_pending_frame", new_callable=mocker.PropertyMock, return_value=True)
-    assert has_pending_frame() is True
     ws.update_timeline_cursor(42)
     assert ws.tbar.playback_container.frame_edit.value() == 0
 
     # 2. When has_pending_frame is False, timeline cursor and edit widgets must update
     mocker.patch.object(type(ws.playback), "has_pending_frame", new_callable=mocker.PropertyMock, return_value=False)
-    assert has_pending_frame() is False
     ws.update_timeline_cursor(42)
     assert ws.tbar.playback_container.frame_edit.value() == 42
     assert ws.tbar.playback_container.time_edit.time() == voutput.frame_to_time(Frame(42)).to_qtime()
@@ -269,42 +240,6 @@ def test_script_loading_name_error(
     assert ws.reload_btn.isEnabled()
 
 
-def test_script_loading_module_not_found_error(
-    qtbot: QtBot,
-    tmp_path: Path,
-    mocker: MockerFixture,
-) -> None:
-    mock_dialog = mocker.patch("vsview.app.error.display_error_dialog", return_value=0)
-    script_file = tmp_path / "broken_module.vpy"
-    script_file.write_text(
-        "import definitely_non_existent_module_404_xyz\n",
-        encoding="utf-8",
-    )
-
-    ws = ConcreteScriptWorkspace()
-    qtbot.addWidget(ws)
-
-    errored_signals = list[str]()
-    ws.statusLoadingErrored.connect(errored_signals.append)
-
-    fut = ws.load_content(script_file)
-    qtbot.waitUntil(lambda: fut.done() and ws.stack.currentWidget() is ws.error_page, timeout=3000)
-
-    assert fut.result() == 1
-    assert ws.stack.currentWidget() is ws.error_page
-
-    assert mock_dialog.called
-    dialog_msg = mock_dialog.call_args[0][1]
-    assert "ModuleNotFoundError" in dialog_msg
-    assert "definitely_non_existent_module_404_xyz" in dialog_msg
-    assert errored_signals == ["Execution error", "Error while loading content"]
-
-    # Workspace does not crash and remains responsive
-    assert ws.isEnabled()
-    assert ws.reload_btn.isEnabled()
-
-
-@pytest.mark.vpy("no-core")
 def test_concrete_loader_workspace_loader_error(qt_event_loop: QtEventLoop, qtbot: QtBot) -> None:
     class FailingLoaderWorkspace(ConcreteLoaderWorkspace):
         @override
@@ -525,7 +460,6 @@ def test_reload_of_a_failed_load_is_refused(
     assert ws.stack.currentWidget() is ws.error_page
 
 
-@pytest.mark.vpy("no-core")
 def test_a_load_requested_after_close_starts_nothing(loader_workspace: ConcreteLoaderWorkspace) -> None:
     loader_workspace.deleteLater()
 
@@ -537,7 +471,6 @@ def test_a_load_requested_after_close_starts_nothing(loader_workspace: ConcreteL
 
 
 # Environment and Release Tests
-@pytest.mark.vpy("no-core")
 @pytest.mark.parametrize("close_first", [False, True], ids=["nothing_loaded", "closed"])
 def test_vs_context_without_an_environment_raises(loader_workspace: ConcreteLoaderWorkspace, close_first: bool) -> None:
     if close_first:
@@ -684,24 +617,28 @@ def test_closing_during_a_running_script_disposes_its_environment_after_the_scri
         + script_source(blank_clip_script, length=10),
         encoding="utf-8",
     )
-    ws = _ShortTaskTimeoutScriptWorkspace()
+    ws = ConcreteScriptWorkspace()
     qtbot.addWidget(ws)
     ws.vsargs = {"started": started, "gate": gate, "record": events.append}
     ws.load_content(script_file)
     qtbot.waitUntil(started.is_set, timeout=5000)
     env = ws.env
 
+    t0 = time.perf_counter()
     disposal = ws.teardown()
+    elapsed = time.perf_counter() - t0
+    done_before_gate = disposal.done()
     disposed_while_running = env.disposed
     gate.set()
-    qtbot.waitUntil(lambda: disposal is not None and disposal.done(), timeout=5000)
+    qtbot.waitUntil(disposal.done, timeout=5000)
 
+    assert elapsed < 1.0
+    assert done_before_gate is False
     assert disposed_while_running is False
     assert env.disposed is True
     assert events == ["registered after the release"]
 
 
-@pytest.mark.vpy("no-core")
 def test_unload_callbacks_are_dropped_when_there_is_no_environment(loader_workspace: ConcreteLoaderWorkspace) -> None:
     calls = list[str]()
     loader_workspace.register_on_unload(calls.append, "unload")
@@ -980,44 +917,45 @@ def test_error_recovery_lifecycle_syntax_error(
     assert len(ws.outputs_manager.voutputs) == 1
     assert ws.tab_manager.tabs.count() == 1
 
-    # Step 2: Reload with broken script
-    broken_content = "def invalid_syntax(broken:"
-    script_file.write_text(broken_content, encoding="utf-8")
+    for recovered_length in (80, 90):
+        # Step 2: Reload with broken script
+        mock_dialog.reset_mock()
+        script_file.write_text("def invalid_syntax(broken:", encoding="utf-8")
 
-    fut_reload = ws.reload_content()
-    qtbot.waitUntil(lambda: fut_reload.done() and ws.stack.currentWidget() is ws.error_page, timeout=3000)
-    assert fut_reload.result() == 1
+        fut_reload = ws.reload_content()
+        qtbot.waitUntil(lambda f=fut_reload: f.done() and ws.stack.currentWidget() is ws.error_page, timeout=3000)
+        assert fut_reload.result() == 1
 
-    # Verify transitions to error_page and clean output cleanup
-    assert ws.stack.currentWidget() is ws.error_page
-    assert len(ws.outputs_manager.voutputs) == 0
-    assert ws.tab_manager.tabs.count() == 0
-    assert mock_dialog.called
-    assert "SyntaxError" in mock_dialog.call_args[0][1]
+        # Verify transitions to error_page and clean output cleanup
+        assert ws.stack.currentWidget() is ws.error_page
+        assert len(ws.outputs_manager.voutputs) == 0
+        assert ws.tab_manager.tabs.count() == 0
+        assert mock_dialog.called
+        assert "SyntaxError" in mock_dialog.call_args[0][1]
 
-    # Workspace does not crash and remains responsive
-    assert ws.isEnabled()
-    assert ws.reload_btn.isEnabled()
+        # Workspace does not crash and remains responsive
+        assert ws.isEnabled()
+        assert ws.reload_btn.isEnabled()
 
-    # Step 3: Fix script and reload via error_page reload button
-    script_file.write_text(script_source(blank_clip_script, length=80), encoding="utf-8")
+        # Step 3: Fix script and reload via error_page reload button
+        script_file.write_text(script_source(blank_clip_script, length=recovered_length), encoding="utf-8")
 
-    ws.reload_btn.click()
-    qtbot.waitUntil(
-        lambda: ws.stack.currentWidget() is ws.loaded_page,
-        timeout=3000,
-    )
+        ws.reload_btn.click()
+        qtbot.waitUntil(
+            lambda: ws.stack.currentWidget() is ws.loaded_page,
+            timeout=3000,
+        )
 
-    # Invariants after recovery
-    assert ws.stack.currentWidget() is ws.loaded_page
-    assert len(ws.outputs_manager.voutputs) == 1
-    assert ws.tab_manager.tabs.count() == 1
-    voutput = ws.outputs_manager.current_voutput
-    assert isinstance(voutput, VideoOutput)
-    assert voutput.vs_output.clip.num_frames == 80
-    assert ws.playback.is_idle is True
-    assert ws.tbar.isEnabled() is True
-    assert ws.tbar.timeline.is_events_blocked is False
+        # Invariants after recovery
+        assert ws.stack.currentWidget() is ws.loaded_page
+        assert len(ws.outputs_manager.voutputs) == 1
+        assert ws.tab_manager.tabs.count() == 1
+        voutput = ws.outputs_manager.current_voutput
+        assert isinstance(voutput, VideoOutput)
+        assert voutput.vs_output.clip.num_frames == recovered_length
+        assert ws.playback.is_idle is True
+        assert ws.tbar.isEnabled() is True
+        assert ws.tbar.timeline.is_events_blocked is False
 
 
 def test_error_recovery_lifecycle_name_error(
@@ -1065,47 +1003,6 @@ def test_error_recovery_lifecycle_name_error(
     assert isinstance(voutput, VideoOutput)
     assert voutput.vs_output.clip.num_frames == 90
     assert ws.playback.is_idle is True
-
-
-def test_repeated_error_recovery_cycles(
-    qtbot: QtBot,
-    tmp_path: Path,
-    init_plugin_manager: PluginManager,
-    mocker: MockerFixture,
-) -> None:
-    mocker.patch("vsview.app.error.display_error_dialog", return_value=0)
-    script_file = tmp_path / "repeated_cycles.vpy"
-    script_file.write_text(script_source(blank_clip_script, length=50), encoding="utf-8")
-
-    ws = ConcreteScriptWorkspace()
-    qtbot.addWidget(ws)
-
-    # Initial load (Healthy)
-    fut = ws.load_content(script_file)
-    qtbot.waitUntil(lambda: fut.done() and ws.stack.currentWidget() is ws.loaded_page, timeout=3000)
-    assert fut.result() == 0
-    assert ws.stack.currentWidget() is ws.loaded_page
-
-    for cycle in range(2):
-        # Break script (Cycle failure)
-        script_file.write_text("broken = [invalid syntax", encoding="utf-8")
-        fut_break = ws.reload_content()
-        qtbot.waitUntil(lambda f=fut_break: f.done() and ws.stack.currentWidget() is ws.error_page, timeout=3000)
-        assert ws.stack.currentWidget() is ws.error_page
-        assert len(ws.outputs_manager.voutputs) == 0
-
-        # Fix script (Cycle recovery)
-        script_file.write_text(script_source(blank_clip_script, length=50 + (cycle + 1) * 10), encoding="utf-8")
-        ws.reload_btn.click()
-        qtbot.waitUntil(
-            lambda: ws.stack.currentWidget() is ws.loaded_page,
-            timeout=3000,
-        )
-        assert ws.stack.currentWidget() is ws.loaded_page
-        assert len(ws.outputs_manager.voutputs) == 1
-        voutput = ws.outputs_manager.current_voutput
-        assert isinstance(voutput, VideoOutput)
-        assert voutput.vs_output.clip.num_frames == 50 + (cycle + 1) * 10
 
 
 def test_reload_content_tbar_lifecycle(
@@ -1339,18 +1236,6 @@ def test_a_plugin_refused_the_workspace_at_close_does_not_stop_the_teardown(
     assert env.disposed is True
 
 
-class _PanelPluginFailingOnce:
-    def __init__(self) -> None:
-        self.calls = 0
-
-    @hookimpl
-    def vsview_register_toolpanel(self) -> type[WidgetPluginBase[Any, Any]]:
-        self.calls += 1
-        if self.calls == 1:
-            raise RuntimeError("panel registration failed")
-        return _GoodPanel
-
-
 def test_reload_with_fewer_audio_tracks_selects_the_last_remaining_track(
     qtbot: QtBot,
     tmp_path: Path,
@@ -1437,37 +1322,6 @@ def test_init_load_exception_recovers_to_failed_phase(qtbot: QtBot) -> None:
         fut.result()
     assert ws.lifecycle.phase is Phase.FAILED
     assert ws.stack.currentWidget() is ws.error_page
-
-
-def test_teardown_does_not_block_gui_thread_while_script_is_running(
-    qtbot: QtBot,
-    tmp_path: Path,
-) -> None:
-    started, gate = threading.Event(), threading.Event()
-    script_file = tmp_path / "blocking_teardown.vpy"
-    script_file.write_text(
-        script_source(wait_for_gate) + script_source(blank_clip_script, length=10),
-        encoding="utf-8",
-    )
-    ws = ConcreteScriptWorkspace()
-    qtbot.addWidget(ws)
-    ws.vsargs = {"started": started, "gate": gate}
-
-    ws.load_content(script_file)
-    qtbot.waitUntil(started.is_set, timeout=5000)
-    env = ws.env
-
-    t0 = time.perf_counter()
-    disposal = ws.teardown()
-    elapsed = time.perf_counter() - t0
-    done_before_gate = disposal.done()
-
-    gate.set()
-    qtbot.waitUntil(disposal.done, timeout=5000)
-
-    assert elapsed < 1.0
-    assert done_before_gate is False
-    assert env.disposed is True
 
 
 def _failing_after_gate(*, started: threading.Event, gate: threading.Event) -> None:

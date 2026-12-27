@@ -44,6 +44,5 @@ def test_new_remote_workspace_without_a_keyring_backend(
 
     button = window.add_workspace(RemoteWorkspace)
 
-    assert isinstance(button.workspace, RemoteWorkspace)
     assert window.stack.currentWidget() is button.workspace
     assert window.findChildren(RemoteWorkspace) == [button.workspace]

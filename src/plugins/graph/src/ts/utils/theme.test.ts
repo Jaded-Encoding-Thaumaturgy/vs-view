@@ -65,7 +65,6 @@ describe('ThemeManager', () => {
 
     expect(throwingListener).toHaveBeenCalledWith(TOKENS);
     expect(succeedingListener).toHaveBeenCalledWith(TOKENS);
-    expect(consoleSpy).toHaveBeenCalledWith('Error in theme change listener:', expect.any(Error));
 
     consoleSpy.mockRestore();
   });

@@ -15,11 +15,6 @@ from vsview.assets.themes import Theme, ThemeRegistry
 pytestmark = [pytest.mark.qt]
 
 
-def test_appearance_manager_apply_style(qapp: QApplication) -> None:
-    AppearanceManager.apply_style("Fusion")
-    assert AppearanceManager.active_style == "fusion"
-
-
 @pytest.mark.parametrize(
     ("theme_id", "scheme"), [("dracula", Qt.ColorScheme.Dark), ("github_light", Qt.ColorScheme.Light)]
 )

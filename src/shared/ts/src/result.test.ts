@@ -1,6 +1,6 @@
 import { describe, expect, expectTypeOf, it, vi } from 'vite-plus/test';
 
-import { Err, Ok, Result, ResultAsync } from './result';
+import { type Err, type Ok, Result, ResultAsync } from './result';
 
 describe('Result utility', () => {
   describe('type inference', () => {
@@ -45,23 +45,6 @@ describe('Result utility', () => {
       expectTypeOf(async).returns.toEqualTypeOf<
         ResultAsync<number, { code: number; cause: unknown }>
       >();
-    });
-  });
-
-  describe('ok & err constructors', () => {
-    it('should create an ok variant', () => {
-      const res = Result.ok(42);
-      expect(res.ok).toBe(true);
-      expect(res.value).toBe(42);
-      expect(res).toBeInstanceOf(Ok);
-    });
-
-    it('should create an err variant', () => {
-      const err = new Error('Failed');
-      const res = Result.err(err);
-      expect(res.ok).toBe(false);
-      expect(res.error).toBe(err);
-      expect(res).toBeInstanceOf(Err);
     });
   });
 

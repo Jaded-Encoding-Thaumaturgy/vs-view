@@ -10,7 +10,6 @@ from vsremote import RemoteExecutionError
 from vsremote.protocol import RemoteErrorPayload, StackFrame, StatusCode
 
 from vsview.app.error import (
-    ErrorLocationInfo,
     extract_source_context,
     is_user_script_frame,
     resolve_error_location,
@@ -57,7 +56,6 @@ def test_resolve_remote_error_location() -> None:
     err = RemoteExecutionError("Failed to load code", status=StatusCode.ERROR, payload=payload)
 
     info = resolve_error_location(err, user_script_path="D:/test.vpy")
-    assert isinstance(info, ErrorLocationInfo)
     assert info.filename == "D:/test.vpy"
     assert info.lineno == 15
     assert info.exc_type == "ValueError"
@@ -115,7 +113,6 @@ def test_resolve_execution_error_with_cython_frame() -> None:
     with patch("vsview.app.error.TracebackException.from_exception", return_value=tb_mock):
         info = resolve_error_location(err, user_script_path="C:/gnosia/gnosia01.py")
 
-    assert isinstance(info, ErrorLocationInfo)
     assert info.filename == "C:/gnosia/gnosia01.py"
     assert info.lineno == 81
     assert info.exc_type == "DummyError"
@@ -189,7 +186,6 @@ def test_resolve_remote_error_location_with_cython_frame() -> None:
     err = RemoteExecutionError("Failed to load code", status=StatusCode.ERROR, payload=payload)
 
     info = resolve_error_location(err, user_script_path="D:/test.vpy")
-    assert isinstance(info, ErrorLocationInfo)
     assert info.filename == "D:/test.vpy"
     assert info.lineno == 81
     assert info.code_line == "insane_db_mask = core.std.Expr([None], 'x y -')"

@@ -303,7 +303,6 @@ def test_helpers_packrgb_frame_no_alpha(backend_name: str, width: int, height: i
         packed_frame = helpers.packrgb(src_frame, backend=cast(Any, backend_name))
 
     with packed_frame:
-        assert isinstance(packed_frame, vs.VideoFrame)
         assert packed_frame.format.id == vs.GRAY32
         assert packed_frame.width == width
         assert packed_frame.height == height
@@ -326,8 +325,6 @@ def test_helpers_packrgb_frame_explicit_alpha(backend_name: str, width: int, hei
     with src.get_frame(0) as src_frame, alpha.get_frame(0) as alpha_frame:
         packed_frame_alpha = helpers.packrgb(src_frame, alpha=alpha_frame, backend=cast(Any, backend_name))
 
-    assert isinstance(packed_frame_alpha, vs.VideoFrame)
-
     stride = packed_frame_alpha.get_stride(0)
     ptr_alpha = packed_frame_alpha.get_read_ptr(0)
     assert ptr_alpha.value is not None
@@ -347,8 +344,6 @@ def test_helpers_packrgb_frame_alpha_prop(backend_name: str, width: int, height:
 
     with src_with_alpha.get_frame(0) as src_frame_with_alpha:
         packed_frame_prop = helpers.packrgb(src_frame_with_alpha, alpha=True, backend=cast(Any, backend_name))
-
-    assert isinstance(packed_frame_prop, vs.VideoFrame)
 
     stride = packed_frame_prop.get_stride(0)
     ptr_prop = packed_frame_prop.get_read_ptr(0)

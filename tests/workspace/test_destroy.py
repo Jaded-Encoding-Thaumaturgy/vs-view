@@ -215,7 +215,6 @@ def test_quick_script_workspace_loader_registers_source_length(
         assert workspace.filename in linecache.cache
         entry = linecache.cache[workspace.filename]
         assert len(entry) == 4
-        assert isinstance(entry[0], int)
         assert entry[0] == len(workspace.content.code)
         assert entry[0] == len(test_code)
         assert entry[3] == workspace.filename

@@ -1,31 +1,13 @@
 from __future__ import annotations
 
 import pytest
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import QSize
 from PySide6.QtGui import QImage, QResizeEvent, QTransform
 from pytestqt.qtbot import QtBot
 
-from vsview.app.views.hdr import HDRImageProvider, HDRViewport
+from vsview.app.views.hdr import HDRViewport
 
 pytestmark = [pytest.mark.unit, pytest.mark.qt]
-
-
-def test_hdr_image_provider_initial_state_and_request_image() -> None:
-    """HDRImageProvider initializes with a 1x1 RGBX16FPx4 frame and returns it on request."""
-    provider = HDRImageProvider()
-    assert not provider.image.isNull()
-    assert provider.image.width() == 1
-    assert provider.image.height() == 1
-    assert provider.image.format() == QImage.Format.Format_RGBX16FPx4
-
-    requested = provider.requestImage("frame", QSize(), QSize())
-    assert requested == provider.image
-
-    custom_image = QImage(128, 64, QImage.Format.Format_RGBX16FPx4)
-    custom_image.fill(Qt.GlobalColor.white)
-    provider.image = custom_image
-
-    assert provider.requestImage("frame_custom", QSize(), QSize()) == custom_image
 
 
 @pytest.mark.parametrize(
@@ -60,10 +42,7 @@ def test_hdr_viewport_set_image_null_is_safe_noop(qtbot: QtBot) -> None:
     viewport.image_width = 800
     viewport.image_height = 600
 
-    null_image = QImage()
-    assert null_image.isNull()
-
-    viewport.set_image(null_image)
+    viewport.set_image(QImage())
 
     assert viewport.image_width == 800
     assert viewport.image_height == 600

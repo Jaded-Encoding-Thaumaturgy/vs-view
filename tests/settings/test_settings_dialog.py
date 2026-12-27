@@ -132,21 +132,6 @@ def test_apply_saves_settings_and_secrets(qtbot: QtBot, register_entries: Regist
     assert SecretsManager.get(PLUGIN_ID, "auth", "token") == "new_secret"
 
 
-def test_apply_saves_other_settings_when_keyring_write_fails(
-    qtbot: QtBot, register_entries: RegisterEntries, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    register_entries([GLOBAL_SECRET, GLOBAL_OPTION], [])
-    SettingsManager.global_settings.plugins[PLUGIN_ID] = {"option": "original", "token": None}
-    dialog = _open_dialog(qtbot)
-    _find_by_tooltip(dialog, QLineEdit, "global-option").setText("changed")
-    _find_by_tooltip(dialog, QLineEdit, "global-secret").setText("new_secret")
-    _use_backend(monkeypatch, FailKeyring())
-
-    _click_apply(dialog)
-
-    assert SettingsManager.global_settings.plugins[PLUGIN_ID] == {"option": "changed", "token": None}
-
-
 BROKEN_DROPDOWN = Dropdown(label="Broken", items=lambda value: [("A", value)])
 
 

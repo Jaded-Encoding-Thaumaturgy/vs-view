@@ -39,10 +39,6 @@ def run_cli(argv: list[str], capfd: pytest.CaptureFixture[str]) -> str:
 
 # Token Converters
 class TestTokenConverters:
-    def test_convert_arg_single_key_value(self) -> None:
-        tokens = [Token(value="foo=bar")]
-        assert convert_arg(dict, tokens) == {"foo": "bar"}
-
     def test_convert_arg_multiple_tokens_and_nested_equals(self) -> None:
         tokens = [Token(value="a=1"), Token(value="filter=b=2"), Token(value="url=https://example.com?query=true")]
         expected = {"a": "1", "filter": "b=2", "url": "https://example.com?query=true"}

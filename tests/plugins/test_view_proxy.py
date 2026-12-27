@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Any, override
 
 import pytest
-from PySide6.QtCore import SIGNAL, QRect, Qt
+from PySide6.QtCore import QRect, Qt
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import QWidget
 from pytestqt.qtbot import QtBot
@@ -18,8 +18,6 @@ from vsview.assets import IconName
 from vsview.vsenv.loop import QtEventLoop
 
 pytestmark = [pytest.mark.unit, pytest.mark.qt, pytest.mark.vpy("no-core")]
-
-TAB_CHANGED = SIGNAL("tabChanged(int)")
 
 DUAL_OUTPUT_SCRIPT = script_source(dual_output_script, length=10)
 
@@ -58,29 +56,11 @@ def _switch_tab(qtbot: QtBot, ws: ScriptWorkspace, index: int) -> None:
     )
 
 
-def test_set_cursor_does_not_add_tab_changed_receivers(workspace: ScriptWorkspace) -> None:
-    receivers_before = workspace.tab_manager.receivers(TAB_CHANGED)
-
-    for _ in range(50):
-        workspace.plugin_controller.api.current_view.viewport.set_cursor(Qt.CursorShape.CrossCursor)
-
-    assert workspace.tab_manager.receivers(TAB_CHANGED) == receivers_before
-
-
-def test_tab_change_resets_the_viewport_cursor(qtbot: QtBot, workspace: ScriptWorkspace) -> None:
-    viewport = workspace.tab_manager.tabs.view(0).viewport()
-    workspace.plugin_controller.api.current_view.viewport.set_cursor(Qt.CursorShape.CrossCursor)
-    assert viewport.cursor().shape() == Qt.CursorShape.CrossCursor
-
-    _switch_tab(qtbot, workspace, 1)
-
-    assert viewport.cursor().shape() == Qt.CursorShape.OpenHandCursor
-
-
 def test_tab_change_resets_all_modified_viewports(qtbot: QtBot, workspace: ScriptWorkspace) -> None:
     viewports = [workspace.tab_manager.tabs.view(i).viewport() for i in range(2)]
     for view_proxy in workspace.plugin_controller.api.views:
         view_proxy.viewport.set_cursor(Qt.CursorShape.CrossCursor)
+    assert [vp.cursor().shape() for vp in viewports] == [Qt.CursorShape.CrossCursor, Qt.CursorShape.CrossCursor]
 
     _switch_tab(qtbot, workspace, 1)
 

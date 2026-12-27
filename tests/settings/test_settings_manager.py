@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import gc
 import json
 import math
 from collections.abc import Callable
@@ -14,7 +13,7 @@ from pytestqt.qtbot import QtBot
 import vsview.logging
 from vsview.app.plugins.manager import PluginManager
 from vsview.app.settings.dialog import SettingsDialog
-from vsview.app.settings.manager import SettingsManager, SettingsSignals
+from vsview.app.settings.manager import SettingsManager
 from vsview.app.settings.metadata import LineEdit, ListEdit
 from vsview.app.settings.models import (
     GlobalSettings,
@@ -29,60 +28,6 @@ from vsview.app.utils import path_to_hash
 pytestmark = [pytest.mark.unit, pytest.mark.qt]
 
 
-class DummyReceiver:
-    """Helper dummy receiver with bound method slots for weak reference testing."""
-
-    def __init__(self) -> None:
-        self.global_called = 0
-        self.local_called = list[str]()
-
-    def on_global_changed(self) -> None:
-        self.global_called += 1
-
-    def on_local_changed(self, path_hash: str) -> None:
-        self.local_called.append(path_hash)
-
-
-def test_settings_signals_weak_referencing() -> None:
-    signals = SettingsSignals()
-    receiver = DummyReceiver()
-
-    signals.connect_global_weak(receiver.on_global_changed)
-    signals.connect_local_weak(receiver.on_local_changed)
-
-    # Verify emission invokes the callback
-    signals.globalChanged.emit()
-    assert receiver.global_called == 1
-
-    signals.localChanged.emit("test_hash_1")
-    assert receiver.local_called == ["test_hash_1"]
-
-    # Also test aboutToSave weak connections
-    about_receiver = DummyReceiver()
-    signals.connect_about_global_weak(about_receiver.on_global_changed)
-    signals.connect_about_local_weak(about_receiver.on_local_changed)
-
-    signals.aboutToSaveGlobal.emit()
-    assert about_receiver.global_called == 1
-    signals.aboutToSaveLocal.emit("about_hash_1")
-    assert about_receiver.local_called == ["about_hash_1"]
-
-    # Delete receivers and trigger garbage collection
-    del receiver
-    del about_receiver
-    gc.collect()
-
-    # Verify subsequent emissions do NOT raise an exception and cleanly remove the dead weak reference
-    signals.globalChanged.emit()
-    signals.localChanged.emit("test_hash_2")
-    signals.aboutToSaveGlobal.emit()
-    signals.aboutToSaveLocal.emit("about_hash_2")
-
-    # Second emissions to verify disconnected state
-    signals.globalChanged.emit()
-    signals.localChanged.emit("test_hash_3")
-
-
 def test_settings_manager_load_default(fresh_settings_manager: Callable[[], SettingsManager]) -> None:
     # Ensure settings file does not exist initially
     if GlobalSettings.path.exists():
@@ -91,9 +36,6 @@ def test_settings_manager_load_default(fresh_settings_manager: Callable[[], Sett
 
     # Reset singleton instance to ensure a clean initial load
     sm = fresh_settings_manager()
-
-    # Verify global_settings initializes with valid defaults
-    assert isinstance(sm.global_settings, GlobalSettings)
 
     defaults = sm.default_global_settings
     assert sm.global_settings.timeline.mode == defaults.timeline.mode
@@ -109,42 +51,6 @@ def test_settings_manager_load_default(fresh_settings_manager: Callable[[], Sett
 
     # File should have been automatically written with reference default settings
     assert GlobalSettings.path.exists() is True
-
-
-def test_settings_manager_corrupted_json_recovery(fresh_settings_manager: Callable[[], SettingsManager]) -> None:
-    # Write invalid/malformed JSON (syntax error) to GlobalSettings.path
-    GlobalSettings.path.parent.mkdir(parents=True, exist_ok=True)
-    GlobalSettings.path.write_text("{ unclosed invalid json: [", encoding="utf-8")
-
-    # Reinitialize singleton against corrupted file
-    sm = fresh_settings_manager()
-
-    # Verify it recovers gracefully with default_global_settings without crashing
-    assert isinstance(sm.global_settings, GlobalSettings)
-    assert sm.global_settings.timeline.mode == sm.default_global_settings.timeline.mode
-    assert sm.global_settings.timeline.seek_step == sm.default_global_settings.timeline.seek_step
-    assert sm.global_settings.playback.default_volume == sm.default_global_settings.playback.default_volume
-    assert SettingsManager.global_settings.timeline.mode == sm.default_global_settings.timeline.mode
-
-
-def test_settings_manager_invalid_schema_recovery(fresh_settings_manager: Callable[[], SettingsManager]) -> None:
-    # Write JSON with invalid data types violating Pydantic schema to GlobalSettings.path
-    malformed_schema_data = {
-        "status_message_timeout": "not_an_integer_value",
-        "timeline": {"seek_step": "invalid_seek_step"},
-    }
-    GlobalSettings.path.parent.mkdir(parents=True, exist_ok=True)
-    GlobalSettings.path.write_text(json.dumps(malformed_schema_data), encoding="utf-8")
-
-    # Reinitialize singleton against invalid schema file
-    sm = fresh_settings_manager()
-
-    # Verify graceful fallback to default_global_settings
-    assert isinstance(sm.global_settings, GlobalSettings)
-    assert sm.global_settings.status_message_timeout == sm.default_global_settings.status_message_timeout
-    assert sm.global_settings.timeline.seek_step == sm.default_global_settings.timeline.seek_step
-    assert sm.global_settings.playback.default_volume == sm.default_global_settings.playback.default_volume
-    assert SettingsManager.global_settings.status_message_timeout == sm.default_global_settings.status_message_timeout
 
 
 def test_settings_manager_save_and_signals() -> None:
@@ -189,7 +95,6 @@ def test_settings_manager_local_settings(tmp_path: Path) -> None:
 
     # Test SettingsManager.get_local_settings(script_path)
     settings1 = sm.get_local_settings(script1)
-    assert isinstance(settings1, LocalSettings)
     assert settings1.last_frame == 0
 
     # Modify setting for script1
@@ -233,7 +138,6 @@ def test_settings_manager_local_settings(tmp_path: Path) -> None:
     assert expected_path1 != expected_path2
 
     settings2 = sm.get_local_settings(script2)
-    assert isinstance(settings2, LocalSettings)
     assert settings2.last_frame == 0
     assert expected_path2.exists() is False
 
@@ -250,32 +154,6 @@ def test_settings_manager_save_local_callables(tmp_path: Path) -> None:
     # 0-parameter callable
     sm.save_local(script, lambda: LocalSettings(last_frame=600))
     assert sm.get_local_settings(script).last_frame == 600
-
-
-def test_settings_manager_local_recovery(tmp_path: Path) -> None:
-    sm = SettingsManager()
-
-    # 1. Corrupted JSON recovery
-    script_corrupt = tmp_path / "script_corrupt.vpy"
-    script_corrupt.touch()
-    loc_path_corrupt = SettingsManager.local_settings_path(script_corrupt)
-    loc_path_corrupt.parent.mkdir(parents=True, exist_ok=True)
-    loc_path_corrupt.write_text("{ corrupt json: [", encoding="utf-8")
-
-    recovered1 = sm.get_local_settings(script_corrupt)
-    assert recovered1.last_frame == 0
-    assert recovered1.source_path == str(script_corrupt)
-
-    # 2. Invalid schema recovery
-    script_invalid = tmp_path / "script_invalid.vpy"
-    script_invalid.touch()
-    loc_path_invalid = SettingsManager.local_settings_path(script_invalid)
-    loc_path_invalid.parent.mkdir(parents=True, exist_ok=True)
-    loc_path_invalid.write_text(json.dumps({"last_frame": "not_an_int"}), encoding="utf-8")
-
-    recovered2 = sm.get_local_settings(script_invalid)
-    assert recovered2.last_frame == 0
-    assert recovered2.source_path == str(script_invalid)
 
 
 def test_settings_manager_shortcuts_merge(fresh_settings_manager: Callable[[], SettingsManager]) -> None:

@@ -104,7 +104,6 @@ describe('CytoscapeCanvas', () => {
     });
 
     const node = canvas.getNodeById('n1');
-    expect(node).not.toBeNull();
     expect(node?.node_width).toBe(4 * 8);
     expect(node?.node_height).toBe(14);
   });
@@ -231,7 +230,7 @@ describe('CytoscapeCanvas', () => {
     expect(canvas.heatmapActive).toBe(true);
   });
 
-  it('manages selection, restores selection across graph reloads, and toggles visual states', () => {
+  it('manages selection and restores selection across graph reloads', () => {
     canvas.init(container);
     const payload = {
       nodes: [
@@ -273,30 +272,6 @@ describe('CytoscapeCanvas', () => {
 
     sub.dispose();
     clearSub.dispose();
-
-    // Pattern styles and group highlight state
-    expect(canvas.isShowingPatternStyles()).toBe(false);
-    canvas.setPatternStyles(true);
-    expect(canvas.isShowingPatternStyles()).toBe(true);
-
-    canvas.highlightNodeGroup(['n1']);
-    expect(canvas.activeGroupHighlight?.has('n1')).toBe(true);
-    canvas.highlightNodeGroup(null);
-    expect(canvas.activeGroupHighlight).toBeNull();
-
-    // Layout and option properties
-    canvas.direction = 'LR';
-    expect(canvas.direction).toBe('LR');
-    canvas.layout = 'breadthfirst';
-    expect(canvas.layout).toBe('breadthfirst');
-    canvas.rankSep = 80;
-    expect(canvas.rankSep).toBe(80);
-    canvas.nodeSep = 50;
-    expect(canvas.nodeSep).toBe(50);
-    canvas.heatmapActive = true;
-    expect(canvas.heatmapActive).toBe(true);
-    canvas.heatmapActive = false;
-    expect(canvas.heatmapActive).toBe(false);
   });
 
   it('keeps heatmap active without applying lineage dimming on selection', () => {

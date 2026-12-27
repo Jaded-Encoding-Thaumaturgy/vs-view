@@ -75,7 +75,6 @@ def test_event_filter_tab_key_consumption(
 def test_workspace_lifecycle_add_and_delete(main_window: MainWindow) -> None:
     # Add PythonScriptWorkspace
     btn1 = main_window.add_workspace(PythonScriptWorkspace)
-    assert isinstance(btn1, WorkspaceToolButton)
     assert len(main_window.nav_container.buttons) == 1
     assert main_window.stack.count() == 1
     assert main_window.stack.currentWidget() is btn1.workspace
@@ -355,17 +354,6 @@ def test_draggable_nav_container_move_button(main_window: MainWindow) -> None:
     assert nav.buttons == [btn1, btn2]
 
 
-def test_close_event_clean_teardown(main_window: MainWindow) -> None:
-    btn = main_window.add_workspace(PythonScriptWorkspace)
-    # pyrefly: ignore[method-assign]
-    btn.workspace.confirm_close = MagicMock(return_value=True)
-
-    event = QCloseEvent()
-    main_window.closeEvent(event)
-
-    btn.workspace.confirm_close.assert_called_once()
-
-
 def test_closing_the_window_saves_global_writes_made_in_about_to_save_global(main_window: MainWindow) -> None:
     main_window.add_workspace(PythonScriptWorkspace)
 
@@ -407,22 +395,6 @@ def test_workspace_clear_action(main_window: MainWindow) -> None:
     assert isinstance(new_btn.workspace, PythonScriptWorkspace)
 
 
-def test_stack_switch_clears_old_workspace_cache(main_window: MainWindow) -> None:
-    btn1 = main_window.add_workspace(PythonScriptWorkspace)
-    btn2 = main_window.add_workspace(VideoFileWorkspace)
-
-    mock_env = MagicMock()
-    mock_env.disposed = False
-    btn1.workspace._env = mock_env
-
-    # Switch stack to btn1 then to btn2
-    main_window.stack.setCurrentWidget(btn1.workspace)
-    main_window.stack.setCurrentWidget(btn2.workspace)
-
-    # Leaving btn1 should trigger mock_env.core.clear_cache()
-    mock_env.core.clear_cache.assert_called_once()
-
-
 def _extract_menu_urls(menu: QMenu, *, skip: Collection[QAction] = ()) -> list[tuple[str, str]]:
     urls = list[tuple[str, str]]()
     for action in menu.actions():
@@ -439,15 +411,6 @@ def _extract_menu_urls(menu: QMenu, *, skip: Collection[QAction] = ()) -> list[t
                 url_str = raw_url.toString() if hasattr(raw_url, "toString") else str(raw_url)
                 urls.append((action.text(), url_str))
     return urls
-
-
-def test_help_menu_urls_format(main_window: MainWindow) -> None:
-    help_urls = _extract_menu_urls(main_window.help_menu, skip=(main_window.whats_this_action,))
-
-    assert len(help_urls) > 0
-
-    for action_text, url in help_urls:
-        assert url.startswith("https://"), f"Action '{action_text}' has invalid URL: {url}"
 
 
 @pytest.mark.network

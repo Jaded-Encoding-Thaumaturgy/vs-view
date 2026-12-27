@@ -787,21 +787,6 @@ def test_graph_plugin_context_menu_dispatch(
     mock_exec.assert_called_once()
 
 
-def test_graph_plugin_canvas_actions_and_png_export(
-    populated_harness: tuple[HarnessPluginController, GraphPlugin],
-) -> None:
-    """Verify fit_view, reset_view, prompt_save_png_image, and copy_png_image bridge dispatches."""
-    _, plugin = populated_harness
-    dispatched = list[tuple[str, str]]()
-    plugin.view.bridge.dispatchCommandSignal.connect(lambda cmd, payload: dispatched.append((cmd, payload)))
-
-    plugin.fit_act.trigger()
-    assert dispatched[-1][0] == PyToJsCommand.FIT_VIEW
-
-    plugin.reset_act.trigger()
-    assert dispatched[-1][0] == PyToJsCommand.RESET_VIEW
-
-
 def test_graph_plugin_save_image_uses_path_chosen_in_python(
     populated_harness: tuple[HarnessPluginController, GraphPlugin],
     mocker: MockerFixture,

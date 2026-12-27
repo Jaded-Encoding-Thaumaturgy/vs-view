@@ -51,7 +51,6 @@ def test_theme_create_palette(qapp: QApplication) -> None:
     assert theme is not None
 
     palette = theme.create_palette()
-    assert isinstance(palette, QPalette)
 
     # In dark themes, Base is mantle and AlternateBase is base
     assert palette.color(QPalette.ColorRole.Base) == theme.palette.mantle
@@ -66,7 +65,6 @@ def test_theme_create_palette_light(qapp: QApplication) -> None:
     assert theme is not None
 
     palette = theme.create_palette()
-    assert isinstance(palette, QPalette)
 
     # In light themes, Base is crust and AlternateBase is mantle
     assert palette.color(QPalette.ColorRole.Base) == theme.palette.crust

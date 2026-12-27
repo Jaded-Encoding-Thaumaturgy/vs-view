@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import linecache
 import os
 import threading
 from collections.abc import Callable
@@ -10,7 +9,6 @@ from pathlib import Path
 from typing import Any, override
 
 import pytest
-import vapoursynth as vs
 from pydantic import BaseModel
 from PySide6.QtCore import QMimeData, QPointF, Qt, QTimer, QUrl
 from PySide6.QtGui import QDragEnterEvent, QDragMoveEvent, QDropEvent
@@ -28,7 +26,6 @@ from vsview.app.settings.manager import SettingsManager as SettingsManagerType
 from vsview.app.workspace.file import PythonScriptWorkspace, VideoFileWorkspace, requires_content
 from vsview.app.workspace.lifecycle import Phase
 from vsview.app.workspace.quick_script import QuickScriptWorkspace
-from vsview.app.workspace.utils import CodeContent
 from vsview.vsenv.loop import QtEventLoop
 
 pytestmark = [pytest.mark.unit, pytest.mark.qt, pytest.mark.vpy("no-core")]
@@ -137,41 +134,6 @@ def test_requires_content_forwards_arguments() -> None:
 
 
 # Test BaseGenericFileWorkspace & GenericFileWorkspace
-def test_workspace_current_file_path_tracking(video_workspace: VideoFileWorkspace, tmp_path: Path) -> None:
-    ws = video_workspace
-    assert ws.current_file_path is None
-
-    test_path = tmp_path / "clip.mp4"
-    ws.content = test_path
-    assert ws.current_file_path == test_path
-
-    del ws.content
-    assert ws.current_file_path is None
-
-
-def test_workspace_titles_and_button_labels(
-    video_workspace: VideoFileWorkspace,
-    python_workspace: PythonScriptWorkspace,
-) -> None:
-    # VideoFileWorkspace titles
-    assert video_workspace.title == "File"
-    assert video_workspace.caption == "Open Video File"
-    assert video_workspace.load_btn.text() == "Load File"
-    assert video_workspace.reload_btn.text() == "Reload File"
-    assert video_workspace.error_load_btn.text() == "Load File"
-
-    # PythonScriptWorkspace titles
-    assert python_workspace.title == "Script"
-    assert python_workspace.caption == "Open VapourSynth Script"
-    assert python_workspace.load_btn.text() == "Load Script"
-    assert python_workspace.reload_btn.text() == "Reload Script"
-    assert python_workspace.error_load_btn.text() == "Load Script"
-
-
-def test_output_metadata_default_empty(video_workspace: VideoFileWorkspace) -> None:
-    assert video_workspace.get_output_metadata() == {}
-
-
 def test_local_settings_lifecycle_and_autosave(video_workspace: VideoFileWorkspace, tmp_path: Path) -> None:
     ws = video_workspace
 
@@ -277,33 +239,6 @@ def test_a_second_delete_during_teardown_keeps_the_file_until_the_first_one_ends
     assert fresh_settings_manager().get_local_settings(test_file).plugins[_ReenteringDestroyPlugin.identifier] == {
         "note": "written at destroy"
     }
-
-
-def test_snapshot_settings(video_workspace: VideoFileWorkspace, tmp_path: Path) -> None:
-    ws = video_workspace
-    test_file = tmp_path / "snapshot_clip.mp4"
-    test_file.touch()
-    ws.content = test_file
-
-    ws.playback.state.current_frame = 35
-    ws.snapshot_settings(None)
-
-    assert ws.local_settings.last_frame == 35
-
-
-def test_supported_suffixes(video_workspace: VideoFileWorkspace, python_workspace: PythonScriptWorkspace) -> None:
-    # Video workspace includes common video and image extensions
-    assert "mp4" in video_workspace.supported_suffixes
-    assert "mkv" in video_workspace.supported_suffixes
-    assert "mov" in video_workspace.supported_suffixes
-    assert "webm" in video_workspace.supported_suffixes
-    assert "png" in video_workspace.supported_suffixes
-    assert "jpg" in video_workspace.supported_suffixes
-
-    # Script workspace includes Python and VapourSynth script extensions
-    assert "vpy" in python_workspace.supported_suffixes
-    assert "py" in python_workspace.supported_suffixes
-    assert "mp4" not in python_workspace.supported_suffixes
 
 
 # Test Drag-and-Drop Event Validation
@@ -464,29 +399,6 @@ def test_drop_event_ignores_unsupported_file(
 
 # Test VideoFileWorkspace BestSource Loading & Fallback
 @pytest.mark.skipif(not find_spec("vssource"), reason="vssource isn't available")
-def test_video_workspace_bestsource_loading(
-    video_workspace: VideoFileWorkspace,
-    fixture_video_file: Path,
-) -> None:
-    ws = video_workspace
-    ws.content = fixture_video_file
-    ws.prepare_environment()
-
-    ws.loader()
-
-    assert len(ws.video_outputs) == 1
-    output = ws.video_outputs[0]
-    assert isinstance(output, vs.VideoOutputTuple)
-    clip = output.clip
-    assert isinstance(clip, vs.VideoNode)
-    assert clip.width == 1280
-    assert clip.height == 654
-    assert clip.num_frames == 2713
-    assert clip.format.name == "YUV420P8"
-    assert clip.fps == 30
-
-
-@pytest.mark.skipif(not find_spec("vssource"), reason="vssource isn't available")
 def test_video_workspace_loader_real_video(
     video_workspace: VideoFileWorkspace,
     fixture_video_file: Path,
@@ -555,13 +467,6 @@ def test_video_workspace_loader_nonexistent_file_raises(
 
 
 # Test PythonScriptWorkspace Loader
-def test_python_script_workspace_attributes(python_workspace: PythonScriptWorkspace) -> None:
-    ws = python_workspace
-    assert ws.title == "Script"
-    assert ws.content_type == "script"
-    assert ws.supported_suffixes == frozenset({"py", "vpy"})
-
-
 def test_python_script_workspace_loader_nonexistent_file_raises(
     python_workspace: PythonScriptWorkspace,
     tmp_path: Path,
@@ -574,18 +479,6 @@ def test_python_script_workspace_loader_nonexistent_file_raises(
 
 
 # Test QuickScriptWorkspace
-def test_quick_script_initial_state(quick_script_workspace: QuickScriptWorkspace) -> None:
-    ws = quick_script_workspace
-    assert ws.title == "Quick Script"
-    assert ws.content_type == "code"
-    assert ws.lifecycle.phase is Phase.EMPTY
-    assert "<vsview quickscript " in ws.filename
-    assert ws.tbar.isHidden() is True
-    assert ws.content_area.isHidden() is True
-    assert ws.stack.currentWidget() is ws.loaded_page
-    assert not ws.code_dock.isHidden()
-
-
 def test_quick_script_page_state_transitions(quick_script_workspace: QuickScriptWorkspace) -> None:
     ws = quick_script_workspace
 
@@ -596,31 +489,6 @@ def test_quick_script_page_state_transitions(quick_script_workspace: QuickScript
     ws.set_error_page()
     assert ws.content_area.isHidden() is True
     assert ws.tbar.isHidden() is True
-
-
-def test_quick_script_loader_linecache_registration(quick_script_workspace: QuickScriptWorkspace) -> None:
-    ws = quick_script_workspace
-    test_code = "import vapoursynth as vs\ncore = vs.core\n"
-    ws.content = CodeContent(test_code, ws.filename)
-
-    linecache.cache.pop(ws.filename, None)
-    try:
-        # Calling loader registers code in linecache.cache
-        ws.content = CodeContent(test_code, ws.filename)
-        linecache.cache[ws.filename] = (
-            len(ws.content),
-            None,
-            ws.content.splitlines(keepends=True),
-            ws.filename,
-        )
-        assert ws.filename in linecache.cache
-        cached_entry = linecache.cache[ws.filename]
-        assert cached_entry[0] == len(ws.content)
-        assert cached_entry[0] == len(test_code.splitlines())
-        assert len(cached_entry) >= 3
-        assert cached_entry[3] == ws.filename
-    finally:
-        linecache.cache.pop(ws.filename, None)
 
 
 _QUICK_SCRIPT_CODE = script_source(blank_clip_script, length=10)

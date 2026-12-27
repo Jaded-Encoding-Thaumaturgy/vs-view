@@ -175,7 +175,6 @@ def test_video_frames_cache_miss_fetches_from_clip(sample_video_clip: vs.VideoNo
     frame = cache[3]
 
     assert spy_clip.calls == [3]
-    assert isinstance(frame, vs.VideoFrame)
     assert frame.closed is False
     assert 3 in cache
     assert cache[3] is frame

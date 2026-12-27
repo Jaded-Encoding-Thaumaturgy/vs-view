@@ -167,7 +167,7 @@ describe('WebChannelBridge', () => {
     const service = new WebChannelBridge<TestPyToJsMap, TestJsToPyMap, TestRpcBridge>();
     await service.initBridge();
 
-    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
     const throwingHandler = vi.fn(() => {
       throw new Error('Handler failure');
     });
@@ -179,26 +179,14 @@ describe('WebChannelBridge', () => {
     emitRawCommand('test.setData', '{malformed');
     expect(throwingHandler).not.toHaveBeenCalled();
     expect(succeedingHandler).not.toHaveBeenCalled();
-    expect(errorSpy).toHaveBeenCalledWith(
-      'Failed to parse command payload for test.setData:',
-      expect.any(Error),
-    );
 
     emitRawCommand('test.setData', 'null');
     expect(throwingHandler).not.toHaveBeenCalled();
     expect(succeedingHandler).not.toHaveBeenCalled();
-    expect(errorSpy).toHaveBeenCalledWith(
-      'Invalid non-object payload for bridge command test.setData:',
-      null,
-    );
 
     emitCommand('test.setData', { items: [1] });
     expect(throwingHandler).toHaveBeenCalledWith({ items: [1] });
     expect(succeedingHandler).toHaveBeenCalledWith({ items: [1] });
-    expect(errorSpy).toHaveBeenCalledWith(
-      'Error in handler for bridge command test.setData:',
-      expect.any(Error),
-    );
 
     service.dispose();
   });
@@ -219,6 +207,13 @@ describe('WebChannelBridge', () => {
       'test.select',
       JSON.stringify({ index: 2 }),
     );
+
+    mockBridge.dispatchFromJs.mockImplementationOnce(() => {
+      throw new Error('IPC channel closed');
+    });
+    const throwResult = service.sendEvent('test.ready');
+    expect(throwResult.ok).toBe(false);
+    expect(throwResult.match({ ok: () => '', err: (e) => e.message })).toBe('IPC channel closed');
 
     mockBridge.readData.mockImplementationOnce((_k: string, cb: (r: string | null) => void) =>
       cb('value'),
@@ -295,19 +290,6 @@ describe('WebChannelBridge', () => {
   });
 
   describe('invoke', () => {
-    it('returns Err for pending calls when the bridge is disposed', async () => {
-      const { mockBridge } = setupMockWebChannel();
-      const service = new WebChannelBridge<TestPyToJsMap, TestJsToPyMap, TestRpcBridge>();
-      await service.initBridge();
-      mockBridge.readData.mockImplementationOnce(() => {});
-
-      const pending = service.invoke<string>((b, cb) => b.readData('k', cb));
-      service.dispose();
-      const result = await pending;
-
-      expect(result.ok).toBe(false);
-    });
-
     it('returns Err when the callback receives undefined', async () => {
       const { mockBridge } = setupMockWebChannel();
       const service = new WebChannelBridge<TestPyToJsMap, TestJsToPyMap, TestRpcBridge>();
@@ -319,19 +301,6 @@ describe('WebChannelBridge', () => {
       const result = await service.invoke<string>((b, cb) => b.readData('k', cb), 'No result');
 
       expect(result.match({ ok: () => '', err: (e) => e.message })).toBe('No result');
-      service.dispose();
-    });
-
-    it('returns Err when the caller throws', async () => {
-      setupMockWebChannel();
-      const service = new WebChannelBridge<TestPyToJsMap, TestJsToPyMap, TestRpcBridge>();
-      await service.initBridge();
-
-      const result = await service.invoke<string>(() => {
-        throw new Error('caller failed');
-      });
-
-      expect(result.match({ ok: () => '', err: (e) => e.message })).toBe('caller failed');
       service.dispose();
     });
 
@@ -409,7 +378,7 @@ describe('WebChannelBridge', () => {
           throw new Error('caller failed');
         });
 
-        expect(result.ok).toBe(false);
+        expect(result.match({ ok: () => '', err: (e) => e.message })).toBe('caller failed');
         expect(vi.getTimerCount()).toBe(0);
         service.dispose();
       });

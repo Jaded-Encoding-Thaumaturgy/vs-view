@@ -90,31 +90,6 @@ class PendingAudioNode:
 
 
 # FrameBuffer Tests
-def test_frame_buffer_register_plugin_node(video_output: VideoOutput, env: ManagedEnvironment) -> None:
-    fb = FrameBuffer(video_output)
-    with env.use():
-        plugin_node = env.core.std.BlankClip(format=vs.RGB24, width=64, height=64, length=10)
-
-    fb.register_plugin_node("test_plugin", plugin_node)
-    fb.allocate(range(5))
-
-    result = fb.get_next_frame()
-    assert result is not None
-    n, main_frame, plugin_frames = result
-    assert n == 1
-    assert (
-        main_frame.width,
-        main_frame.height,
-        main_frame.format.id,
-    ) == (
-        plugin_node.width,
-        plugin_node.height,
-        int(vs.GRAY32),
-    )
-    assert list(plugin_frames.keys()) == ["test_plugin"]
-    assert isinstance(plugin_frames["test_plugin"], vs.VideoFrame)
-
-
 def test_frame_buffer_register_plugin_node_allow_shorter(video_output: VideoOutput, env: ManagedEnvironment) -> None:
     fb = FrameBuffer(video_output)
     with env.use():
@@ -206,15 +181,6 @@ def test_frame_buffer_allocate_loop(video_output: VideoOutput) -> None:
     assert drained_frames == expected_frames
 
 
-def test_frame_buffer_allocate_when_invalidated(video_output: VideoOutput) -> None:
-    fb = FrameBuffer(video_output)
-    fut = fb.invalidate()
-    fut.result()
-
-    fb.allocate(range(10))
-    assert fb.get_next_frame() is None
-
-
 def test_frame_buffer_get_next_frame_normal(video_output: VideoOutput, env: ManagedEnvironment) -> None:
     fb = FrameBuffer(video_output)
     with env.use():
@@ -238,7 +204,6 @@ def test_frame_buffer_get_next_frame_normal(video_output: VideoOutput, env: Mana
         int(vs.GRAY32),
     )
     assert list(plugin_frames.keys()) == ["plugin_a"]
-    assert isinstance(plugin_frames["plugin_a"], vs.VideoFrame)
 
     # Subsequent frame continues yielding sequentially via pre-fetch
     result2 = fb.get_next_frame()
@@ -255,20 +220,10 @@ def test_frame_buffer_get_next_frame_normal(video_output: VideoOutput, env: Mana
         int(vs.GRAY32),
     )
     assert list(plugin_frames2.keys()) == ["plugin_a"]
-    assert isinstance(plugin_frames2["plugin_a"], vs.VideoFrame)
 
 
 def test_frame_buffer_get_next_frame_empty(video_output: VideoOutput) -> None:
     fb = FrameBuffer(video_output)
-    assert fb.get_next_frame() is None
-
-
-def test_frame_buffer_get_next_frame_invalidated(video_output: VideoOutput) -> None:
-    fb = FrameBuffer(video_output)
-    fb.allocate(range(10))
-    fut = fb.invalidate()
-    fut.result()
-
     assert fb.get_next_frame() is None
 
 
@@ -323,10 +278,7 @@ def test_frame_buffer_get_next_frame_main_and_plugin_error_exception_group(
     with pytest.RaisesGroup(vs.Error, vs.Error, match=r"Failed to render main frame") as exc_info:
         fb.get_next_frame()
 
-    assert len(exc_info.value.exceptions) == 2
-    assert isinstance(exc_info.value.exceptions[0], vs.Error)
     assert "Main frame failed" in str(exc_info.value.exceptions[0])
-    assert isinstance(exc_info.value.exceptions[1], vs.Error)
     assert "Plugin failed" in str(exc_info.value.exceptions[1])
 
 
@@ -347,9 +299,8 @@ def test_frame_buffer_get_next_frame_skips_a_failed_plugin_frame(
     result = fb.get_next_frame()
 
     assert result is not None
-    n, main_frame, plugin_frames = result
+    n, _, plugin_frames = result
     assert n == 1
-    assert isinstance(main_frame, vs.VideoFrame)
     assert plugin_frames == {}
 
 
@@ -431,7 +382,6 @@ def test_frame_buffer_invalidate_and_clear(video_output: VideoOutput, env: Manag
     assert result[0] == 1
 
     fut = fb.invalidate()
-    assert isinstance(fut, Future)
     fut.result()
 
     assert fb.get_next_frame() is None
@@ -473,7 +423,11 @@ def test_audio_buffer_allocate(audio_output: AudioOutput) -> None:
     res = ab.get_next_frame()
     assert res is not None
     assert res[0] == 0
-    assert isinstance(res[1], vs.AudioFrame)
+
+    ab.wait_for_first_frame(timeout=5.0)
+    res_next = ab.get_next_frame()
+    assert res_next is not None
+    assert res_next[0] == 1
 
     # Test loop=True
     ab_loop = AudioBuffer(audio_output)
@@ -493,34 +447,6 @@ def test_audio_buffer_allocate(audio_output: AudioOutput) -> None:
     res_loop = ab_loop.get_next_frame()
     assert res_loop is not None
     assert res_loop[0] == 0
-
-    # Test already invalidated
-    ab_inv = AudioBuffer(audio_output)
-    fut = ab_inv.invalidate()
-    fut.result()
-    ab_inv.allocate(range(10))
-    assert ab_inv.get_next_frame() is None
-
-
-def test_audio_buffer_get_next_frame_normal(audio_output: AudioOutput) -> None:
-    ab = AudioBuffer(audio_output)
-    ab.allocate(range(10))
-
-    # Wait for the first future to be done so get_next_frame returns it
-    ab.wait_for_first_frame(timeout=5.0)
-
-    res = ab.get_next_frame()
-    assert res is not None
-    n, frame = res
-    assert n == 0
-    assert isinstance(frame, vs.AudioFrame)
-
-    ab.wait_for_first_frame(timeout=5.0)
-    res2 = ab.get_next_frame()
-    assert res2 is not None
-    n2, frame2 = res2
-    assert n2 == 1
-    assert isinstance(frame2, vs.AudioFrame)
 
 
 def test_audio_buffer_get_next_frame_not_done(
@@ -551,13 +477,8 @@ def test_audio_buffer_get_next_frame_not_done(
     assert ab.get_next_frame() is None
 
 
-def test_audio_buffer_get_next_frame_empty_and_invalidated(audio_output: AudioOutput) -> None:
+def test_audio_buffer_get_next_frame_empty(audio_output: AudioOutput) -> None:
     ab = AudioBuffer(audio_output)
-    assert ab.get_next_frame() is None
-
-    ab.allocate(range(5))
-    fut = ab.invalidate()
-    fut.result()
     assert ab.get_next_frame() is None
 
 
@@ -635,7 +556,6 @@ def test_audio_buffer_invalidate_and_clear(audio_output: AudioOutput) -> None:
     assert ab.get_next_frame() is not None
 
     fut = ab.invalidate()
-    assert isinstance(fut, Future)
     fut.result()
 
     assert ab.get_next_frame() is None

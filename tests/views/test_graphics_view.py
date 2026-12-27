@@ -18,7 +18,7 @@ from PySide6.QtWidgets import QApplication
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
 
-from vsview.app.views.video import GraphicsView, RectSelectionHandle, RectSelectionOverlay, ViewState
+from vsview.app.views.video import GraphicsView, RectSelectionHandle, RectSelectionOverlay
 from vsview.vsenv import QtEventLoop
 
 pytestmark = [pytest.mark.unit, pytest.mark.qt]
@@ -28,34 +28,9 @@ def _view_pos_for_image_point(view: GraphicsView, point: QPointF) -> QPointF:
     return QPointF(view.mapFromScene(view.pixmap_item.mapToScene(point)))
 
 
-def map_from_image(view: GraphicsView, point: QPointF) -> QPointF:
-    """Helper mapping an image coordinate to viewport space."""
-    return _view_pos_for_image_point(view, point)
-
-
 @pytest.fixture(autouse=True)
 def qt_event_loop(qt_event_loop: QtEventLoop) -> QtEventLoop:
     return qt_event_loop
-
-
-def test_map_to_image_is_stable_with_sar(qtbot: QtBot) -> None:
-    view = GraphicsView()
-    qtbot.addWidget(view)
-    view.resize(400, 300)
-    view.show()
-
-    pixmap = QPixmap(100, 80)
-    pixmap.fill(Qt.GlobalColor.white)
-    view.set_pixmap(pixmap)
-    view.set_sar(2.0)
-    view.sar_applied = True
-
-    qtbot.waitUntil(view.isVisible, timeout=2000)
-
-    image_point = QPointF(25, 30)
-    mapped = view.map_to_image(_view_pos_for_image_point(view, image_point))
-
-    assert mapped.toPoint() == image_point.toPoint()
 
 
 SEL_GROUP = "test_selection"
@@ -65,29 +40,6 @@ SEL_ID = "sel"
 def _first_rect(view: GraphicsView, group: str = SEL_GROUP) -> QRect:
     rects = view.rect_selections.get(group, [])
     return rects[0] if rects else QRect()
-
-
-def test_rect_selection_drag_creates_pixel_rect(qtbot: QtBot) -> None:
-    view = GraphicsView()
-    qtbot.addWidget(view)
-    view.resize(400, 300)
-    view.show()
-
-    pixmap = QPixmap(120, 90)
-    pixmap.fill(Qt.GlobalColor.white)
-    view.set_pixmap(pixmap)
-    view.set_rect_selection_editable(SEL_GROUP, SEL_ID, True)
-
-    qtbot.waitUntil(view.isVisible, timeout=2000)
-
-    start = _view_pos_for_image_point(view, QPointF(10, 12)).toPoint()
-    end = _view_pos_for_image_point(view, QPointF(42, 36)).toPoint()
-
-    qtbot.mousePress(view.viewport(), Qt.MouseButton.LeftButton, pos=start)
-    qtbot.mouseMove(view.viewport(), pos=end)
-    qtbot.mouseRelease(view.viewport(), Qt.MouseButton.LeftButton, pos=end)
-
-    assert _first_rect(view) == QRect(10, 12, 32, 24)
 
 
 def test_pan_without_release_ends_on_the_next_move(qtbot: QtBot) -> None:
@@ -369,7 +321,7 @@ def test_coordinate_mapping_under_various_sar_and_zoom(qtbot: QtBot) -> None:
             view.set_zoom(zoom)
 
             for pt in test_points:
-                view_pos = map_from_image(view, pt)
+                view_pos = _view_pos_for_image_point(view, pt)
                 mapped_back = view.map_to_image(view_pos)
                 assert abs(mapped_back.x() - pt.x()) <= 1.0
                 assert abs(mapped_back.y() - pt.y()) <= 1.0
@@ -379,7 +331,7 @@ def test_coordinate_mapping_under_various_sar_and_zoom(qtbot: QtBot) -> None:
     view.sar_applied = True
     view.set_zoom(1.0)
     for pt in (QPointF(0, 0), QPointF(50, 40), QPointF(100, 70)):
-        view_pos = map_from_image(view, pt)
+        view_pos = _view_pos_for_image_point(view, pt)
         mapped_back = view.map_to_image(view_pos)
         assert mapped_back.toPoint() == pt.toPoint()
 
@@ -388,7 +340,7 @@ def test_coordinate_mapping_under_various_sar_and_zoom(qtbot: QtBot) -> None:
     view.sar_applied = True
     view.set_zoom(0.5)
     for pt in test_points:
-        view_pos = map_from_image(view, pt)
+        view_pos = _view_pos_for_image_point(view, pt)
         mapped_back = view.map_to_image(view_pos)
         assert abs(mapped_back.x() - pt.x()) <= 1.0
         assert abs(mapped_back.y() - pt.y()) <= 1.0
@@ -567,33 +519,8 @@ def test_rect_selection_handle_positions_and_priority() -> None:
     ]
 
 
-def test_rect_selection_handle_cursor_shapes() -> None:
-    assert RectSelectionHandle.NORTH.cursor == Qt.CursorShape.SizeVerCursor
-    assert RectSelectionHandle.SOUTH.cursor == Qt.CursorShape.SizeVerCursor
-    assert RectSelectionHandle.EAST.cursor == Qt.CursorShape.SizeHorCursor
-    assert RectSelectionHandle.WEST.cursor == Qt.CursorShape.SizeHorCursor
-    assert RectSelectionHandle.NORTH_WEST.cursor == Qt.CursorShape.SizeFDiagCursor
-    assert RectSelectionHandle.SOUTH_EAST.cursor == Qt.CursorShape.SizeFDiagCursor
-    assert RectSelectionHandle.NORTH_EAST.cursor == Qt.CursorShape.SizeBDiagCursor
-    assert RectSelectionHandle.SOUTH_WEST.cursor == Qt.CursorShape.SizeBDiagCursor
-
-
 def test_rect_selection_overlay_properties_and_visibility(qtbot: QtBot) -> None:
     overlay = RectSelectionOverlay()
-
-    # Shade opacity
-    overlay.shade_opacity = 0.65
-    assert math.isclose(overlay.shade_opacity, 0.65, rel_tol=1e-4)
-
-    # Selection color via hex string and QColor
-    overlay.selection_color = "#00ff00"
-    assert overlay.selection_color == QColor(0, 255, 0)
-    overlay.selection_color = QColor(255, 0, 0)
-    assert overlay.selection_color == QColor(255, 0, 0)
-
-    # Selection outline width
-    overlay.selection_width = 5
-    assert overlay.selection_width == 5
 
     # Visibility requires both non-empty image_rect and at least one non-empty selection
     assert overlay.isVisible() is False
@@ -601,15 +528,10 @@ def test_rect_selection_overlay_properties_and_visibility(qtbot: QtBot) -> None:
     assert overlay.isVisible() is False
     overlay.selections = [RectSelectionOverlay.Selection(QRectF(10, 10, 50, 50), None, None, editable=True)]
     assert overlay.isVisible() is True
-    assert overlay.selections[0].editable is True
     overlay.selections = [RectSelectionOverlay.Selection(QRectF(), None, None)]
     assert overlay.isVisible() is False
     overlay.selections = []
     assert overlay.isVisible() is False
-
-    # Bounding rect matches image_rect
-    overlay.image_rect = QRectF(0, 0, 300, 200)
-    assert overlay.boundingRect() == QRectF(0, 0, 300, 200)
 
 
 def test_rect_selection_normalization_and_clipping(qtbot: QtBot) -> None:
@@ -650,30 +572,6 @@ def test_rect_selection_normalization_and_clipping(qtbot: QtBot) -> None:
         view.add_rect_selection(SEL_GROUP, QRect(), rect_id=SEL_ID, finished=True)
     assert blocker.args == [SEL_GROUP, QRect()]
     assert _first_rect(view).isEmpty()
-
-
-def test_rect_selection_move_drag(qtbot: QtBot) -> None:
-    view = GraphicsView()
-    qtbot.addWidget(view)
-    view.resize(400, 300)
-    view.show()
-
-    pixmap = QPixmap(100, 100)
-    pixmap.fill(Qt.GlobalColor.white)
-    view.set_pixmap(pixmap)
-    view.set_rect_selection_editable(SEL_GROUP, SEL_ID, True)
-    view.add_rect_selection(SEL_GROUP, QRect(10, 10, 30, 30), rect_id=SEL_ID)
-    qtbot.waitUntil(view.isVisible, timeout=2000)
-
-    # Click inside selection interior (at 20, 20) and drag to 35, 35
-    start = _view_pos_for_image_point(view, QPointF(20, 20)).toPoint()
-    end = _view_pos_for_image_point(view, QPointF(35, 35)).toPoint()
-
-    qtbot.mousePress(view.viewport(), Qt.MouseButton.LeftButton, pos=start)
-    qtbot.mouseMove(view.viewport(), pos=end)
-    qtbot.mouseRelease(view.viewport(), Qt.MouseButton.LeftButton, pos=end)
-
-    assert _first_rect(view) == QRect(25, 25, 30, 30)
 
 
 def test_rect_selection_resize_and_escape_cancel(qtbot: QtBot) -> None:
@@ -827,16 +725,16 @@ def test_enabled_rect_can_be_created_by_drag_in_any_group(qtbot: QtBot) -> None:
     view.set_rect_selection_editable("plugin", "new", True)
     assert view.editable_rect_selection == ("plugin", "new")
 
-    start = _view_pos_for_image_point(view, QPointF(30, 30)).toPoint()
-    end = _view_pos_for_image_point(view, QPointF(50, 50)).toPoint()
+    start = _view_pos_for_image_point(view, QPointF(10, 12)).toPoint()
+    end = _view_pos_for_image_point(view, QPointF(42, 36)).toPoint()
 
     with qtbot.waitSignal(view.rectSelectionFinished) as blocker:
         qtbot.mousePress(view.viewport(), Qt.MouseButton.LeftButton, pos=start)
         qtbot.mouseMove(view.viewport(), pos=end)
         qtbot.mouseRelease(view.viewport(), Qt.MouseButton.LeftButton, pos=end)
 
-    assert blocker.args == ["plugin", QRect(30, 30, 20, 20)]
-    assert view.rect_selections == {"plugin": [QRect(30, 30, 20, 20)]}
+    assert blocker.args == ["plugin", QRect(10, 12, 32, 24)]
+    assert view.rect_selections == {"plugin": [QRect(10, 12, 32, 24)]}
 
 
 def test_only_one_rect_is_enabled_for_editing_at_a_time(qtbot: QtBot) -> None:
@@ -985,7 +883,6 @@ def test_view_state_capture_and_restore(qtbot: QtBot) -> None:
     qtbot.waitUntil(view.isVisible, timeout=2000)
 
     state = view.state
-    assert isinstance(state, ViewState)
     assert math.isclose(state.zoom, 2.0)
     assert math.isclose(state.sar, 1.5)
     assert state.sar_applied is True

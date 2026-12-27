@@ -86,29 +86,38 @@ describe('InspectorDrawer', () => {
   });
 
   it('renders upstream dependency badges in inputs card or None (Source) for source nodes', () => {
-    const parentNode = makeCanvasNode({ id: 'node_1', name: 'BlankClip' });
-    const childNode = makeCanvasNode({ id: 'node_2', name: 'Crop' });
-    nodeMap.set('node_1', parentNode);
-    nodeMap.set('node_2', childNode);
-    incomingMap.set('node_2', [
+    const parent1 = makeCanvasNode({ id: 'node_1', name: 'BlankClip' });
+    const parent2 = makeCanvasNode({ id: 'node_2', name: 'ClipB' });
+    const childNode = makeCanvasNode({ id: 'node_3', name: 'Crop' });
+    nodeMap.set('node_1', parent1);
+    nodeMap.set('node_2', parent2);
+    nodeMap.set('node_3', childNode);
+    incomingMap.set('node_3', [
       {
-        edge: makeCanvasEdge({ id: 'e1', source: 'node_1', target: 'node_2', index: 0 }),
-        source: parentNode,
+        edge: makeCanvasEdge({ id: 'e2', source: 'node_2', target: 'node_3', index: 1 }),
+        source: parent2,
+      },
+      {
+        edge: makeCanvasEdge({ id: 'e1', source: 'node_1', target: 'node_3', index: 0 }),
+        source: parent1,
       },
     ]);
 
     // Source node with no incoming edges
-    drawer.inspectNode(parentNode);
+    drawer.inspectNode(parent1);
     expect(container.textContent).toContain('None (Source)');
 
-    // Child node with upstream input badge
+    // Child node renders upstream input badges in the order provided
     drawer.inspectNode(childNode);
-    const inputBadge = container.querySelector<HTMLButtonElement>('.badge-input');
-    expect(inputBadge?.textContent.trim()).toBe('[#0] ← BlankClip');
-    expect(inputBadge?.title).toBe('Navigate to BlankClip [node_1] (Slot #0)');
+    const badges = container.querySelectorAll<HTMLButtonElement>('.badge-input');
+    expect(badges).toHaveLength(2);
+    expect(badges[0]?.textContent.trim()).toBe('[#1] ← ClipB');
+    expect(badges[0]?.title).toBe('Navigate to ClipB [node_2] (Slot #1)');
+    expect(badges[1]?.textContent.trim()).toBe('[#0] ← BlankClip');
+    expect(badges[1]?.title).toBe('Navigate to BlankClip [node_1] (Slot #0)');
 
-    inputBadge?.click();
-    expect(focusSpy).toHaveBeenCalledWith('node_1');
+    badges[0]?.click();
+    expect(focusSpy).toHaveBeenCalledWith('node_2');
   });
 
   it('requests node ID, node report, and per-frame filter call copy for the inspected node', () => {
@@ -283,46 +292,9 @@ describe('InspectorDrawer', () => {
     expect(bodyText).toContain('e_1');
   });
 
-  it('renders incoming connections with slot indices and preserves slot ordering', () => {
-    const parent1 = makeCanvasNode({ id: 'node_1', name: 'ClipA' });
-    const parent2 = makeCanvasNode({ id: 'node_2', name: 'ClipB' });
-    const child = makeCanvasNode({ id: 'node_target', name: 'Merge' });
-
-    const connsDrawer = new InspectorDrawer({
-      container,
-      onCopyNode: copyNodeSpy,
-      resolveNode: (id: string) => (id === 'node_1' ? parent1 : id === 'node_2' ? parent2 : null),
-      resolveEdge: () => null,
-      getIncomingConnections: () => [
-        {
-          edge: makeCanvasEdge({ id: 'e_1', source: 'node_2', target: 'node_target', index: 1 }),
-          source: parent2,
-        },
-        {
-          edge: makeCanvasEdge({ id: 'e_0', source: 'node_1', target: 'node_target', index: 0 }),
-          source: parent1,
-        },
-      ],
-      onFocusNode: focusSpy,
-    });
-
-    connsDrawer.inspectNode(child);
-    const badges = container.querySelectorAll<HTMLButtonElement>('.badge-input');
-    expect(badges).toHaveLength(2);
-    expect(badges[0]?.textContent.trim()).toBe('[#1] ← ClipB');
-    expect(badges[0]?.title).toBe('Navigate to ClipB [node_2] (Slot #1)');
-    expect(badges[1]?.textContent.trim()).toBe('[#0] ← ClipA');
-    expect(badges[1]?.title).toBe('Navigate to ClipA [node_1] (Slot #0)');
-
-    badges[0]?.click();
-    expect(focusSpy).toHaveBeenCalledWith('node_2');
-    connsDrawer.dispose();
-  });
-
   describe('Resizing', () => {
     it('resizes width on pointer drag, clamps to both bounds, and resets on double click', () => {
       const resizer = container.querySelector<HTMLElement>('#inspector-resizer');
-      expect(resizer).not.toBeNull();
 
       const originalDescriptor = Object.getOwnPropertyDescriptor(container, 'parentElement');
       Object.defineProperty(container, 'parentElement', {
@@ -338,15 +310,6 @@ describe('InspectorDrawer', () => {
         expect(resizer?.classList.contains('dragging')).toBe(true);
         expect(document.body.style.userSelect).toBe('none');
         expect(document.body.style.cursor).toBe('col-resize');
-
-        // Other pointer IDs should be ignored (multi-touch protection)
-        window.dispatchEvent(
-          new PointerEvent('pointermove', { pointerId: 2, clientX: 300, bubbles: true }),
-        );
-        expect(container.style.getPropertyValue('--inspector-width')).toBe('');
-
-        window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 2, bubbles: true }));
-        expect(container.classList.contains('resizing')).toBe(true);
 
         // Other pointer IDs should be ignored (multi-touch protection)
         window.dispatchEvent(

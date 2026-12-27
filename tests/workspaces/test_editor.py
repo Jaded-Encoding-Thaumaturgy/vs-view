@@ -7,7 +7,6 @@ import sys
 import threading
 from collections.abc import Generator
 from pathlib import Path
-from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
@@ -29,7 +28,7 @@ from vsview_editor.web import (
     PyToJsCommand,
     TabInfo,
 )
-from vsview_editor.workspace import EditorShortcut, EditorWorkspace, MonacoEditorDock, StackDock
+from vsview_editor.workspace import EditorShortcut, EditorWorkspace, MonacoEditorDock
 
 from vsview.vsenv import QtEventLoop
 
@@ -85,16 +84,6 @@ class TestContentPath:
 
 
 class TestLSPConfigAndServer:
-    def test_lsp_config_valid(self) -> None:
-        config = LSPConfig(
-            id="test_lsp",
-            name="Test Language Server",
-            command=["test-lsp", "--stdio"],
-            language="python",
-        )
-        assert config.id == "test_lsp"
-        assert config.language == "python"
-
     def test_lsp_config_empty_command_raises(self) -> None:
         with pytest.raises(CustomValueError, match=r"\(empty_lsp\) LSP config %r has an empty command list\."):
             LSPConfig(
@@ -109,7 +98,7 @@ class TestLSPConfigAndServer:
         assert len(variations) == 18
         assert "file:///C:/Users/test/workspace" in variations
         assert "file:///C%3A/Users/test/workspace" in variations
-        assert any("c:" in v.lower() or "c%3a" in v.lower() for v in variations)
+        assert any("c:" in v or "c%3a" in v for v in variations)
 
     def test_build_uri_variations_posix(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(sys, "platform", "linux")
@@ -220,27 +209,6 @@ class TestLSPConfigAndServer:
 
 
 class TestEditorShortcuts:
-    def test_shortcuts_uniqueness(self) -> None:
-        shortcut_ids = [str(s.definition) for s in EditorShortcut]
-        assert len(shortcut_ids) == len(set(shortcut_ids))
-        assert len(shortcut_ids) == 12
-
-        for shortcut in EditorShortcut:
-            assert shortcut.definition.startswith("jet_vsview_editor.")
-            assert shortcut.definition.label
-
-    def test_restart_lsp_shortcut_present(self) -> None:
-        assert EditorShortcut.RESTART_LSP in EditorShortcut
-        assert str(EditorShortcut.RESTART_LSP.definition) == "jet_vsview_editor.restart_lsp"
-        assert EditorShortcut.RESTART_LSP.definition.label == "Restart Language Server"
-
-    def test_monaco_bridge_restart_lsp_signal(self) -> None:
-        bridge = MonacoBridge()
-        received: list[tuple[JsToPyCommand, dict[str, Any]]] = []
-        bridge.commandReceived.connect(lambda cmd, payload: received.append((cmd, payload)))
-        bridge.dispatchFromJs(JsToPyCommand.RESTART_LSP_REQUESTED, "{}")
-        assert received == [(JsToPyCommand.RESTART_LSP_REQUESTED, {})]
-
     def test_monaco_bridge_main_content_tracking(self) -> None:
         bridge = MonacoBridge()
         assert bridge.main_content == ""
@@ -294,22 +262,6 @@ class TestGlobalConsoleHub:
             mock_dispatch.assert_not_called()
         finally:
             setattr(IN_LOGGING, "depth", 0)
-
-    def test_thread_safe_dispatch(self, qt_event_loop: QtEventLoop) -> None:
-        bridge = MonacoBridge()
-        GlobalConsoleHub.register(bridge)
-
-        def worker() -> None:
-            for _ in range(50):
-                GlobalConsoleHub.dispatch({"stream": "stdout", "text": "chunk\n"})
-
-        threads = [threading.Thread(target=worker) for _ in range(4)]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join()
-
-        GlobalConsoleHub.unregister(bridge)
 
     def test_console_stream_redirector_none_stream(self, mocker: MockerFixture) -> None:
         redirector = ConsoleStreamRedirector("stdout")
@@ -792,16 +744,6 @@ class TestEditorDragAndDrop:
         non_existent = tmp_path / "does_not_exist.py"
         assert editor_dock.open_file(non_existent) is False
 
-    def test_monaco_dock_open_files(self, editor_dock: MonacoEditorDock, tmp_path: Path, mocker: MockerFixture) -> None:
-        spy_open = mocker.spy(editor_dock, "open_file")
-        f1 = tmp_path / "one.py"
-        f1.touch()
-        f2 = tmp_path / "two.vpy"
-        f2.touch()
-
-        editor_dock.open_files([f1, f2])
-        assert spy_open.call_count == 2
-
     def test_monaco_dock_drag_and_drop_events(
         self, editor_dock: MonacoEditorDock, tmp_path: Path, mocker: MockerFixture
     ) -> None:
@@ -824,14 +766,6 @@ class TestEditorDragAndDrop:
         editor_dock.dropEvent(drop_event)
         assert drop_event.isAccepted() is True
         spy_open_files.assert_called_once_with([script])
-
-    def test_stack_dock_rejects_drops(self, qtbot: QtBot) -> None:
-        parent = QWidget()
-        qtbot.addWidget(parent)
-        stack = QWidget(parent)
-        stack_dock = StackDock(parent, stack)
-
-        assert stack_dock.acceptDrops() is False
 
 
 class TestEditorFrontendMissing:

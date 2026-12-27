@@ -7,7 +7,7 @@ from collections.abc import Callable
 
 import pytest
 from PySide6.QtCore import QObject, QSize, Qt
-from PySide6.QtGui import QAction, QColor, QIcon, QImage, QPalette, QPixmap
+from PySide6.QtGui import QAction, QColor, QIcon, QImage, QPalette
 from PySide6.QtWidgets import QApplication, QToolButton, QWidget
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
@@ -97,7 +97,6 @@ class TestLoadIconAndMakeIcon:
         expected_size: QSize,
     ) -> None:
         pixmap = load_icon(IconName.PLAY, size_arg, QColor("#ff0000"), dpr=1.0)
-        assert isinstance(pixmap, QPixmap)
         assert not pixmap.isNull()
         assert pixmap.size() == expected_size
 

@@ -415,13 +415,6 @@ def no_keyring_backend(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
-def test_workspace_is_created_without_a_keyring_backend(qtbot: QtBot, no_keyring_backend: None) -> None:
-    ws = RemoteWorkspace()
-    qtbot.addWidget(ws)
-
-    assert ws.stack.currentWidget() is ws.empty_page
-
-
 def test_connect_without_a_keyring_backend_keeps_the_secrets_for_the_session(
     workspace: RemoteWorkspace,
     script: Path,

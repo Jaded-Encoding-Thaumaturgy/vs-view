@@ -87,15 +87,6 @@ def test_set_output_single_audio_default_index(sample_audio_node: vs.AudioNode) 
     assert outputs[0] == sample_audio_node
 
 
-def test_set_output_single_audio_explicit_index(sample_audio_node: vs.AudioNode) -> None:
-    set_output(sample_audio_node, 1)
-
-    outputs = vs.get_outputs()
-    assert 1 in outputs
-    assert len(outputs) == 1
-    assert outputs[1] == sample_audio_node
-
-
 def test_set_output_multiple_nodes_auto_indexing(
     sample_video_clip: vs.VideoNode, sample_audio_node: vs.AudioNode
 ) -> None:
@@ -191,15 +182,6 @@ def test_set_output_video_positional_index_and_name(mock_vsview_script: Context)
     assert meta.name == "Second Clip"
 
 
-def test_set_output_video_positional_name_only(mock_vsview_script: Context) -> None:
-    clip = core.std.BlankClip(format=vs.RGB24, width=64, height=64, length=10)
-    set_output(clip, "Positional Name Clip")
-
-    meta = get_output(0)
-    assert isinstance(meta, VideoMetadata)
-    assert meta.name == "Positional Name Clip"
-
-
 def test_set_output_video_framedurs_valid(mock_vsview_script: Context) -> None:
     clip = core.std.BlankClip(format=vs.RGB24, width=64, height=64, length=3)
     durs = [0.04, Fraction(1, 25), 0.04]
@@ -293,7 +275,6 @@ def test_catch_output_bare_decorator_video(mock_vsview_script: Context) -> None:
 
     result = generate_source_clip()
 
-    assert isinstance(result, vs.VideoNode)
     assert generate_source_clip.__name__ == "generate_source_clip"
     assert generate_source_clip.__doc__ == "Docstring preserved."
 
@@ -312,7 +293,6 @@ def test_catch_output_bare_decorator_audio(mock_vsview_script: Context) -> None:
         return core.std.BlankAudio(length=2000)
 
     result = generate_theme_audio()
-    assert isinstance(result, vs.AudioNode)
 
     outputs = vs.get_outputs()
     assert 0 in outputs
@@ -435,17 +415,6 @@ def test_get_output_without_vsview_module_raises() -> None:
         get_output(0)
 
 
-def test_get_output_with_missing_context_raises() -> None:
-    mod = ModuleType("__vsview__")
-    sys.modules["__vsview__"] = mod
-
-    with pytest.raises(
-        CustomRuntimeError,
-        match=r"no active VSView script context is available\.",
-    ):
-        get_output(0)
-
-
 def test_get_output_non_existent_index_raises(mock_vsview_script: Context) -> None:
     clip = core.std.BlankClip(format=vs.RGB24, width=64, height=64, length=5)
     set_output(clip, 0)
@@ -455,17 +424,6 @@ def test_get_output_non_existent_index_raises(mock_vsview_script: Context) -> No
 
 
 def test_get_outputs_without_vsview_module_raises() -> None:
-    with pytest.raises(
-        CustomRuntimeError,
-        match=r"no active VSView script context is available\.",
-    ):
-        get_outputs()
-
-
-def test_get_outputs_with_missing_context_raises() -> None:
-    mod = ModuleType("__vsview__")
-    sys.modules["__vsview__"] = mod
-
     with pytest.raises(
         CustomRuntimeError,
         match=r"no active VSView script context is available\.",

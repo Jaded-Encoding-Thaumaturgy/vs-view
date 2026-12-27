@@ -131,38 +131,6 @@ def test_add_creates_an_undrawn_layer_ready_to_draw(qtbot: QtBot, plugin_control
     assert opacity == pytest.approx(1.0)
 
 
-def test_undrawn_layer_is_restored_undrawn_after_workspace_load(
-    qtbot: QtBot, plugin_controller: HarnessPluginController
-) -> None:
-    plugin = plugin_controller.create_plugin(OverlayPlugin)
-    plugin.show()
-    view_proxy = plugin_controller.current_view_proxy
-
-    _enable(plugin)
-    assert plugin.layers[0].undrawn
-    assert not _saved_layers(plugin)[0].drawn
-    assert _saved_layers(plugin)[0].rect is None
-
-    # Simulate a workspace reload: the undrawn layer is rebuilt as an empty editable selection
-    plugin_controller.on_workspace_loaded()
-
-    assert len(plugin.layers) == 1
-    layer = plugin.layers[0]
-    group = layer.group
-    assert layer.undrawn
-    assert not view_proxy.testing.has_rect_selections(plugin)
-    assert view_proxy.testing.editable_selection == (plugin, group, layer.id)
-
-    # Drawing after the reload works and renders the overlay
-    view_proxy.add_rect_selection(
-        plugin, QRect(4, 4, 16, 16), group=group, rect_id=layer.id, editable=True, finished=True, from_user=True
-    )
-    assert plugin.layers[0].rect == QRect(4, 4, 16, 16)
-    assert view_proxy.testing.rect_selections(plugin, group) == {layer.id: QRect(4, 4, 16, 16)}
-    qtbot.waitUntil(lambda: layer.id in view_proxy.testing.overlay_layers(plugin, group), timeout=2000)
-    assert view_proxy.testing.overlay_layers(plugin, group)[layer.id][1] == QRect(4, 4, 16, 16)
-
-
 def test_frame_change_rerenders_the_overlay(qtbot: QtBot, plugin_controller: HarnessPluginController) -> None:
     plugin = plugin_controller.create_plugin(OverlayPlugin)
     plugin.show()
@@ -428,11 +396,12 @@ def test_source_picker_switches_the_layer_output(qtbot: QtBot, plugin_controller
     assert combo.count() == 2
     assert combo.itemData(0) == 1  # vs_index 1 registered first
     assert combo.itemData(1) == 0
-
-    combo.setCurrentIndex(0)
-
     assert plugin.layers[0].source.vs_index == 1
-    assert _saved_layers(plugin)[0].vs_index == 1
+
+    combo.setCurrentIndex(1)
+
+    assert plugin.layers[0].source.vs_index == 0
+    assert _saved_layers(plugin)[0].vs_index == 0
 
 
 def test_layers_and_enabled_state_are_restored_on_workspace_load(
@@ -463,6 +432,21 @@ def test_layers_and_enabled_state_are_restored_on_workspace_load(
     assert not view_proxy.testing.has_rect_selections(plugin)
     assert not view_proxy.testing.has_overlay_layers(plugin)
     assert view_proxy.testing.editable_selection == (plugin, restored.group, restored.id)
+
+    # Drawing after the reload works and renders the overlay
+    view_proxy.add_rect_selection(
+        plugin,
+        QRect(4, 4, 16, 16),
+        group=restored.group,
+        rect_id=restored.id,
+        editable=True,
+        finished=True,
+        from_user=True,
+    )
+    assert restored.rect == QRect(4, 4, 16, 16)
+    assert view_proxy.testing.rect_selections(plugin, restored.group) == {restored.id: QRect(4, 4, 16, 16)}
+    qtbot.waitUntil(lambda: restored.id in view_proxy.testing.overlay_layers(plugin, restored.group), timeout=2000)
+    assert view_proxy.testing.overlay_layers(plugin, restored.group)[restored.id][1] == QRect(4, 4, 16, 16)
 
 
 def test_rect_survives_toggling_off_and_on(qtbot: QtBot, plugin_controller: HarnessPluginController) -> None:

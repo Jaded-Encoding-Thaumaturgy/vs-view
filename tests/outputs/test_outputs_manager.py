@@ -449,7 +449,6 @@ def test_video_output_midpoints_cfr_and_vfr() -> None:
     vfr_output_1 = VideoOutput(vs.VideoOutputTuple(vfr_clip_1, None, 0), 1, Packer(), metadata=meta_1)
     try:
         assert vfr_output_1.framedurs == durs
-        assert isinstance(vfr_output_1.midpoints, tuple)
         assert vfr_output_1.midpoints == (0.25, 0.625, 1.0, 1.375)
     finally:
         vfr_output_1.clear()
@@ -460,7 +459,6 @@ def test_video_output_midpoints_cfr_and_vfr() -> None:
     vfr_output_2 = VideoOutput(vs.VideoOutputTuple(vfr_clip_2, None, 0), 2, Packer(), metadata=meta_2)
     try:
         assert vfr_output_2.vs_output.clip.fps == 0
-        assert isinstance(vfr_output_2.midpoints, tuple)
         assert vfr_output_2.midpoints == (0.25, 0.625, 1.0, 1.375)
     finally:
         vfr_output_2.clear()

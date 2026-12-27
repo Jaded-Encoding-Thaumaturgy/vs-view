@@ -109,12 +109,6 @@ def test_readable_global_settings_are_not_backed_up(fresh_settings_manager: Call
     assert not GlobalSettings.path.with_name(f"{GlobalSettings.path.name}.bak").exists()
 
 
-def _local_with_view(view: dict[str, object]) -> bytes:
-    data = LocalSettings().model_dump(mode="json")
-    data["view"] = view
-    return json.dumps(data).encode()
-
-
 UNREADABLE_LOCAL_FILES = [
     pytest.param(b"{ corrupt json: [", id="invalid-json"),
     pytest.param(json.dumps({"last_frame": "not_an_int"}).encode(), id="invalid-schema"),

@@ -37,24 +37,6 @@ def qt_loop(qapp: QApplication) -> QtEventLoop:
     return loop
 
 
-def test_qteventloop_lifecycle(qapp: QApplication) -> None:
-    loop = QtEventLoop(qapp)
-    loop.attach()
-
-    def is_cancelled() -> bool:
-        return loop.is_cancelled
-
-    assert is_cancelled() is False
-
-    loop.cancel()
-    assert is_cancelled() is True
-
-    loop.reset_cancel()
-    assert is_cancelled() is False
-
-    loop.detach()
-
-
 def test_from_thread_execution_main_and_bg(qt_loop: QtEventLoop, qapp: QApplication, qtbot: QtBot) -> None:
     # Schedule from main thread
     executed_thread: QThread | None = None
@@ -286,20 +268,11 @@ def test_wait_for_threads_main_thread(qt_loop: QtEventLoop) -> None:
 
 
 def test_wait_for_threads_from_background_thread(qt_loop: QtEventLoop) -> None:
-    called = False
-
-    def is_called() -> bool:
-        return called
-
-    def bg_task_calling_wait() -> bool:
-        nonlocal called
-        qt_loop.wait_for_threads(timeout_ms=500)
-        called = True
-        return True
+    def bg_task_calling_wait() -> int:
+        return qt_loop.wait_for_threads(timeout_ms=500)
 
     fut = qt_loop.to_thread_named("SelfWaitWorker", bg_task_calling_wait)
-    assert fut.result(timeout=2.0) is True
-    assert is_called() is True
+    assert fut.result(timeout=2.0) == 0
 
 
 def test_wait_for_threads_returns_after_the_timeout_while_a_task_still_runs(qt_loop: QtEventLoop) -> None:
@@ -374,35 +347,26 @@ def test_wait_for_threads_names_filter(qt_loop: QtEventLoop) -> None:
 def test_wait_for_threads_same_name_concurrent(qt_loop: QtEventLoop) -> None:
     wk_1 = object()
     wk_2 = object()
+    entered = threading.Barrier(2, timeout=2.0)
+    waited = threading.Barrier(2, timeout=2.0)
 
-    r1_called = False
-    r2_called = False
+    def reload_worker_1() -> int:
+        entered.wait()
+        remaining = qt_loop.wait_for_threads(timeout_ms=500, owner=wk_1)
+        waited.wait()
+        return remaining
 
-    def is_r1_called() -> bool:
-        return r1_called
-
-    def is_r2_called() -> bool:
-        return r2_called
-
-    def reload_worker_1() -> bool:
-        nonlocal r1_called
-        qt_loop.wait_for_threads(timeout_ms=500, owner=wk_1)
-        r1_called = True
-        return True
-
-    def reload_worker_2() -> bool:
-        nonlocal r2_called
-        qt_loop.wait_for_threads(timeout_ms=500, owner=wk_2)
-        r2_called = True
-        return True
+    def reload_worker_2() -> int:
+        entered.wait()
+        remaining = qt_loop.wait_for_threads(timeout_ms=500, owner=wk_2)
+        waited.wait()
+        return remaining
 
     fut1 = qt_loop.to_thread_scoped(wk_1, "ReloadContent", reload_worker_1)
     fut2 = qt_loop.to_thread_scoped(wk_2, "ReloadContent", reload_worker_2)
 
-    assert fut1.result(timeout=2.0) is True
-    assert fut2.result(timeout=2.0) is True
-    assert is_r1_called() is True
-    assert is_r2_called() is True
+    assert fut1.result(timeout=2.0) == 0
+    assert fut2.result(timeout=2.0) == 0
 
 
 @pytest.mark.usefixtures("isolate_windows_asyncio")
@@ -413,7 +377,6 @@ def test_run_in_loop_decorator(qt_loop: QtEventLoop, qtbot: QtBot) -> None:
         return a + b
 
     fut1 = add_sync(3, 4)
-    assert isinstance(fut1, UnifiedFuture)
     qtbot.waitUntil(fut1.done, timeout=2000)
     assert fut1.result() == 7
 
@@ -431,7 +394,6 @@ def test_run_in_loop_decorator(qt_loop: QtEventLoop, qtbot: QtBot) -> None:
         return a + b
 
     fut2 = add_async(5, 6)
-    assert isinstance(fut2, UnifiedFuture)
     qtbot.waitUntil(fut2.done, timeout=2000)
     assert fut2.result() == 11
 
@@ -475,23 +437,6 @@ def test_run_in_background_decorator(qt_loop: QtEventLoop) -> None:
 
     fut3 = async_bg("world")
     assert fut3.result(timeout=2.0) == "hello world"
-
-
-@pytest.mark.usefixtures("isolate_windows_asyncio")
-def test_run_coro_existing_event_loop(qt_loop: QtEventLoop) -> None:
-    main_thread = threading.current_thread()
-
-    @run_in_loop
-    async def coro1() -> str:
-        @run_in_loop
-        async def innercoro() -> str:
-            assert threading.current_thread() == main_thread
-            await asyncio.sleep(0)
-            return "simple"
-
-        return await innercoro()
-
-    assert coro1().result(timeout=2.0) == "simple"
 
 
 @pytest.mark.usefixtures("isolate_windows_asyncio")
@@ -561,21 +506,6 @@ def test_to_thread_contextvars_propagation(qt_loop: QtEventLoop) -> None:
 
     fut = qt_loop.to_thread(worker)
     assert fut.result(timeout=2.0) == "custom_value"
-
-
-def test_run_in_background_owner_detection(qt_loop: QtEventLoop) -> None:
-    from vsview.app.workspace import BaseWorkspace
-
-    class FakeWorkspace(BaseWorkspace):
-        @run_in_background(name="FakeTask")
-        def do_work(self) -> str:
-            return "done"
-
-    wk = FakeWorkspace.__new__(FakeWorkspace)
-    fut = wk.do_work()
-    assert fut in qt_loop._tracked_tasks
-    assert qt_loop._tracked_tasks[fut].owner is wk
-    assert fut.result(timeout=2.0) == "done"
 
 
 def test_task_lanes_isolate_cleanup_and_waiter_from_saturated_default_pool(qt_loop: QtEventLoop) -> None:

@@ -27,8 +27,6 @@ def test_vfr_time_to_frame_midpoints() -> None:
         VideoMetadata("test", framedurs=[0.040] * 5),
     )
 
-    assert isinstance(vo.midpoints, tuple)
-    assert len(vo.midpoints) == 4
     assert vo.midpoints == pytest.approx((0.020, 0.060, 0.100, 0.140))
 
     # Start timestamps should map to their respective frames
@@ -120,7 +118,6 @@ def test_vfr_with_nominal_fps() -> None:
         VideoMetadata("vfr_with_fps", framedurs=durs),
     )
 
-    assert isinstance(vo.midpoints, tuple)
     assert vo.midpoints == pytest.approx((0.015, 0.055, 0.095))
     # Cumulative starts: 0.000, 0.030, 0.080, 0.110
     assert vo.frame_to_time(0) == Time(seconds=0.000)

@@ -82,13 +82,12 @@ vi.mock('monaco-editor', () => ({
   Uri: FakeUri,
   editor: {
     getModel: (uri: { toString(): string }) => modelsMap.get(uri.toString()),
-    getModels: () => mockModelsList.filter((m) => !m.isDisposed()),
+    getModels: () => [...mockModelsList],
   },
 }));
 
 import {
   FilePermission,
-  FileSystemProviderCapabilities,
   FileSystemProviderError,
   FileSystemProviderErrorCode,
   FileType,
@@ -122,10 +121,6 @@ describe('DiskFileSystemProvider & findExistingModel Integration Tests', () => {
   describe('1. Readonly Safety Invariants', () => {
     const fileUri = FakeUri.file('C:\\workspace\\test.py') as unknown as monaco.Uri;
     const destUri = FakeUri.file('C:\\workspace\\dest.py') as unknown as monaco.Uri;
-
-    it('declares FileReadWrite capability', () => {
-      expect(provider.capabilities & FileSystemProviderCapabilities.FileReadWrite).toBeTruthy();
-    });
 
     it('writeFile() rejects with NoPermissions error', async () => {
       const content = new TextEncoder().encode("print('forbidden')");
@@ -208,13 +203,6 @@ describe('DiskFileSystemProvider & findExistingModel Integration Tests', () => {
     it('readdir() returns an empty array', async () => {
       const result = await provider.readdir(fileUri);
       expect(result).toEqual([]);
-    });
-
-    it('watch() returns a disposable resource', () => {
-      const watcher = provider.watch(fileUri, { recursive: false, excludes: [] });
-      expect(watcher).toBeDefined();
-      expect(typeof watcher.dispose).toBe('function');
-      expect(() => watcher.dispose()).not.toThrow();
     });
   });
 

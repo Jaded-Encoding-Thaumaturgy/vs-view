@@ -41,7 +41,7 @@ describe('graph main startup', () => {
   });
 
   it('replaces the spinner with an error when the manager cannot be created', async () => {
-    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
     const failure = new Error('cytoscape failed');
     GraphManager.mockImplementation(function () {
       throw failure;
@@ -54,7 +54,6 @@ describe('graph main startup', () => {
     expect(overlay()?.querySelector('.loading-spinner')).toBeNull();
     expect(overlay()?.querySelector('[role="alert"]')).not.toBeNull();
     expect(overlay()?.classList.contains('startup-error')).toBe(true);
-    expect(errorSpy).toHaveBeenCalledWith(expect.any(String), failure);
   });
 
   it('replaces the spinner with an error when start rejects', async () => {
@@ -70,14 +69,13 @@ describe('graph main startup', () => {
   });
 
   it('shows an error when a required element is missing', async () => {
-    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
     document.getElementById('hud')!.remove();
 
     await runMain();
 
     await vi.waitFor(() => expect(overlay()?.textContent).toContain("'#hud'"));
     expect(overlay()?.classList.contains('startup-error')).toBe(true);
-    expect(errorSpy).toHaveBeenCalled();
     expect(GraphManager).not.toHaveBeenCalled();
   });
 

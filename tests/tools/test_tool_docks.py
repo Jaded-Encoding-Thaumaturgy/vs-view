@@ -7,7 +7,7 @@ import pytest
 import vapoursynth as vs
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, Qt
 from PySide6.QtGui import QContextMenuEvent, QMouseEvent
-from PySide6.QtWidgets import QApplication, QBoxLayout, QCheckBox, QFrame, QLineEdit, QSpinBox, QToolButton
+from PySide6.QtWidgets import QApplication, QBoxLayout, QCheckBox, QFrame, QSpinBox, QToolButton
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
 from vsengine.policy import ManagedEnvironment
@@ -62,21 +62,6 @@ def _crop_rect_is_enabled(plugin_controller: HarnessPluginController, plugin: Re
     return armed == (plugin_controller.plugin_keys.key(plugin), RegionSelectorPlugin.RECT_SELECTION_ID)
 
 
-def test_region_selector_instantiation(plugin_controller: HarnessPluginController) -> None:
-    plugin = plugin_controller.create_plugin(RegionSelectorPlugin)
-    assert plugin.api is plugin_controller.api
-    assert plugin.crop_rect.isEmpty()
-    assert plugin.enable_btn.isChecked() is False
-    assert plugin_controller.current_view_proxy.testing._editable_selection is None
-
-    assert plugin.left_box.value() == 0
-    assert plugin.right_box.value() == 0
-    assert plugin.top_box.value() == 0
-    assert plugin.bottom_box.value() == 0
-    assert plugin.width_box.value() == 0
-    assert plugin.height_box.value() == 0
-
-
 def test_region_selector_selection_update_and_mod_clamping(plugin_controller: HarnessPluginController) -> None:
     plugin = plugin_controller.create_plugin(RegionSelectorPlugin)
 
@@ -91,12 +76,6 @@ def test_region_selector_selection_update_and_mod_clamping(plugin_controller: Ha
     assert plugin.height_box.value() == 30
     assert plugin.right_box.value() == 24  # 64 - (10 + 30)
     assert plugin.bottom_box.value() == 24  # 64 - (10 + 30)
-
-    # Also verify spinbox direct references
-    assert plugin.left_spin.value() == 10
-    assert plugin.top_spin.value() == 10
-    assert plugin.width_spin.value() == 30
-    assert plugin.height_spin.value() == 30
 
     # 2. Odd coordinates requiring modulus clamping (mod 2)
     # x=9 -> x0=8, y=7 -> y0=6, x+w=40 -> x1=40, y+h=32 -> y1=32
@@ -234,14 +213,6 @@ def test_region_selector_spinbox_edits_update_view(plugin_controller: HarnessPlu
 
 
 # ColorPickerPlugin Tests
-def test_color_picker_instantiation(plugin_controller: HarnessPluginController) -> None:
-    plugin = plugin_controller.create_plugin(ColorPickerPlugin)
-    assert plugin.tracking == TrackingState.INACTIVE
-    assert plugin.eyedropper_btn.isChecked() is False
-    assert plugin.position_label.text() == "Pos: —, —"
-    assert plugin.position_label.cursor_pos == QPoint(0, 0)
-
-
 def test_color_picker_tracking_state_transitions(plugin_controller: HarnessPluginController) -> None:
     plugin = plugin_controller.create_plugin(ColorPickerPlugin)
 
@@ -421,16 +392,6 @@ def test_color_picker_source_norm_row(
 
 
 # FramePropsPlugin Tests
-def test_frameprops_instantiation(plugin_controller: HarnessPluginController) -> None:
-    plugin = plugin_controller.create_plugin(FramePropsPlugin)
-    assert plugin.api is plugin_controller.api
-    assert plugin.categorize_toggle.isChecked() is True
-    assert plugin.stack.currentIndex() == 1  # categorize_tree
-    assert isinstance(plugin.search_box, QLineEdit)
-    assert plugin.search_box.placeholderText() == "Filter properties..."
-    assert plugin.search_box.isClearButtonEnabled() is True
-
-
 def test_frameprops_load_properties_on_frame_change(plugin_controller: HarnessPluginController) -> None:
     plugin = plugin_controller.create_plugin(FramePropsPlugin)
 

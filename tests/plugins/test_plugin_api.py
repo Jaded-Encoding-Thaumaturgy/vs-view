@@ -11,7 +11,6 @@ from vsengine import ManagedEnvironment
 from tests.harness import HarnessPluginController
 from vsview.app.outputs.video import VideoOutput
 from vsview.app.settings import SettingsManager
-from vsview.app.tools.cropping.plugin import RegionSelectorPlugin
 from vsview.app.workspace import PythonScriptWorkspace
 from vsview.types import Frame
 from vsview.vsenv.loop import QtEventLoop
@@ -42,19 +41,6 @@ def test_settings_snapshot_shows_app_settings_without_plugin_settings(harness: H
     assert settings.local_.last_frame == 7
     assert hasattr(settings.global_, "plugins") is False
     assert hasattr(settings.local_, "plugins") is False
-
-
-@pytest.mark.parametrize(
-    ("scope", "match"),
-    [("unsupported_scope", "Invalid settings scope"), ("local", "no local_settings_model")],
-)
-def test_update_settings_rejects_a_scope_the_plugin_cannot_store(
-    qt_event_loop: QtEventLoop, harness: HarnessPluginController, scope: str, match: str
-) -> None:
-    plugin = harness.create_plugin(RegionSelectorPlugin)
-
-    with pytest.raises(ValueError, match=match):
-        harness.update_settings(plugin, scope)
 
 
 @pytest.mark.parametrize(("seconds", "expected"), [(0.0, 0), (1.0, 24), (2.5, 60)])

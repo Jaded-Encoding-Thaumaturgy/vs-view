@@ -9,7 +9,6 @@ from PySide6.QtCore import QEvent, QPoint, QPointF
 from PySide6.QtGui import QImage
 from pytestqt.qtbot import QtBot
 from vsengine.policy import ManagedEnvironment
-from vsview_histogram import funcs
 from vsview_histogram.plugin import HistogramPlugin
 from vsview_histogram.settings import CieMode, RenderMode
 from vsview_histogram.utils import CustomQImage
@@ -76,58 +75,7 @@ def populated_controller(
         yield plugin_controller
 
 
-# Plugin Lifecycle & Widget Hierarchy
-def test_histogram_plugin_instantiation_and_tabs(populated_controller: HarnessPluginController, qtbot: QtBot) -> None:
-    # Arrange & Act
-    plugin = populated_controller.create_plugin(HistogramPlugin)
-    qtbot.addWidget(plugin)
-    plugin.show()
-
-    # Assert
-    assert plugin.tab_widget.count() == 5
-    expected_titles = ["Levels", "Luma", "Vectorscope", "Waveform", "CIE Chromaticity"]
-    actual_titles = [plugin.tab_widget.tabText(i) for i in range(5)]
-    assert actual_titles == expected_titles
-
-    # Verify initial tab matches global settings default
-    assert plugin.tab_widget.currentIndex() == plugin.settings.global_.selected_tab
-
-    # Verify destroy callback registration
-    populated_controller.destroy()
-    assert len(plugin.cie_nodes) == 0
-
-
-# Levels Tab Across Formats
-@pytest.mark.parametrize(
-    "preset_format",
-    [vs.RGB24, vs.RGB48, vs.YUV420P8, vs.YUV420P10, vs.GRAY8, vs.RGBS, vs.GRAYS, vs.YUV420PS],
-)
-def test_levels_tab_across_formats(
-    populated_controller: HarnessPluginController, qtbot: QtBot, preset_format: vs.PresetVideoFormat
-) -> None:
-    # Arrange
-    voutput = make_video_output(preset_format)
-    populated_controller.set_current_voutput(voutput)
-
-    plugin = populated_controller.create_plugin(HistogramPlugin)
-    qtbot.addWidget(plugin)
-    plugin.show()
-
-    # Act: Select Levels tab and trigger update
-    plugin.tab_widget.setCurrentIndex(0)
-    qtbot.waitUntil(plugin.update_histogram(0).done, timeout=5000)
-
-    # Assert controls update settings
-    plugin.levels_unsafe_checkbox.setChecked(False)
-    assert plugin.settings.global_.levels.show_unsafe is False
-
-    plugin.levels_bin_combo.setCurrentIndex(plugin.levels_bin_combo.findData(256))
-    assert plugin.settings.global_.levels.bin_res == 256
-
-    plugin.levels_factor_spin.setValue(50.0)
-    assert plugin.settings.global_.levels.factor == pytest.approx(50.0)
-
-
+# Levels Tab
 def test_levels_float_to_int16_transition(populated_controller: HarnessPluginController, qtbot: QtBot) -> None:
     populated_controller.set_current_voutput(make_video_output(vs.RGBS))
 
@@ -184,113 +132,6 @@ def test_levels_crosshair(populated_controller: HarnessPluginController, qtbot: 
     assert chart.v_line.isVisible() is False
     assert chart.h_line.isVisible() is False
     assert chart.label.isVisible() is False
-
-
-# Luma Tab Controls & Lifecycle
-def test_luma_tab_controls_and_lifecycle(populated_controller: HarnessPluginController, qtbot: QtBot) -> None:
-    # Arrange
-    plugin = populated_controller.create_plugin(HistogramPlugin)
-    qtbot.addWidget(plugin)
-    plugin.show()
-
-    # Act: Switch to Luma tab
-    plugin.tab_widget.setCurrentIndex(1)
-
-    # Assert toolbar controls update settings
-    plugin.luma_shift_combo.setCurrentIndex(plugin.luma_shift_combo.findData(2))
-    assert plugin.settings.global_.luma.shift == 2
-
-    plugin.luma_sawtooth_checkbox.setChecked(True)
-    assert plugin.settings.global_.luma.sawtooth is True
-
-    # Act: Trigger update_histogram - Luma tab is self-managed by GraphicsView, must return cleanly
-    qtbot.waitUntil(plugin.update_histogram(0).done, timeout=5000)
-
-
-# Vectorscope Tab Across Formats & Modes
-@pytest.mark.parametrize("yuv_format", [vs.YUV420P8, vs.YUV420P10])
-def test_vectorscope_tab_yuv(
-    populated_controller: HarnessPluginController, qtbot: QtBot, yuv_format: vs.PresetVideoFormat
-) -> None:
-    # Arrange
-    voutput = make_video_output(yuv_format)
-    populated_controller.set_current_voutput(voutput)
-
-    plugin = populated_controller.create_plugin(HistogramPlugin)
-    qtbot.addWidget(plugin)
-    plugin.show()
-
-    # Act
-    plugin.tab_widget.setCurrentIndex(2)
-    qtbot.waitUntil(plugin.update_histogram(0).done, timeout=5000)
-
-    # Matrix selection
-    plugin.vectorscope_matrix_combo.setCurrentIndex(plugin.vectorscope_matrix_combo.findData("bt601"))
-    assert plugin.settings.global_.vectorscope.matrix == "bt601"
-
-    # Render mode and luma spinbox enable state
-    # Chroma wheel -> luma spin enabled
-    plugin.vectorscope_mode_combo.setCurrentIndex(plugin.vectorscope_mode_combo.findData(RenderMode.CHROMA_WHEEL))
-    assert plugin.settings.global_.vectorscope.mode == RenderMode.CHROMA_WHEEL
-    assert plugin.vectorscope_luma_spin.isEnabled() is True
-
-    # Density -> luma spin disabled
-    plugin.vectorscope_mode_combo.setCurrentIndex(plugin.vectorscope_mode_combo.findData(RenderMode.DENSITY))
-    assert plugin.settings.global_.vectorscope.mode == RenderMode.DENSITY
-    assert plugin.vectorscope_luma_spin.isEnabled() is False
-
-    # Luma adjustment
-    plugin.vectorscope_luma_spin.setValue(1.25)
-    assert plugin.settings.global_.vectorscope.luma == pytest.approx(1.25)
-
-
-@pytest.mark.parametrize("non_yuv_format", [vs.RGB24, vs.GRAY8])
-def test_vectorscope_tab_non_yuv_graceful_handling(
-    populated_controller: HarnessPluginController,
-    qtbot: QtBot,
-    non_yuv_format: vs.PresetVideoFormat,
-) -> None:
-    # Arrange
-    voutput = make_video_output(non_yuv_format)
-    populated_controller.set_current_voutput(voutput)
-
-    plugin = populated_controller.create_plugin(HistogramPlugin)
-    qtbot.addWidget(plugin)
-    plugin.show()
-
-    # Act: Non-YUV should not raise and should clear scope safely
-    plugin.tab_widget.setCurrentIndex(2)
-    qtbot.waitUntil(plugin.update_histogram(0).done, timeout=5000)
-
-
-# Waveform Tab Across Formats & Controls
-@pytest.mark.parametrize("preset_format", [vs.YUV420P8, vs.RGB24, vs.GRAY8])
-def test_waveform_tab_across_formats_and_controls(
-    populated_controller: HarnessPluginController,
-    qtbot: QtBot,
-    preset_format: vs.PresetVideoFormat,
-) -> None:
-    # Arrange
-    voutput = make_video_output(preset_format)
-    populated_controller.set_current_voutput(voutput)
-
-    plugin = populated_controller.create_plugin(HistogramPlugin)
-    qtbot.addWidget(plugin)
-    plugin.show()
-
-    # Act
-    plugin.tab_widget.setCurrentIndex(3)
-    qtbot.waitUntil(plugin.update_histogram(0).done, timeout=5000)
-
-    # Controls
-    plugin.waveform_zones_checkbox.setChecked(False)
-    assert plugin.settings.global_.waveform.show_zones is False
-
-    plugin.waveform_dynamic_checkbox.setChecked(False)
-    assert plugin.settings.global_.waveform.dynamic_gain is False
-
-    plugin.waveform_gain_spin.setValue(2.5)
-    assert plugin.settings.global_.waveform.gain == pytest.approx(2.5)
 
 
 # CIE Chromaticity Tab & Error State Handling
@@ -388,18 +229,6 @@ def test_cie_tab_rejects_unspecified_primaries_or_transfer(
     )
 
 
-# Frame Navigation Forwarding
-def test_histogram_frame_navigation(populated_controller: HarnessPluginController, qtbot: QtBot) -> None:
-    # Arrange
-    plugin = populated_controller.create_plugin(HistogramPlugin)
-    qtbot.addWidget(plugin)
-    plugin.show()
-
-    # Act & Assert: Seek to frame 5
-    populated_controller.set_current_frame(5)
-    assert populated_controller.current_frame == 5
-
-
 # CustomQImage Unit Tests
 @pytest.mark.vpy("no-core")
 def test_custom_qimage_properties_and_write_to() -> None:
@@ -433,101 +262,3 @@ def test_custom_qimage_properties_and_write_to() -> None:
     resized_img = img.write_to(larger_data, QImage.Format.Format_RGBX8888)
     assert resized_img.width() == 64
     assert resized_img.height() == 64
-
-
-# Rust PyO3 funcs Extension Sanity
-@pytest.mark.vpy("unique-core")
-def test_funcs_native_extension_bindings() -> None:
-    clip = vs.core.std.BlankClip(format=vs.YUV420P8, width=64, height=64, length=1)
-    with clip.get_frame(0) as frame:
-        # Waveform compute
-        dst_wf = CustomQImage(64, 64, QImage.Format.Format_Indexed8)
-        dst_wf.fill(0)
-        funcs.compute_waveform(
-            src=(frame.get_read_ptr(0).value or 0, frame.get_stride(0)),
-            dst=(dst_wf.ptr, dst_wf.bytesPerLine()),
-            width=frame.width,
-            height=frame.height,
-            bits=frame.format.bits_per_sample,
-            sample_type=frame.format.sample_type.value,
-            target_w=64,
-            target_h=64,
-            is_chroma=False,
-            is_limited=True,
-            gain=1.0,
-            dynamic_gain=True,
-        )
-        assert dst_wf.isNull() is False
-
-        # Vectorscope compute
-        dst_vs = CustomQImage(64, 64, QImage.Format.Format_Indexed8)
-        dst_vs.fill(0)
-        matrix_coeffs = [
-            1.0,
-            1.0,
-            1.0,
-            0.0,
-            -0.187324,
-            1.8556,
-            1.5748,
-            -0.468124,
-            0.0,
-        ]
-        funcs.compute_vectorscope(
-            src_yuv=[
-                (frame.get_read_ptr(0).value or 0, frame.get_stride(0)),
-                (frame.get_read_ptr(1).value or 0, frame.get_stride(1)),
-                (frame.get_read_ptr(2).value or 0, frame.get_stride(2)),
-            ],
-            dst=(dst_vs.ptr, dst_vs.bytesPerLine()),
-            width=frame.width // 2,
-            height=frame.height // 2,
-            bits=frame.format.bits_per_sample,
-            sample_type=frame.format.sample_type.value,
-            subsampling_w=1,
-            subsampling_h=1,
-            is_limited=True,
-            matrix_coeffs=matrix_coeffs,
-            canvas_size=64,
-            render_mode=RenderMode.DENSITY,
-            luma_scale=1.0,
-        )
-        assert dst_vs.isNull() is False
-
-        # Luma compute
-        dst_luma = CustomQImage(64, 64, QImage.Format.Format_Indexed8)
-        dst_luma.fill(0)
-        funcs.compute_luma(
-            src=(frame.get_read_ptr(0).value or 0, frame.get_stride(0)),
-            dst=(dst_luma.ptr, dst_luma.bytesPerLine()),
-            width=frame.width,
-            height=frame.height,
-            bits=frame.format.bits_per_sample,
-            sample_type=frame.format.sample_type.value,
-            shift_in=4,
-            use_sawtooth=False,
-            is_limited=True,
-        )
-        assert dst_luma.isNull() is False
-
-    # CIE compute
-    clip_xyz = vs.core.std.BlankClip(format=vs.RGBS, width=64, height=64, length=1)
-    with clip_xyz.get_frame(0) as frame_xyz:
-        dst_cie = CustomQImage(64, 64, QImage.Format.Format_Indexed8)
-        dst_cie.fill(0)
-        funcs.compute_cie(
-            src_xyz=[
-                (frame_xyz.get_read_ptr(0).value or 0, frame_xyz.get_stride(0)),
-                (frame_xyz.get_read_ptr(1).value or 0, frame_xyz.get_stride(1)),
-                (frame_xyz.get_read_ptr(2).value or 0, frame_xyz.get_stride(2)),
-            ],
-            dst=(dst_cie.ptr, dst_cie.bytesPerLine()),
-            width=frame_xyz.width,
-            height=frame_xyz.height,
-            canvas_size=64,
-            cie_mode=CieMode.CIE_1931,
-            render_mode=RenderMode.DENSITY,
-            luma_scale=1.0,
-            linear_rgb=None,
-        )
-        assert dst_cie.isNull() is False

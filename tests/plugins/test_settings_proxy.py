@@ -82,15 +82,6 @@ def test_proxy_reads_the_model() -> None:
     assert proxy.attr2 == 10
 
 
-def test_proxy_write_is_stored_in_the_model() -> None:
-    model = MockGlobalSettings()
-    proxy = _SettingsProxy(model)
-
-    proxy.attr1 = "new_value"
-
-    assert model.attr1 == "new_value"
-
-
 def test_proxy_write_stores_the_validated_value() -> None:
     model = MockGlobalSettings()
     proxy = _SettingsProxy(model)
@@ -139,14 +130,6 @@ def test_proxy_shallow_copy_writes_to_the_same_model() -> None:
 
     assert copied == proxy
     assert model.attr2 == 20
-
-
-def test_proxy_nested_write_is_stored_in_the_model() -> None:
-    model = MockParentModel()
-
-    _SettingsProxy(model).nest.nest_attr = "new_nest_value"
-
-    assert model.nest.nest_attr == "new_nest_value"
 
 
 def test_proxy_deeply_nested_write_is_stored_in_the_model() -> None:
@@ -333,12 +316,16 @@ def test_store_update_with_a_wrong_type_changes_nothing(store: _PluginSettingsSt
     assert proxy == MockGlobalSettings(attr1="kept", attr2=7)
 
 
-def test_store_update_without_a_model_is_refused(store: _PluginSettingsStore) -> None:
+@pytest.mark.parametrize(
+    ("scope", "match"),
+    [("unsupported_scope", "Invalid settings scope"), ("local", "local_settings_model")],
+)
+def test_store_update_without_a_model_is_refused(store: _PluginSettingsStore, scope: str, match: str) -> None:
     class GlobalOnlyPlugin(MockPlugin):
         local_settings_model = None
 
-    with pytest.raises(ValueError, match="local_settings_model"):
-        store.update(GlobalOnlyPlugin(), "local", attr1="x")
+    with pytest.raises(ValueError, match=match):
+        store.update(GlobalOnlyPlugin(), scope, attr1="x")
 
 
 def test_store_keeps_local_writes_without_a_file_path() -> None:

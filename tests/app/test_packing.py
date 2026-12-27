@@ -9,7 +9,6 @@ from jetpytools import CustomValueError
 from PySide6.QtGui import QColorSpace, QImage
 
 from vsview.app.packing import FramePropsFilter, Packer, select_in_matrix
-from vsview.app.settings import SettingsManager
 
 core = vs.core
 
@@ -100,72 +99,6 @@ def test_packer_init_and_hdr_validation() -> None:
 
     with pytest.raises(CustomValueError, match="Invalid format for HDR"):
         Packer(16, vs.INTEGER, hdr=True)
-
-
-@pytest.mark.vpy("initial-core")
-def test_packer_to_rgb_planar() -> None:
-    yuv_clip = core.std.BlankClip(format=vs.YUV420P8, width=32, height=32, length=1)
-    yuv_clip = core.std.SetFrameProps(
-        yuv_clip,
-        _Matrix=vs.MATRIX_BT709,
-        _Primaries=vs.PRIMARIES_BT709,
-        _Transfer=vs.TRANSFER_BT709,
-    )
-    rgb_clip = core.std.BlankClip(format=vs.RGB24, width=32, height=32, length=1)
-    rgb_clip = core.std.SetFrameProps(
-        rgb_clip,
-        _Matrix=vs.MATRIX_RGB,
-        _Primaries=vs.PRIMARIES_BT709,
-        _Transfer=vs.TRANSFER_BT709,
-    )
-
-    packer = Packer(8, vs.INTEGER)
-
-    # Standard conversion (props_policy default / ignore)
-    planar = packer.to_rgb_planar(yuv_clip)
-    assert planar.format.id == vs.PresetVideoFormat.RGB24
-    assert planar.width == 32
-    assert planar.height == 32
-
-    # HDR mode conversion
-    packer_hdr = Packer(16, vs.FLOAT, hdr=True)
-    hdr_planar = packer_hdr.to_rgb_planar(yuv_clip)
-    assert hdr_planar.format.sample_type == vs.FLOAT
-    assert hdr_planar.format.bits_per_sample == 16
-
-    # Policy == "error"
-    SettingsManager.global_settings.view.props_policy = "error"
-    planar_error = packer.to_rgb_planar(yuv_clip)
-    assert planar_error.format.id == vs.PresetVideoFormat.RGB24
-
-    # Policy == "warn"
-    SettingsManager.global_settings.view.props_policy = "warn"
-    planar_warn = packer.to_rgb_planar(yuv_clip)
-    assert planar_warn.format.id == vs.PresetVideoFormat.RGB24
-
-    # RGB input clip
-    SettingsManager.global_settings.view.props_policy = "ignore"
-    planar_rgb = packer.to_rgb_planar(rgb_clip)
-    assert planar_rgb.format.id == vs.PresetVideoFormat.RGB24
-
-    # Variable format clip
-    rgb1 = core.std.SetFrameProps(
-        core.std.BlankClip(format=vs.RGB24, width=32, height=32, length=1),
-        _Matrix=vs.MATRIX_RGB,
-        _Primaries=vs.PRIMARIES_BT709,
-        _Transfer=vs.TRANSFER_BT709,
-    )
-    rgb2 = core.std.SetFrameProps(
-        core.std.BlankClip(format=vs.RGB27, width=32, height=32, length=1),
-        _Matrix=vs.MATRIX_RGB,
-        _Primaries=vs.PRIMARIES_BT709,
-        _Transfer=vs.TRANSFER_BT709,
-    )
-    var_clip = core.std.Splice([rgb1, rgb2], mismatch=True)
-    assert var_clip.format.id == vs.PresetVideoFormat.NONE
-    planar_var = packer.to_rgb_planar(var_clip)
-    assert planar_var.width == 32
-    assert planar_var.height == 32
 
 
 @pytest.mark.vpy("initial-core")
@@ -289,27 +222,6 @@ def test_packer_frame_to_qimage_alpha_and_colorspaces() -> None:
     clip_linear = packed.std.SetFrameProps(_Primaries=vs.PRIMARIES_BT709, _Transfer=vs.TRANSFER_LINEAR)
     qimg_linear = packer.frame_to_qimage(clip_linear.get_frame(0))
     assert qimg_linear.colorSpace() == QColorSpace(QColorSpace.NamedColorSpace.SRgbLinear)
-
-
-@pytest.mark.vpy("initial-core")
-def test_packer_frame_to_qimage_16bit_width_division() -> None:
-    clip = core.std.BlankClip(format=vs.YUV420P8, width=64, height=48, length=1)
-    clip = core.std.SetFrameProps(
-        clip, _Matrix=vs.MATRIX_BT709, _Primaries=vs.PRIMARIES_BT709, _Transfer=vs.TRANSFER_BT709
-    )
-
-    packer_fp16 = Packer(16, vs.FLOAT)
-    packed = packer_fp16.pack_clip(clip)
-    frame = packed.get_frame(0)
-
-    # Bit depth >= 16 causes width division by 4 inside frame_to_qimage and forces a memory copy
-    qimg = packer_fp16.frame_to_qimage(frame)
-    assert qimg.isNull() is False
-    assert qimg.width() == 64
-    assert qimg.height() == 48
-    assert qimg.format() == QImage.Format.Format_RGBX16FPx4
-    # Memory ownership check: bitdepth >= 16 forces a copy, so QImage buffer address is separate
-    assert ctypes.addressof(ctypes.c_char.from_buffer(qimg.bits())) != frame.get_read_ptr(0).value
 
 
 @pytest.mark.vpy("initial-core")

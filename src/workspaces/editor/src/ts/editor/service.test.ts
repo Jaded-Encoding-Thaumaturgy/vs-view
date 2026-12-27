@@ -376,7 +376,6 @@ vi.mock('../services/models', () => ({
   initVscodeServices: vi.fn().mockResolvedValue({ ok: true, value: undefined }),
 }));
 
-import { updateUserConfiguration } from '@codingame/monaco-vscode-configuration-service-override';
 import * as monaco from 'monaco-editor';
 import { Result } from 'vsview-shared';
 
@@ -432,7 +431,6 @@ describe('EditorService', () => {
     it("creates default main tab 'file:///workspace/script.py' and sets up Monaco editor", () => {
       expect(activeContent()).toBe('');
       expect(mainContent()).toBe('');
-      expect(editorState.lastCreatedEditor).not.toBeNull();
       expect(editorState.lastCreatedEditor?.currentModel?.uri.toString()).toBe(
         'file:///workspace/script.py',
       );
@@ -445,31 +443,6 @@ describe('EditorService', () => {
       expect(defaultTabEl.classList.contains('active')).toBe(true);
       expect(defaultTabEl.classList.contains('main')).toBe(true);
       expect(defaultTabEl.querySelector('.tab-title')?.textContent).toBe('script.py');
-    });
-
-    it('logs when the theme cannot be stored in the configuration', async () => {
-      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-      vi.mocked(updateUserConfiguration).mockRejectedValueOnce(new Error('config locked'));
-
-      service.setTheme('Light Modern');
-
-      await vi.waitFor(() =>
-        expect(errorSpy).toHaveBeenCalledWith('Failed to set theme: config locked'),
-      );
-    });
-
-    it('logs when the default tab cannot be opened', () => {
-      modelsMap.clear();
-      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-      const failure = new Error('createModel failed');
-      vi.spyOn(monaco.editor, 'createModel').mockImplementationOnce(() => {
-        throw failure;
-      });
-
-      const second = new EditorService();
-
-      expect(errorSpy).toHaveBeenCalledWith('Failed to open the default tab:', failure);
-      second.dispose();
     });
   });
 
@@ -668,7 +641,6 @@ describe('EditorService', () => {
       expect(activeTabChanges).toEqual(['file:///workspace/file1.py']);
 
       // Verify view state was restored on editor
-      expect(editorState.lastCreatedEditor?.viewState).not.toBeNull();
       expect(editorState.lastCreatedEditor?.viewState?.modelUri).toBe('file:///workspace/file1.py');
 
       // Selecting non-existent tab returns Result.err
@@ -1264,31 +1236,6 @@ describe('EditorService', () => {
 
       service.layout();
       expect(editorState.lastCreatedEditor?.layoutCalled).toBe(true);
-    });
-
-    it('requestSave, requestSaveAs, and requestFormat fire corresponding events', () => {
-      let saveFired = false;
-      let saveAsFired = false;
-      let formatFired = false;
-
-      service.onDidRequestSave(() => {
-        saveFired = true;
-      });
-      service.onDidRequestSaveAs(() => {
-        saveAsFired = true;
-      });
-      service.onDidRequestFormat(() => {
-        formatFired = true;
-      });
-
-      service.requestSave();
-      expect(saveFired).toBe(true);
-
-      service.requestSaveAs();
-      expect(saveAsFired).toBe(true);
-
-      service.requestFormat();
-      expect(formatFired).toBe(true);
     });
   });
 

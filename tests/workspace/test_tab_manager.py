@@ -16,8 +16,6 @@ from pytestqt.qtbot import QtBot
 from vsview.app.outputs.video import VideoOutput
 from vsview.app.packing import Packer
 from vsview.app.settings import ActionID, SettingsManager, ShortcutManager
-from vsview.app.views import GraphicsView
-from vsview.app.views.tab import TabLabel
 from vsview.app.workspace.tab_manager import PlayHeadToolButton, TabManager
 
 if TYPE_CHECKING:
@@ -237,11 +235,7 @@ def test_create_tabs_single_output_disables_sync(
     assert mgr.sync_scroll_btn.isEnabled() is False
     assert mgr.autofit_btn.isEnabled() is False
 
-    view = tabs.view(0)
-    assert isinstance(view, GraphicsView)
-
     label = tabs.get_tab_label(0)
-    assert isinstance(label, TabLabel)
     assert label.name == "Main Output"
     assert label.vs_index == 0
 
@@ -268,8 +262,6 @@ def test_create_tabs_multiple_outputs_enables_sync(
     assert mgr.autofit_btn.isEnabled() is True
 
     for i, out in enumerate(outputs):
-        view = tabs.view(i)
-        assert isinstance(view, GraphicsView)
         label = tabs.get_tab_label(i)
         assert label.name == out.vs_name
         assert label.vs_index == out.vs_index
@@ -747,14 +739,6 @@ def test_update_current_view_sar_applied(
     pix = QPixmap(32, 32)
     mgr.update_current_view(pix, sar=1.5)
     assert math.isclose(mgr.current_view.sar, 1.5)
-
-
-class ClosableFrame:
-    def __init__(self) -> None:
-        self.closed = False
-
-    def close(self) -> None:
-        self.closed = True
 
 
 # Tab Visibility Tests

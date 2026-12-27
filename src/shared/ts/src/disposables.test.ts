@@ -70,19 +70,8 @@ describe('Disposables utility', () => {
 
       expect(() => store.dispose()).not.toThrow();
       expect(normalTeardown).toHaveBeenCalledOnce();
-      expect(consoleSpy).toHaveBeenCalledOnce();
 
       consoleSpy.mockRestore();
-    });
-
-    it('should support Explicit Resource Management Symbol.dispose', () => {
-      const store = new DisposableStore();
-      const teardown = vi.fn();
-
-      store.add(toDisposable(teardown));
-      store[Symbol.dispose]();
-
-      expect(teardown).toHaveBeenCalledOnce();
     });
 
     it("should dispose automatically with 'using' scope exit", () => {

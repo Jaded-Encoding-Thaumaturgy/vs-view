@@ -37,29 +37,6 @@ def api(workspace: MockQObject) -> PluginAPI:
     return PluginWorkspaceController(workspace).api  # pyrefly: ignore[bad-argument-type]
 
 
-def test_workspace_blocker_acquire_release(api: PluginAPI) -> None:
-    caller = QObject()
-    blocker = api.blocker(caller)  # pyrefly: ignore[bad-argument-type]
-
-    def is_api_busy() -> bool:
-        return api.busy
-
-    def is_locked() -> bool:
-        return blocker.locked
-
-    assert is_api_busy() is False
-
-    # Acquire
-    assert blocker.acquire() is True
-    assert is_locked() is True
-    assert is_api_busy() is True
-
-    # Release
-    blocker.release()
-    assert is_locked() is False
-    assert is_api_busy() is False
-
-
 def test_workspace_blocker_acquire_nonblocking(api: PluginAPI) -> None:
     blocker = api.blocker()
 

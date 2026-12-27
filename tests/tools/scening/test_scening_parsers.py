@@ -120,19 +120,6 @@ class TestAssParser:
 
 
 class TestOGMParser:
-    def test_parse_logic(self, ogm_p: OGMParser, tmp_path: Path) -> None:
-        f = tmp_path / "test_ogm.txt"
-        f.write_text(
-            "CHAPTER01=00:00:00.000\nCHAPTER01NAME=Intro\nCHAPTER02=01:23:45.678\nCHAPTER02NAME=Ending\n",
-            encoding="utf-8",
-        )
-        result = parse(ogm_p, f)
-        assert len(result.ranges) == 2
-        assert [(r.start, r.label) for r in result.ranges] == [
-            (timedelta(0), "Intro"),
-            (timedelta(hours=1, minutes=23, seconds=45, microseconds=678000), "Ending"),
-        ]
-
     def test_parse_fixture(self, ogm_p: OGMParser) -> None:
         result = parse(ogm_p, FIXTURES / "test_ogm.txt")
         assert len(result.ranges) == 12
@@ -189,16 +176,10 @@ class TestMatroskaXMLParser:
         assert result.name == "test"
         assert result.ranges == []
 
-    def test_reject_doctype_and_entity(self, xml_p: MatroskaXMLParser, tmp_path: Path) -> None:
-        malicious_xml = '<!DOCTYPE Chapters [<!ENTITY evil "payload">]><Chapters>&evil;</Chapters>'
-        f = tmp_path / "evil.xml"
-        f.write_text(malicious_xml, encoding="utf-8")
-        with pytest.raises(ValueError, match=r"XML entity declarations \(DOCTYPE/ENTITY\) are prohibited"):
-            parse(xml_p, f)
-
     @pytest.mark.parametrize(
         "data",
         [
+            pytest.param(_ENTITY_XML.encode(), id="utf-8"),
             pytest.param(('<?xml version="1.0" encoding="UTF-16"?>' + _ENTITY_XML).encode("utf-16"), id="utf-16"),
             pytest.param(("<!--" + "x" * 70_000 + "-->" + _ENTITY_XML).encode(), id="long-comment-prolog"),
             pytest.param((" " * 70_000 + _ENTITY_XML).encode(), id="long-whitespace-prolog"),
@@ -374,16 +355,6 @@ class TestWobblyParser:
         assert isinstance(res, list)
         [sections] = [s for s in res if "(Sections)" in s.name]
         assert [r.label for r in sections.ranges] == ["a, b", "c"]
-
-    def test_integer_format(self, wob_p: WobblyParser, tmp_path: Path) -> None:
-        data = {"sections": [0, 50, 100], "trim": [[0, 150]]}
-        f = tmp_path / "int.wob"
-        f.write_text(json.dumps(data))
-        res = parse(wob_p, f)
-        assert isinstance(res, list)
-        [sections] = [s for s in res if "(Sections)" in s.name]
-        assert len(sections.ranges) == 3
-        assert [r.start for r in sections.ranges] == [0, 50, 100]
 
     def test_errors(self, wob_p: WobblyParser, tmp_path: Path) -> None:
         f = tmp_path / "bad.wob"

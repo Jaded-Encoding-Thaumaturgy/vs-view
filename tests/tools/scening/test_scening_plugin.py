@@ -59,7 +59,6 @@ def test_scening_instantiation_and_new_scene(plugin_controller: HarnessPluginCon
     plugin = plugin_controller.create_plugin(SceningPlugin)
     plugin_controller.on_workspace_loaded()
 
-    assert plugin.api is plugin_controller.api
     assert plugin.range_container.isEnabled() is False
     assert plugin.export_scene_action.isEnabled() is False
     assert plugin.scenes_model.rowCount() == 0
@@ -421,38 +420,10 @@ def test_scening_deleting_ranges_of_several_scenes_saves_once(plugin_controller:
     assert [r.to_tuple() for r, _ in plugin.ranges_model.ranges] == [(50, 60)]
 
 
-def test_scening_clipboard_export_and_toolbar_cycle(
-    plugin_controller: HarnessPluginController,
-) -> None:
+def test_scening_toolbar_style_cycle(plugin_controller: HarnessPluginController) -> None:
     plugin = plugin_controller.create_plugin(SceningPlugin)
     plugin_controller.on_workspace_loaded()
-    plugin.on_new_scene()
 
-    for start, end in [(0, 24), (48, 72)]:
-        plugin_controller.set_current_frame(start)
-        plugin.range_start_action.setChecked(True)
-        plugin_controller.set_current_frame(end)
-        plugin.range_end_action.setChecked(True)
-        plugin.on_add_range_triggered()
-
-    # Select both rows
-    sel_model = plugin.ranges_view.selectionModel()
-    sel_model.select(
-        plugin.ranges_model.index(0, 0),
-        QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows,
-    )
-    sel_model.select(
-        plugin.ranges_model.index(1, 0),
-        QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows,
-    )
-
-    plugin.copy_frames_action.trigger()
-    assert QApplication.clipboard().text() == "[(0, 24), (48, 72)]"
-
-    copied_timestamps = copy_from_range_menu(plugin, "Copy timestamps")
-    assert copied_timestamps == '[("00:00:00.000", "00:00:01.000"), ("00:00:02.000", "00:00:03.000")]'
-
-    # Toolbar style cycle
     initial_style = plugin.scenes_toolbar.toolButtonStyle()
     plugin.on_cycle_toolbar_style()
     new_style = plugin.scenes_toolbar.toolButtonStyle()
@@ -677,7 +648,7 @@ def test_scening_reload_drops_removed_script_scenes_and_their_notches(
     plugin_controller.on_workspace_loaded()
 
     assert plugin.scenes_model.rowCount() == 0
-    assert plugin_controller.timeline_proxy.testing._notches.get(notch_id, []) == []
+    assert _scene_notches(plugin_controller, plugin, notch_id) == []
     assert plugin.range_container.isEnabled() is False
 
 

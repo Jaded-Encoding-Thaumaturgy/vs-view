@@ -129,8 +129,6 @@ def test_export_queue_manager_lifecycle(
 
     worker_threads_active = [t for t in threading.enumerate() if t.name == "ExportWorkerThread" and t.is_alive()]
     assert len(worker_threads_active) == 1
-    assert isinstance(worker_threads_active[0], threading.Thread)
-    assert worker_threads_active[0].name == "ExportWorkerThread"
 
     # Act 3: Shutdown terminates active worker
     manager.shutdown(timeout=1.0)

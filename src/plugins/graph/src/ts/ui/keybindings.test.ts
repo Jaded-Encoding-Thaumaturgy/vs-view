@@ -209,17 +209,16 @@ describe('KeybindingController', () => {
 
     const unknownResult = controller.executeAction('nonExistentAction');
     expect(unknownResult.ok).toBe(false);
-    expect(warnSpy).toHaveBeenCalledWith("Unknown keybinding action: 'nonExistentAction'");
+    expect(unknownResult.match({ ok: () => '', err: (e) => e.message })).toContain(
+      'nonExistentAction',
+    );
 
     vi.mocked(actions.fit).mockImplementationOnce(() => {
       throw new Error('Fit failed');
     });
     const failedResult = controller.executeAction('fit');
     expect(failedResult.ok).toBe(false);
-    expect(errorSpy).toHaveBeenCalledWith(
-      "Error executing keybinding action 'fit':",
-      expect.any(Error),
-    );
+    expect(failedResult.match({ ok: () => '', err: (e) => e.message })).toBe('Fit failed');
 
     warnSpy.mockRestore();
     errorSpy.mockRestore();

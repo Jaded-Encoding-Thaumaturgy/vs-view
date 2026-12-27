@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QComboBox
+from PySide6.QtWidgets import QComboBox, QFormLayout, QLabel
 from pytestqt.qtbot import QtBot
 
 from vsview.app.plugins.manager import PluginManager
 from vsview.app.settings.dialog import SettingsDialog
 from vsview.app.settings.metadata import Dropdown
+from vsview.assets.themes import ThemeRegistry
 
 pytestmark = [pytest.mark.unit]
 
@@ -77,43 +78,56 @@ def test_dropdown_selection_retention_and_invalidation(qtbot: QtBot) -> None:
     assert dd.get_value(combo) == "apple"
 
 
+def _find_combo_by_label(dialog: SettingsDialog, label_text: str) -> QComboBox:
+    for form in dialog.global_tab.findChildren(QFormLayout):
+        for row in range(form.rowCount()):
+            label_item = form.itemAt(row, QFormLayout.ItemRole.LabelRole)
+            field_item = form.itemAt(row, QFormLayout.ItemRole.FieldRole)
+            if (
+                label_item is not None
+                and field_item is not None
+                and isinstance(label := label_item.widget(), QLabel)
+                and label.text() == f"{label_text}:"
+                and isinstance(field := field_item.widget(), QComboBox)
+            ):
+                return field
+    raise AssertionError(f"ComboBox for label {label_text!r} not found")
+
+
 @pytest.mark.qt
 def test_settings_dialog_cascading_dropdowns(init_plugin_manager: PluginManager, qtbot: QtBot) -> None:
     dialog = SettingsDialog(None)
     qtbot.addWidget(dialog)
 
-    theme_combo = dialog._global_widgets.get("appearance.theme")
-    palette_combo = dialog._global_widgets.get("appearance.palette_theme")
-    provider_combo = dialog._global_widgets.get("appearance.icon_provider")
-    weight_combo = dialog._global_widgets.get("appearance.icon_weight")
+    theme_combo = _find_combo_by_label(dialog, "Color Scheme")
+    palette_combo = _find_combo_by_label(dialog, "Palette Theme")
+    provider_combo = _find_combo_by_label(dialog, "Icon Provider")
+    weight_combo = _find_combo_by_label(dialog, "Icon Weight")
 
-    assert isinstance(theme_combo, QComboBox)
-    assert isinstance(palette_combo, QComboBox)
-    assert isinstance(provider_combo, QComboBox)
-    assert isinstance(weight_combo, QComboBox)
+    dark_themes = [None, *(theme.id for theme in ThemeRegistry.get_for_scheme(Qt.ColorScheme.Dark))]
+    light_themes = [None, *(theme.id for theme in ThemeRegistry.get_for_scheme(Qt.ColorScheme.Light))]
+    assert len(light_themes) > 1
+    assert [palette_combo.itemData(i) for i in range(palette_combo.count())] == dark_themes
 
-    # Verify initial population
-    assert palette_combo.count() > 0
-    assert weight_combo.count() > 0
-
-    # Test Icon Provider cascading change
-    # Set to Lucide (which only has 1 weight: regular)
+    # Set Icon Provider to Lucide (only has 1 weight: regular)
     lucide_idx = provider_combo.findData("lucide")
     assert lucide_idx >= 0
     provider_combo.setCurrentIndex(lucide_idx)
 
-    assert weight_combo.count() == 1
-    assert weight_combo.itemData(0) == "regular"
+    assert [weight_combo.itemData(i) for i in range(weight_combo.count())] == ["regular"]
 
-    # Set to Phosphor (which has multiple weights: regular, bold, etc.)
+    # Set Icon Provider to Phosphor (multiple weights including bold)
     phosphor_idx = provider_combo.findData("phosphor")
     assert phosphor_idx >= 0
     provider_combo.setCurrentIndex(phosphor_idx)
 
-    assert weight_combo.count() > 1
-    assert any(weight_combo.itemData(i) == "bold" for i in range(weight_combo.count()))
+    phosphor_weights = [weight_combo.itemData(i) for i in range(weight_combo.count())]
+    assert len(phosphor_weights) > 1
+    assert "bold" in phosphor_weights
 
-    # Test Theme cascading change: switch to Light
+    # Switch Color Scheme to Light and verify Palette Theme updates to Light themes
     light_idx = theme_combo.findData(Qt.ColorScheme.Light)
     assert light_idx >= 0
     theme_combo.setCurrentIndex(light_idx)
+
+    assert [palette_combo.itemData(i) for i in range(palette_combo.count())] == light_themes

@@ -20,12 +20,16 @@ BASE_W, BASE_H = 100, 80
 RENDER_SCALE = 2
 
 
-def _make_view(qtbot: QtBot, base_size: tuple[int, int] = (BASE_W, BASE_H)) -> GraphicsView:
+def _make_view(
+    qtbot: QtBot,
+    base_size: tuple[int, int] = (BASE_W, BASE_H),
+    base_color: QColor | Qt.GlobalColor = Qt.GlobalColor.white,
+) -> GraphicsView:
     view = GraphicsView()
     qtbot.addWidget(view)
     view.resize(400, 300)
     pixmap = QPixmap(*base_size)
-    pixmap.fill(Qt.GlobalColor.white)
+    pixmap.fill(base_color)
     view.set_pixmap(pixmap)
     return view
 
@@ -47,7 +51,7 @@ def _pixel(image: QImage, x: int, y: int) -> QColor:
     return image.pixelColor(x * RENDER_SCALE + 1, y * RENDER_SCALE + 1)
 
 
-def _solid_pixmap(width: int, height: int, color: Qt.GlobalColor) -> QPixmap:
+def _solid_pixmap(width: int, height: int, color: QColor | Qt.GlobalColor) -> QPixmap:
     pixmap = QPixmap(width, height)
     pixmap.fill(color)
     return pixmap
@@ -266,33 +270,23 @@ def test_overlay_layer_follows_the_base_sar_transform(qtbot: QtBot) -> None:
 @pytest.mark.parametrize(
     ("blend_mode", "expected"),
     [
-        (QPainter.CompositionMode.CompositionMode_SourceOver, (255, 0, 0)),
-        (QPainter.CompositionMode.CompositionMode_Difference, (0, 255, 255)),
-        (QPainter.CompositionMode.CompositionMode_Plus, (255, 255, 255)),
-        (QPainter.CompositionMode.CompositionMode_Multiply, (255, 0, 0)),
-        (QPainter.CompositionMode.CompositionMode_Screen, (255, 255, 255)),
+        (QPainter.CompositionMode.CompositionMode_SourceOver, (153, 51, 102)),
+        (QPainter.CompositionMode.CompositionMode_Difference, (51, 102, 102)),
+        (QPainter.CompositionMode.CompositionMode_Plus, (255, 204, 255)),
+        (QPainter.CompositionMode.CompositionMode_Multiply, (61, 31, 82)),
+        (QPainter.CompositionMode.CompositionMode_Screen, (194, 173, 224)),
     ],
 )
 def test_overlay_layer_blend_mode_renders_against_the_base(
     qtbot: QtBot, blend_mode: QPainter.CompositionMode, expected: tuple[int, int, int]
 ) -> None:
-    view = _make_view(qtbot)  # white base
-    overlay = _solid_pixmap(100, 80, Qt.GlobalColor.red)
+    view = _make_view(qtbot, base_color=QColor(102, 153, 204))
+    overlay = _solid_pixmap(100, 80, QColor(153, 51, 102))
 
     view.set_overlay_layer("g", "l0", overlay, QRect(0, 0, 100, 80), 1.0, blend_mode=blend_mode)
 
     image = _render_scene(view)
     assert_color_approx(_pixel(image, 50, 40), expected)
-
-
-def test_overlay_layer_blend_mode_defaults_to_source_over(qtbot: QtBot) -> None:
-    view = _make_view(qtbot)
-    overlay = _solid_pixmap(100, 80, Qt.GlobalColor.red)
-
-    view.set_overlay_layer("g", "l0", overlay, QRect(0, 0, 100, 80), 1.0)
-
-    image = _render_scene(view)
-    assert_color_approx(_pixel(image, 50, 40), (255, 0, 0))
 
 
 def test_overlay_layer_blend_mode_updates_when_the_layer_is_replaced(qtbot: QtBot) -> None:

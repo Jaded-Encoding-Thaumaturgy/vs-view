@@ -103,9 +103,8 @@ def test_packrgb_accepts_alpha_of_the_same_size(
     main, alpha = _clips(main_format, alpha_format, MAIN_SIZE)
 
     with main.get_frame(0) as main_frame, alpha.get_frame(0) as alpha_frame:
-        packed = helpers.packrgb(main_frame, alpha_frame, "rust")
+        helpers.packrgb(main_frame, alpha_frame, "rust")
 
-    assert isinstance(packed, vs.VideoFrame)
     assert len(native_calls) == 1
     assert isinstance(native_calls[0][3], int)
     assert native_calls[0][4:6] == MAIN_SIZE
