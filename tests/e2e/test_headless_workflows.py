@@ -158,7 +158,9 @@ def test_e2e_complete_user_journey(
     # Export scene via QPFileSerializer
     export_file = tmp_path / "scenes_export.qp"
     scene = scening_plugin.scenes_view.selectionModel().selectedRows()[0].data(scening_plugin.scenes_model.SceneRowRole)
-    scening_plugin.serialize_exported_scene(scene, str(export_file), QPFileSerializer())
+    scening_plugin.serialize_exported_scene(
+        scene, str(export_file), QPFileSerializer(), ws.plugin_controller.current_voutput
+    )
     qtbot.waitUntil(export_file.is_file, timeout=3000)
 
     assert export_file.is_file()

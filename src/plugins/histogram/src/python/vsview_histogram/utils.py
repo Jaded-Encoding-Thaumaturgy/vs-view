@@ -10,7 +10,7 @@ from PySide6.QtCore import Slot
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QWidget
 
-from vsview.api import PluginAPI, run_in_background
+from vsview.api import PluginAPI
 
 logger = getLogger(__name__)
 
@@ -81,17 +81,18 @@ class CustomContextMenu(QMenu):
         file_path, _ = QFileDialog.getSaveFileName(
             self.parentWidget(), "Save Image", "", "PNG Files (*.png);;All Files (*)"
         )
-        if file_path:
-            logger.debug("Saving image to %s", file_path)
-            self._save_image(self._image_provider().toImage(), file_path)
+        if not file_path:
+            return
 
-    @run_in_background(name="SavePlotImage")
-    def _save_image(self, image: QImage, file_path: str, fmt: str = "PNG") -> None:
-        try:
-            if not image.convertToFormat(QImage.Format.Format_RGB32).save(file_path, fmt):  # type: ignore[pyrefly:no-matching-overload,ty:no-matching-overload]
-                raise OSError(f"Failed to save image to {file_path!r}")
-        except Exception as e:  # ruff: ignore[catch-exception-or-base-exception]
-            self.api.notify(f"Error saving image to {file_path}: {e}", "error", title="Save Image", exc_info=True)
-        else:
-            logger.info("Saved image to %r", file_path)
-            self.api.statusMessage.emit("Saved image")
+        def save(image: QImage) -> None:
+            try:
+                if not image.convertToFormat(QImage.Format.Format_RGB32).save(file_path, "PNG"):  # type: ignore[pyrefly:no-matching-overload,ty:no-matching-overload]
+                    raise OSError(f"Failed to save image to {file_path!r}")
+            except Exception as e:  # ruff: ignore[catch-exception-or-base-exception]
+                self.api.notify(f"Error saving image to {file_path}: {e}", "error", title="Save Image", exc_info=True)
+            else:
+                logger.info("Saved image to %r", file_path)
+                self.api.statusMessage.emit("Saved image")
+
+        logger.debug("Saving image to %s", file_path)
+        self.api.ui_scope.to_thread_named("SavePlotImage", save, self._image_provider().toImage())

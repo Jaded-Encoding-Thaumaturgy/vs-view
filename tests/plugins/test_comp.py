@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Callable
 from pathlib import Path
@@ -115,7 +116,8 @@ def ignore_progress(**kwargs: Any) -> None:
     return None
 
 
-def test_upload_fails_when_an_image_is_rate_limited_on_every_attempt(
+@pytest.mark.asyncio
+async def test_upload_fails_when_an_image_is_rate_limited_on_every_attempt(
     comp_plugin: CompPlugin, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     requests = FakeAsyncSession.install(monkeypatch, slowpics_route(429))
@@ -123,19 +125,24 @@ def test_upload_fails_when_an_image_is_rate_limited_on_every_attempt(
     fut = comp_plugin.slowpics_worker.upload(src=one_image_source(tmp_path), cookies={}, progress_cb=ignore_progress)
 
     with pytest.RaisesGroup(UploadError, match=r"^unhandled errors in a TaskGroup$") as info:
-        fut.result(timeout=10)
+        async with asyncio.timeout(10):
+            await fut
+
     assert info.group_contains(UploadError, match=r"^Image 05\.png was rate limited on every attempt$")
     assert requests.count(("POST", "/upload/image/img-0")) == 5
 
 
-def test_upload_succeeds_when_the_image_is_accepted(
+@pytest.mark.asyncio
+async def test_upload_succeeds_when_the_image_is_accepted(
     comp_plugin: CompPlugin, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     requests = FakeAsyncSession.install(monkeypatch, slowpics_route(200))
 
     fut = comp_plugin.slowpics_worker.upload(src=one_image_source(tmp_path), cookies={}, progress_cb=ignore_progress)
 
-    assert fut.result(timeout=10) == "https://slow.pics/c/KEY"
+    async with asyncio.timeout(10):
+        assert await fut == "https://slow.pics/c/KEY"
+
     assert requests.count(("POST", "/upload/image/img-0")) == 1
 
 
@@ -177,21 +184,27 @@ def tmdb_route(numeric_status: int) -> Route:
     return route
 
 
-def test_tmdb_numeric_query_skips_not_found_lookups(comp_plugin: CompPlugin, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.asyncio
+async def test_tmdb_numeric_query_skips_not_found_lookups(
+    comp_plugin: CompPlugin, monkeypatch: pytest.MonkeyPatch
+) -> None:
     FakeAsyncSession.install(monkeypatch, tmdb_route(200))
 
-    titles = comp_plugin.tmdb_worker.search("1917").result(timeout=10)
+    async with asyncio.timeout(10):
+        titles = await comp_plugin.tmdb_worker("1917")
 
     assert [(t.media_type, t.id, t.name) for t in titles] == [("movie", "530915", "1917")]
 
 
+@pytest.mark.asyncio
 @pytest.mark.parametrize("query", ["\u00b2", "\u216b"])
-def test_tmdb_search_sends_only_decimal_queries_as_ids(
+async def test_tmdb_search_sends_only_decimal_queries_as_ids(
     comp_plugin: CompPlugin, monkeypatch: pytest.MonkeyPatch, query: str
 ) -> None:
     requests = FakeAsyncSession.install(monkeypatch, tmdb_route(200))
 
-    comp_plugin.tmdb_worker.search(query).result(timeout=10)
+    async with asyncio.timeout(10):
+        await comp_plugin.tmdb_worker(query)
 
     assert sorted(url for _, url in requests) == ["/genre/movie/list", "/genre/tv/list", "/search/movie", "/search/tv"]
 

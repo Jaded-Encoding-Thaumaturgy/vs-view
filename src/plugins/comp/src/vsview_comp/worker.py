@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import inspect
 import math
 import random
 import re
@@ -26,18 +27,10 @@ from pathvalidate import sanitize_filepath
 from PySide6.QtCore import QObject, QThreadPool
 from PySide6.QtGui import QImage
 from vapoursynth import GRAY8, VideoNode
+from vsengine import keep_environment
 from vstools import clip_data_gather, core, depth, get_prop, remap_frames, vs
 
-from vsview.api import (
-    NotificationSeverity,
-    Packer,
-    PluginAPI,
-    PluginSecrets,
-    PluginSettings,
-    TaskLane,
-    Time,
-    run_in_background,
-)
+from vsview.api import NotificationSeverity, Packer, PluginAPI, PluginSecrets, PluginSettings, TaskLane, Time
 
 from ._metadata import COOKIE_KEY, LOGIN_CONTEXT, PLUGIN_DISPLAY, PLUGIN_ID
 from .models import (
@@ -101,8 +94,7 @@ class ExtractFramesWorker(QObject):
     def is_cancelled(self) -> bool:
         return self._cancel_event.is_set()
 
-    @run_in_background(name="ExtractFrames", lane=TaskLane.WAITER)
-    def run(self) -> list[ExtractedOutput]:
+    def __call__(self) -> list[ExtractedOutput]:
         with self.api.vs_context(), self.api.blocker():
             return self._extract()
 
@@ -119,51 +111,50 @@ class ExtractFramesWorker(QObject):
         path = self.cfg.storage / datetime.now(tz=UTC).astimezone().strftime("%Y-%m-%d %H-%M-%S")
         workers = list[Future[None]]()
         extracted = list[ExtractedOutput]()
+        scope = self.api.env_scope
+        is_fpng_available = hasattr(core, "fpng")
 
-        with self.api.vs_context():
-            is_fpng_available = hasattr(core, "fpng")
+        for output in self.cfg.voutputs:
+            if self.is_cancelled:
+                raise CancelledError("Extract frames cancelled")
+            images_path = path / f"({output.vs_index}) ({output.vs_name})"
+            images_path = sanitize_filepath(images_path, replacement_text="_")
+            images_path.mkdir(parents=True, exist_ok=True)
 
-            for output in self.cfg.voutputs:
-                if self.is_cancelled:
-                    raise CancelledError("Extract frames cancelled")
-                images_path = path / f"({output.vs_index}) ({output.vs_name})"
-                images_path = sanitize_filepath(images_path, replacement_text="_")
-                images_path.mkdir(parents=True, exist_ok=True)
-
-                clip = self.packer.to_rgb_planar(output.vs_output.clip)
-                alpha = depth(a, 8, dither_type=self.cfg.dither_type) if (a := output.vs_output.alpha) else None
-                frames = [output.time_to_frame(t) for t in self.cfg.frames_data]
-                name_pattern = f"%0{ndigits(max(frames))}d.png"
-                clip_image_path = images_path / name_pattern
-                pict_types = dict[int, str]()
-                extracted.append(
-                    ExtractedOutput(
-                        output.vs_index,
-                        images_path,
-                        {n: images_path / (name_pattern % n) for n in frames},
-                        pict_types,
-                    )
+            clip = self.packer.to_rgb_planar(output.vs_output.clip)
+            alpha = depth(a, 8, dither_type=self.cfg.dither_type) if (a := output.vs_output.alpha) else None
+            frames = [output.time_to_frame(t) for t in self.cfg.frames_data]
+            name_pattern = f"%0{ndigits(max(frames))}d.png"
+            clip_image_path = images_path / name_pattern
+            pict_types = dict[int, str]()
+            extracted.append(
+                ExtractedOutput(
+                    output.vs_index,
+                    images_path,
+                    {n: images_path / (name_pattern % n) for n in frames},
+                    pict_types,
                 )
+            )
 
-                if is_fpng_available:
-                    f = self._fpng_extract(clip, alpha, clip_image_path, frames, pict_types)
-                else:
-                    f = self._qt_extract(clip, alpha, clip_image_path, frames, pict_types)
+            args = clip, alpha, clip_image_path, frames, pict_types
+            if is_fpng_available:
+                f = scope.to_thread_named("ExtractFPNG", keep_environment(self._fpng_extract), *args)
+            else:
+                f = scope.to_thread_in_lane(TaskLane.WAITER, "ExtractQt", keep_environment(self._qt_extract), *args)
 
-                workers.append(f)
+            workers.append(f)
 
-            # Wait for workers to finish extracting
-            while not all(w.done() for w in workers):
-                if self.is_cancelled:
-                    raise CancelledError("Extract frames cancelled")
-                wait(workers, timeout=0.1)
+        # Wait for workers to finish extracting
+        while not all(w.done() for w in workers):
+            if self.is_cancelled:
+                raise CancelledError("Extract frames cancelled")
+            wait(workers, timeout=0.1)
 
-            for w in workers:
-                w.result()
+        for w in workers:
+            w.result()
 
         return extracted
 
-    @run_in_background(name="ExtractFPNG")
     def _fpng_extract(
         self,
         clip: VideoNode,
@@ -172,17 +163,15 @@ class ExtractFramesWorker(QObject):
         frames: Sequence[int],
         pict_types: dict[int, str],
     ) -> None:
-        with self.api.vs_context():
-            clip = clip.fpng.Write(filename=str(path), compression=1, alpha=alpha)
-            remapped = remap_frames(clip, frames)
+        out = clip.fpng.Write(filename=str(path), compression=1, alpha=alpha)
+        remapped = remap_frames(out, frames)
 
-            for n, vs_frame in zip(frames, remapped.frames(close=True)):
-                if self.is_cancelled:
-                    raise CancelledError("Extract frames cancelled")
-                pict_types[n] = get_prop(vs_frame, "_PictType", str, default="?", func=self._fpng_extract)
-                self.progress_cb(increment=1)
+        for n, vs_frame in zip(frames, remapped.frames(close=True)):
+            if self.is_cancelled:
+                raise CancelledError("Extract frames cancelled")
+            pict_types[n] = get_prop(vs_frame, "_PictType", str, default="?", func=self._fpng_extract)
+            self.progress_cb(increment=1)
 
-    @run_in_background(name="ExtractQt", lane=TaskLane.WAITER)
     def _qt_extract(
         self,
         clip: VideoNode,
@@ -191,32 +180,33 @@ class ExtractFramesWorker(QObject):
         frames: Sequence[int],
         pict_types: dict[int, str],
     ) -> None:
-        with self.api.vs_context():
-            clip = self.packer.to_rgb_packed(clip, alpha)
-            remapped = remap_frames(clip, frames)
+        def save(qimage: QImage, path: Path) -> None:
+            if self.is_cancelled:
+                return
+            if not qimage.save(str(path), "PNG", 75):  # type: ignore[pyrefly:no-matching-overload,ty:no-matching-overload]
+                raise OSError(f"Could not write the image {path}")
+            self.progress_cb(increment=1)
 
-            sema = threading.Semaphore(QThreadPool.globalInstance().maxThreadCount() // 2)
-            workers = list[Future[None]]()
+        packed = self.packer.to_rgb_packed(clip, alpha)
+        remapped = remap_frames(packed, frames)
 
-            for n, vs_frame in zip(frames, remapped.frames(close=True)):
-                if self.is_cancelled:
-                    break
-                pict_types[n] = get_prop(vs_frame, "_PictType", str, default="?", func=self._qt_extract)
-                qimage = self.packer.frame_to_qimage(vs_frame)
-                sema.acquire()
-                f = self._qt_save(qimage, path.with_stem(path.stem % n))
-                f.add_done_callback(lambda _: sema.release())
-                workers.append(f)
+        sema = threading.Semaphore(max(1, QThreadPool.globalInstance().maxThreadCount() // 2))
+        workers = list[Future[None]]()
 
-            wait(workers)
+        for n, vs_frame in zip(frames, remapped.frames(close=True)):
+            if self.is_cancelled:
+                break
+            pict_types[n] = get_prop(vs_frame, "_PictType", str, default="?", func=self._qt_extract)
+            sema.acquire()
+            qimage = self.packer.frame_to_qimage(vs_frame)
+            f = self.api.env_scope.to_thread_named("QtSave", save, qimage, path.with_stem(path.stem % n))
+            f.add_done_callback(lambda _: sema.release())
+            workers.append(f)
 
-    @run_in_background(name="QtSave")
-    def _qt_save(self, qimage: QImage, path: Path) -> None:
-        if self.is_cancelled:
-            return
-        if not qimage.save(str(path), "PNG", 75):  # type: ignore[pyrefly:no-matching-overload,ty:no-matching-overload]
-            raise OSError(f"Could not write the image {path}")
-        self.progress_cb(increment=1)
+        wait(workers)
+
+        for f in workers:
+            f.result()
 
 
 class _SourceInfo(NamedTuple):
@@ -242,8 +232,7 @@ class SelectFrameWorker(QObject):
     def is_cancelled(self) -> bool:
         return self._cancel_event.is_set()
 
-    @run_in_background(name="SelectFrames")
-    def run(self) -> list[SelectedFrame]:
+    def __call__(self) -> list[SelectedFrame]:
         with self.api.blocker(), self.api.vs_context():
             return self.get()
 
@@ -502,8 +491,8 @@ class TMDBWorker(QObject):
     def api_key(self) -> str:
         return self.API_KEY_PATH.read_text().strip()
 
-    @run_in_background(name="TMDBSearch")
-    async def search(self, query: str) -> list[TMDBTitle]:
+    @inspect.markcoroutinefunction
+    async def __call__(self, query: str) -> list[TMDBTitle]:
         titles = list[TMDBTitle]()
 
         async with (
@@ -618,7 +607,6 @@ class SlowPicsWorker(QObject):
             with suppress(Exception):
                 self._upload_loop.call_soon_threadsafe(self._upload_task.cancel)
 
-    @run_in_background(name="SlowPicsTags")
     def get_tags(self) -> list[Tag]:
         with (
             LogNiquestsErrors("Slowpics Tags"),
@@ -627,7 +615,6 @@ class SlowPicsWorker(QObject):
             tags = client.get("/api/tags").raise_for_status().json()
             return [Tag(tag["value"], tag["label"].strip()) for tag in tags]
 
-    @run_in_background(name="SlowPicsLogin")
     async def get_cookies(self) -> dict[str, str]:
         if cookies := self.secrets.get_json(COOKIE_KEY, COOKIE_KEY):
             return cookies
@@ -666,8 +653,7 @@ class SlowPicsWorker(QObject):
 
             return self._cookies_jar(client.cookies) if await self._login(client) else {}
 
-    @run_in_background(name="SlowPicsUpload")
-    async def upload(self, *, src: SlowPicsSources, cookies: dict[str, str], progress_cb: ProgressCallback) -> str:
+    async def upload(self, src: SlowPicsSources, cookies: dict[str, str], progress_cb: ProgressCallback) -> str:
         if (remaining := self.get_remaining_cooldown()) > 0:
             logger.warning("Upload on cooldown. Please wait %ds before retrying.", math.ceil(remaining))
             raise asyncio.CancelledError(f"Upload on cooldown ({math.ceil(remaining)}s remaining).")

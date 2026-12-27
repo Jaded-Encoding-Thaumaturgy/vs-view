@@ -50,14 +50,15 @@ from vsview.api import (
     Login,
     NotificationSeverity,
     PluginAPI,
+    QtFuture,
     SegmentedControl,
     Spin,
+    TaskLane,
     Time,
     TimeEdit,
     VideoOutputProxy,
     WidgetPluginBase,
     format_whats_this,
-    run_in_background,
     run_in_loop,
 )
 
@@ -1141,10 +1142,10 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
         worker = SelectFrameWorker(self.api, cfg, self.progress_bar.update_progress, self)
         self._select_frames_worker = worker
         self._pending_select_frames = (
-            worker.run()
-            .add_loop_callback(on_done)
-            .then(on_success, on_error, on_loop=True)
-            .add_loop_callback(lambda _: self._update_buttons_state())
+            self.api.env_scope.to_thread_named("SelectFrames", worker)
+            .add_loop_callback(on_done, owner=self)
+            .then(on_success, on_error, on_loop=True, owner=(self, self.frames_list))
+            .add_loop_callback(lambda _: self._update_buttons_state(), owner=self)
         )
         self._update_buttons_state()
 
@@ -1184,10 +1185,10 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
             worker = ExtractFramesWorker(self.api, self._extract_frames_config, self.progress_bar.update_progress, self)
             self._extract_frames_worker = worker
             self._pending_extract_frames = (
-                worker.run()
-                .add_loop_callback(on_done)
-                .then(on_success, on_error, on_loop=True)
-                .add_loop_callback(lambda _: self._update_buttons_state())
+                self.api.env_scope.to_thread_in_lane(TaskLane.WAITER, "ExtractFrames", worker)
+                .add_loop_callback(on_done, owner=self)
+                .then(on_success, on_error, on_loop=True, owner=(self, self.frames_list))
+                .add_loop_callback(lambda _: self._update_buttons_state(), owner=self)
             )
             self._update_buttons_state()
 
@@ -1246,9 +1247,9 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
 
         QApplication.setOverrideCursor(Qt.CursorShape.BusyCursor)
         (
-            self.tmdb_worker.search(query)
+            self.api.ui_scope.to_thread_named("TMDBSearch", self.tmdb_worker, query)
             .add_loop_callback(lambda _: QApplication.restoreOverrideCursor())
-            .then(on_success, on_error, on_loop=True)
+            .then(on_success, on_error, on_loop=True, owner=(self, self.tmdb_popup))
         )
 
     @Slot(QListWidgetItem)
@@ -1294,9 +1295,9 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
 
         QApplication.setOverrideCursor(Qt.CursorShape.BusyCursor)
         self._pending_tags = (
-            self.slowpics_worker.get_tags()
+            self.api.ui_scope.to_thread_named("SlowPicsTags", self.slowpics_worker.get_tags)
             .add_loop_callback(on_done)
-            .then(on_success, on_error, on_loop=True)
+            .then(on_success, on_error, on_loop=True, owner=(self, self.tags_popup))
             .add_loop_callback(lambda _: QApplication.restoreOverrideCursor())
         )
 
@@ -1343,18 +1344,18 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
         else:
             after_extract()
 
-    @run_in_background(name="PrepareAndUpload")
     def _prepare_and_upload(
         self,
         data: list[tuple[Time, FrameSourceProvider]],
         voutputs: dict[int, VideoOutputProxy],
         labels: dict[int, str],
-    ) -> None:
-        try:
-            self._start_upload(data, voutputs, labels)
-        except Exception:
-            logger.exception("Error while preparing the upload")
+    ) -> QtFuture[None]:
+        def on_error(e: BaseException) -> None:
+            logger.error("Error while preparing the upload", exc_info=e)
             self._on_upload_error()
+
+        fut = self.api.ui_scope.to_thread_named("PrepareAndUpload", self._start_upload, data, voutputs, labels)
+        return fut.catch(on_error, on_loop=True, owner=self)
 
     def _start_upload(
         self,
@@ -1444,16 +1445,15 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
                 self.progress_stack.hide()
                 self._pending_upload = None
 
-            def on_upload_success(url: str) -> None:
+            def on_upload_success(escaped_url: str) -> None:
                 self.api.notify(
-                    f"Upload complete: {url}",
+                    f"Upload complete: {escaped_url}",
                     NotificationSeverity.SUCCESS,
                     self.display_name,
                     f"{self.identifier}.upload",
                     log=True,
                 )
-                self._reported_url = url
-                escaped_url = html.escape(url)
+                self._reported_url = escaped_url
                 self.url_label.setText(f'<a href="{escaped_url}">{escaped_url}</a>')
                 self.set_url_on_top()
                 if self.settings.global_.auto_copy_slowpics_url:
@@ -1479,14 +1479,17 @@ class CompPlugin(WidgetPluginBase[GlobalSettings, None], IconReloadMixin):
                     )
                 self._update_buttons_state()
 
+            cb = self.progress_bar.update_progress
             self._pending_upload = (
-                self.slowpics_worker.upload(src=src, cookies=cookies, progress_cb=self.progress_bar.update_progress)
+                self.api.ui_scope.to_thread_named("SlowPicsUpload", self.slowpics_worker.upload, src, cookies, cb)
                 .add_loop_callback(on_done, owner=self)
+                .map(html.escape)
                 .then(on_upload_success, on_upload_error, on_loop=True, owner=self)
             )
 
         # Get the cookies and then upload
-        self.slowpics_worker.get_cookies().then(on_cookies_success, self._on_upload_error, on_loop=True, owner=self)
+        fut = self.api.ui_scope.to_thread_named("SlowPicsLogin", self.slowpics_worker.get_cookies)
+        fut.then(on_cookies_success, self._on_upload_error, on_loop=True, owner=self)
 
     @run_in_loop(return_future=False)
     def _on_upload_error(self, message: SupportsString | None = None) -> None:

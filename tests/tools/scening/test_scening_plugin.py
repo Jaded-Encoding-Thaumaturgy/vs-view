@@ -470,8 +470,8 @@ def test_parse_imported_files_sorts_files_into_scenes_failures_and_empty_files(
     empty.write_text("", encoding="utf-8")
 
     scenes, failed, without_ranges = plugin.parse_imported_files(
-        [str(good), str(empty), str(missing)], QPFileParser()
-    ).result(timeout=5)
+        [str(good), str(empty), str(missing)], QPFileParser(), plugin_controller.current_voutput, 0
+    )
 
     assert [(s.name, [r.to_tuple() for r in s.ranges]) for s in scenes] == [("good", [(10, 10), (20, 20)])]
     assert failed == [str(missing)]
@@ -486,7 +486,9 @@ def test_parse_imported_frame_lists_convert_exclusive_ends(
     frames = tmp_path / "frames.txt"
     frames.write_text("[(10, 21)]", encoding="utf-8")
 
-    scenes, _, _ = plugin.parse_imported_files([str(frames)], PythonListFramesParser(), end_offset).result(timeout=5)
+    scenes, _, _ = plugin.parse_imported_files(
+        [str(frames)], PythonListFramesParser(), plugin_controller.current_voutput, end_offset
+    )
 
     assert [r.to_tuple() for r in scenes[0].ranges] == [expected]
 
@@ -531,9 +533,7 @@ def test_serialize_exported_scene_writes_the_selected_scene(
     target = tmp_path / "export.txt"
 
     scene = plugin.scenes_view.selectionModel().selectedRows()[0].data(plugin.scenes_model.SceneRowRole)
-    fut = plugin.serialize_exported_scene(scene, str(target), serializer, end_offset)
-    qtbot.waitUntil(fut.done, timeout=5000)
-    fut.result()
+    plugin.serialize_exported_scene(scene, str(target), serializer, plugin_controller.current_voutput, end_offset)
 
     assert target.read_text(encoding="utf-8") == expected
 

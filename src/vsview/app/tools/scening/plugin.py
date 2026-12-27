@@ -50,7 +50,6 @@ from vsview.api import (
     WidgetPluginBase,
     assert_main_thread,
     format_whats_this,
-    run_in_background,
     to_thread_in_lane,
 )
 
@@ -607,17 +606,22 @@ class SceningPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         def on_error(exc: BaseException) -> None:
             self.api.notify(f"Importing {', '.join(files)} failed: {exc}", NotificationSeverity.ERROR)
 
-        self.parse_imported_files(
+        self.api.env_scope.to_thread_named(
+            "ParseImportedFiles",
+            self.parse_imported_files,
             files,
             filters[selected_filter],
+            self.api.current_voutput,
             self.ranges_model.end_offset,
         ).then(on_success, on_error, on_loop=True, owner=self)
 
-    @run_in_background(name="ParseImportedFiles")
     def parse_imported_files(
-        self, files: list[str], parser: Parser, end_offset: int = 0
+        self,
+        files: list[str],
+        parser: Parser,
+        v: VideoOutputProxy,
+        end_offset: int,
     ) -> tuple[list[SceneRow], list[str], list[str]]:
-        v = self.api.current_voutput
         src_fps = v.vs_output.clip.fps
 
         scenes = list[SceneRow]()
@@ -670,15 +674,27 @@ class SceningPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
             logger.info("Export aborted")
             return
 
-        scene: SceneRow = self.scenes_view.selectionModel().selectedRows()[0].data(self.scenes_model.SceneRowRole)
-        self.serialize_exported_scene(scene, file, filters[selected_filter], self.ranges_model.end_offset).then(
+        self.api.ui_scope.to_thread_named(
+            "SerializeExportedScene",
+            self.serialize_exported_scene,
+            self.scenes_view.selectionModel().selectedRows()[0].data(self.scenes_model.SceneRowRole),
+            file,
+            filters[selected_filter],
+            self.api.current_voutput,
+            self.ranges_model.end_offset,
+        ).then(
             lambda _: self.api.notify(f"Exporting {file} completed", NotificationSeverity.SUCCESS),
             lambda exc: self.api.notify(f"Exporting {file} failed: {exc}", NotificationSeverity.ERROR),
         )
 
-    @run_in_background(name="SerializeExportedScene")
-    def serialize_exported_scene(self, scene: SceneRow, file: str, serializer: Serializer, end_offset: int = 0) -> None:
-        v = self.api.current_voutput
+    def serialize_exported_scene(
+        self,
+        scene: SceneRow,
+        file: str,
+        serializer: Serializer,
+        v: VideoOutputProxy,
+        end_offset: int = 0,
+    ) -> None:
         ranges = (UnifiedRange(r, v.frame_to_time, v.time_to_frame) for r in scene.ranges)
 
         if end_offset and isinstance(serializer, PythonListFramesSerializer):
