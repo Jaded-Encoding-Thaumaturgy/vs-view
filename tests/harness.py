@@ -13,7 +13,7 @@ from unittest.mock import MagicMock
 from weakref import WeakSet
 
 from jetpytools import clamp, complex_hash
-from PySide6.QtCore import QObject, QPoint, QPointF, QRect, Qt, Signal
+from PySide6.QtCore import QObject, QPoint, QPointF, QRect, Qt, Signal, Slot
 from PySide6.QtGui import QAction, QColor, QCursor, QImage, QPixmap, QShortcut
 from PySide6.QtWidgets import QWidget
 from pytestqt.qtbot import QtBot
@@ -25,7 +25,7 @@ from vsview.app.outputs.audio import AudioOutput
 from vsview.app.outputs.video import VideoOutput
 from vsview.app.plugins._controller import WorkspaceBlocker as WorkspaceBlockerImplementation
 from vsview.app.plugins._controller import register_controller
-from vsview.app.plugins._interface import _PluginKeyRegistry, _PluginLike, _PluginSettingsStore
+from vsview.app.plugins._interface import _PluginKeyRegistry, _PluginLike, _PluginSettingsStore, _PluginSettingsTracker
 from vsview.app.plugins.api import PluginAPI, WidgetPluginBase, WorkspaceBlocker
 from vsview.app.plugins.contracts import AudioOutputProxy, VideoOutputProxy
 from vsview.app.plugins.exceptions import NoCurrentVideoOutputError
@@ -450,6 +450,7 @@ class HarnessPluginController(QObject):
         self.playback_proxy = HarnessPlaybackProxy(self)
 
         self._settings_store = _PluginSettingsStore(lambda: self._file_path)
+        self._settings_tracker = _PluginSettingsTracker(self._settings_store)
         self.api = PluginAPI(self)
         # pyrefly: ignore[bad-argument-type]
         register_controller(self.api, self)
@@ -457,6 +458,8 @@ class HarnessPluginController(QObject):
         # Wire signals between controller and API
         self.globalSettingsChanged.connect(self.api.globalSettingsChanged)
         self.localSettingsChanged.connect(self.api.localSettingsChanged)
+        self.globalSettingsChanged.connect(self._dispatch_global_settings_changed)
+        self.localSettingsChanged.connect(self._dispatch_local_settings_changed)
         self.aboutToSaveGlobal.connect(self.api.aboutToSaveGlobal)
         self.aboutToSaveLocal.connect(self.api.aboutToSaveLocal)
         self.api.statusMessage.connect(self.statusMessage)
@@ -616,6 +619,7 @@ class HarnessPluginController(QObject):
             ShortcutManager.register_definitions(plugin_cls.shortcuts)
 
         self.managed_plugins.append(plugin)
+        self._settings_tracker.register(plugin)
         if self._current_voutput is not None:
             with self.vs_context():
                 plugin.on_current_voutput_changed(self._current_voutput, self.current_video_index)
@@ -740,6 +744,16 @@ class HarnessPluginController(QObject):
 
     def _on_local_settings_changed(self, path: str) -> None:
         self.localSettingsChanged.emit(path)
+
+    @Slot()
+    def _dispatch_global_settings_changed(self) -> None:
+        for plugin, changed in self._settings_tracker.collect_global_changes():
+            plugin.on_global_settings_changed(changed)
+
+    @Slot(str)
+    def _dispatch_local_settings_changed(self, path: str) -> None:
+        for plugin, changed in self._settings_tracker.collect_local_changes(path):
+            plugin.on_local_settings_changed(changed)
 
     def _on_about_to_save_global(self) -> None:
         self.aboutToSaveGlobal.emit()

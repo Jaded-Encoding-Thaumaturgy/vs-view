@@ -72,7 +72,6 @@ class GraphPlugin(WidgetPluginBase[GraphSettings, None]):
 
         self._load_ready = False
 
-        self._sent_options = dict[str, Any]()
         self._view_direction: Literal["TB", "LR"] | None = None
         self._pending_png_path: str | None = None
 
@@ -131,7 +130,6 @@ class GraphPlugin(WidgetPluginBase[GraphSettings, None]):
 
         self.addActions([self.fit_act, self.reset_act, self.reload_act])
 
-        self.api.globalSettingsChanged.connect(self._sync_web_options)
         self.api.globalSettingsChanged.connect(self._sync_keybindings)
         self.api.register_on_destroy(self.on_destroy)
 
@@ -301,7 +299,6 @@ class GraphPlugin(WidgetPluginBase[GraphSettings, None]):
     def _on_web_ready(self) -> None:
         self._sent_key = None
         self._last_sent_timings.clear()
-        self._sent_options.clear()
         self._view_direction = None
         self._sync_web_options()
         self._sync_keybindings()
@@ -375,34 +372,38 @@ class GraphPlugin(WidgetPluginBase[GraphSettings, None]):
         self._pending_png_path = selected
         self.view.bridge.dispatch(PyToJsCommand.REQUEST_PNG_EXPORT, {"destination": "file"})
 
-    @Slot()
-    def _sync_web_options(self) -> None:
+    @override
+    def on_global_settings_changed(self, changed: frozenset[str]) -> None:
+        self._sync_web_options(changed)
+
+    def _sync_web_options(self, changed: frozenset[str] | None = None) -> None:
         if not self.view.bridge.is_ready:
             return
 
         settings = self.settings.global_
-        options: GraphOptionsPayload = {
-            "direction": settings.direction,
-            "layout": settings.layout,
-            "rankSep": settings.rank_sep,
-            "nodeSep": settings.node_sep,
-            "heatmap": settings.heatmap_enabled,
-            "showTimings": settings.show_timings,
-            "timingUnit": settings.timing_unit,
-            "autoFitOnReload": settings.auto_fit_on_reload,
-            "wheelSensitivity": settings.wheel_zoom_speed,
+        option_fields = {
+            "direction": ("direction", settings.direction),
+            "layout": ("layout", settings.layout),
+            "rank_sep": ("rankSep", settings.rank_sep),
+            "node_sep": ("nodeSep", settings.node_sep),
+            "heatmap_enabled": ("heatmap", settings.heatmap_enabled),
+            "show_timings": ("showTimings", settings.show_timings),
+            "timing_unit": ("timingUnit", settings.timing_unit),
+            "auto_fit_on_reload": ("autoFitOnReload", settings.auto_fit_on_reload),
+            "wheel_zoom_speed": ("wheelSensitivity", settings.wheel_zoom_speed),
         }
 
-        # globalSettingsChanged fires for every global save, including other plugins' settings.
-        # Re-sending unchanged values would revert view-only toggles made from the HUD.
-        changed = {key: value for key, value in options.items() if self._sent_options.get(key, ...) != value}
-        if not changed:
+        payload = {
+            js_key: value
+            for field_name, (js_key, value) in option_fields.items()
+            if changed is None or field_name in changed
+        }
+        if not payload:
             return
 
-        self._sent_options.update(changed)
-        if "direction" in changed:
+        if "direction" in payload:
             self._view_direction = None
-        self.view.bridge.dispatch(PyToJsCommand.SET_OPTIONS, cast(GraphOptionsPayload, changed))
+        self.view.bridge.dispatch(PyToJsCommand.SET_OPTIONS, cast(GraphOptionsPayload, payload))
 
     @Slot()
     def _sync_keybindings(self) -> None:

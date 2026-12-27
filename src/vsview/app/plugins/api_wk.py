@@ -43,6 +43,7 @@ class PluginWorkspace(
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.api = self.plugin_controller.api
+        self.plugin_controller.register_settings_subscriber(self)
 
     @property
     def settings(self) -> PluginSettings[TGlobalSettings, TLocalSettings]:
@@ -61,3 +62,29 @@ class PluginWorkspace(
     def update_local_settings(self, **updates: Any) -> None:
         """Update specific local settings fields and trigger persistence."""
         get_controller(self.api).update_settings(self, "local", **updates)
+
+    def on_global_settings_changed(self, changed: frozenset[str]) -> None:
+        """
+        Called when one or more fields of this workspace's global settings change.
+
+        Only called when this workspace defines a global settings model and at least one field changed.
+
+        Execution Thread: **Main**.
+
+        Args:
+            changed: Dotted field paths that changed (e.g. `frozenset({"options.theme"})`).
+        """
+
+    def on_local_settings_changed(self, changed: frozenset[str]) -> None:
+        """
+        Called when one or more fields of this workspace's local settings change for the active script.
+
+        Only called when this workspace defines a local settings model
+        and at least one field changed for this workspace's script.
+        Changes to global fallback values fire `on_global_settings_changed` only.
+
+        Execution Thread: **Main**.
+
+        Args:
+            changed: Dotted field paths that changed (e.g. `frozenset({"step"})`).
+        """

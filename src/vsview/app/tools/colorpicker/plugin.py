@@ -141,7 +141,6 @@ class ColorPickerPlugin(WidgetPluginBase[GlobalSettings], IconReloadMixin):
         self.rgb_copy_btns = dict[str, QToolButton]()
 
         self.setup_ui()
-        self.api.globalSettingsChanged.connect(self._on_global_settings_changed)
         self.api.register_on_destroy(lambda: self.eyedropper_btn.setChecked(False))
 
     def setup_ui(self) -> None:
@@ -319,6 +318,12 @@ class ColorPickerPlugin(WidgetPluginBase[GlobalSettings], IconReloadMixin):
     def on_view_mouse_released(self, event: QMouseEvent) -> None:
         if self.tracking == TrackingState.ACTIVE and event.button() == Qt.MouseButton.LeftButton:
             self.api.current_view.viewport.set_cursor(Qt.CursorShape.CrossCursor)
+
+    @override
+    def on_global_settings_changed(self, changed: frozenset[str]) -> None:
+        self.src_norm_fmt = f"{{:.{self.settings.global_.decimals_nb}f}}"
+        if self.tracking == TrackingState.ACTIVE:
+            self.update_labels()
 
     # Plugin methods
     def setup_grid_rows(
@@ -555,12 +560,6 @@ class ColorPickerPlugin(WidgetPluginBase[GlobalSettings], IconReloadMixin):
         else:
             self.tracking = TrackingState.INACTIVE
             self.api.current_view.viewport.set_cursor(Qt.CursorShape.OpenHandCursor)
-
-    @Slot()
-    def _on_global_settings_changed(self) -> None:
-        self.src_norm_fmt = f"{{:.{self.settings.global_.decimals_nb}f}}"
-        if self.tracking == TrackingState.ACTIVE:
-            self.update_labels()
 
     def _on_copy_btn_clicked(
         self,

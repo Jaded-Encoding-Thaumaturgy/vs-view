@@ -301,8 +301,6 @@ class FrameStripPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconRelo
 
         self._rebuild_slots()
 
-        self.api.globalSettingsChanged.connect(self._on_settings_changed)
-        self.api.localSettingsChanged.connect(self._on_settings_changed)
         self.api.register_on_destroy(self._on_destroy)
 
     # Properties
@@ -340,6 +338,14 @@ class FrameStripPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconRelo
     @override
     def on_hide(self) -> None:
         self._stop_loading_timers()
+
+    @override
+    def on_global_settings_changed(self, changed: frozenset[str]) -> None:
+        self._apply_settings_change()
+
+    @override
+    def on_local_settings_changed(self, changed: frozenset[str]) -> None:
+        self._apply_settings_change()
 
     # Helpers
     def _update_layout_direction(self) -> None:
@@ -616,6 +622,13 @@ class FrameStripPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconRelo
 
         return frames
 
+    def _apply_settings_change(self) -> None:
+        if self.neighbor_count != self.neighbor_count_cached:
+            self.outputs.clear()
+            self.neighbor_count_cached = self.neighbor_count
+        self._rebuild_slots()
+        self._fetch_neighbor_frames(skip_valid=True)
+
     # Slots
     @Slot()
     def _on_loading_debounce_timeout(self) -> None:
@@ -648,14 +661,6 @@ class FrameStripPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconRelo
     @Slot(int)
     def _on_requested_seek(self, n: int) -> None:
         self.api.playback.seek(n)
-
-    @Slot()
-    def _on_settings_changed(self) -> None:
-        if self.neighbor_count != self.neighbor_count_cached:
-            self.outputs.clear()
-            self.neighbor_count_cached = self.neighbor_count
-        self._rebuild_slots()
-        self._fetch_neighbor_frames(skip_valid=True)
 
     @Slot(int)
     def _on_count_changed(self, val: int) -> None:

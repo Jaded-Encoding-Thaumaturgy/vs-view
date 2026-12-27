@@ -414,6 +414,14 @@ class MonacoEditorDock(QDockWidget, IconReloadMixin):
                 LSP_PYREFLY_CONFIG.to_payload(port, self.lsp_manager.servers[LSP_PYREFLY_CONFIG.id].url_path),
             )
 
+    def update_settings(self, changed: frozenset[str] | None = None) -> None:
+        if changed is None or any(key.startswith("pyrefly.") for key in changed):
+            self._send_pyrefly_settings()
+        if changed is None or any(key.startswith("options.") for key in changed):
+            self._send_editor_options()
+        if changed is None or "options.theme" in changed:
+            self.editor.bridge.dispatch(PyToJsCommand.SET_THEME, {"theme": self.settings.global_.options.theme})
+
     @Slot()
     def _on_editor_ready(self) -> None:
         """Initialize script and start LSP bridge when Monaco is ready."""
@@ -444,7 +452,7 @@ class MonacoEditorDock(QDockWidget, IconReloadMixin):
             )
             logger.debug("Default script loaded into Monaco editor")
 
-        self._on_settings_changed()
+        self.update_settings()
         self._generate_stubs(force=False)
         self.restart_lsp()
 
@@ -619,12 +627,6 @@ class MonacoEditorDock(QDockWidget, IconReloadMixin):
 
     def _on_console_resized(self, width: int) -> None:
         GlobalConsoleHub.set_width(self.editor.bridge, width)
-
-    @Slot()
-    def _on_settings_changed(self) -> None:
-        self._send_pyrefly_settings()
-        self._send_editor_options()
-        self.editor.bridge.dispatch(PyToJsCommand.SET_THEME, {"theme": self.settings.global_.options.theme})
 
     def _generate_stubs(self, force: bool = False) -> None:
         def generate() -> None:
@@ -825,7 +827,6 @@ class EditorWorkspace(
 
         self.api.register_shortcut(EditorShortcut.FOCUS_CODE_EDITOR.definition, self._focus_code_dock, self)
         self.api.register_shortcut(EditorShortcut.FOCUS_PREVIEW.definition, self._focus_preview_dock, self)
-        self.api.globalSettingsChanged.connect(self.code_dock._on_settings_changed)
         self.api.aboutToSaveLocal.connect(self._on_about_to_save_local)
 
     @property
@@ -844,6 +845,10 @@ class EditorWorkspace(
         if not self._initial_docks_resized:
             self._initial_docks_resized = True
             QTimer.singleShot(0, self, self._apply_default_dock_sizes)
+
+    @override
+    def on_global_settings_changed(self, changed: frozenset[str]) -> None:
+        self.code_dock.update_settings(changed)
 
     @override
     def on_teardown_started(self) -> None:
@@ -1040,7 +1045,7 @@ class EditorWorkspace(
                     self.init_load()
                 elif not PluginManager.load_failed:
                     self.plugin_controller.populate_local_settings()
-                self.api.localSettingsChanged.emit(str(SettingsManager.local_settings_path(new_path)))
+                self.plugin_controller.localSettingsChanged.emit(str(SettingsManager.local_settings_path(new_path)))
         else:
             self.content = ContentPath(
                 self.code_dock.editor.bridge.main_content,

@@ -1,7 +1,6 @@
 from typing import Annotated, Any, Literal, override
 
 from pydantic import BaseModel
-from PySide6.QtCore import Slot
 from PySide6.QtWidgets import QHBoxLayout, QWidget
 from vapoursynth import SampleType, VideoNode
 from vstools import DitherType, Range, finalize_output, join, split, stack_planes
@@ -113,18 +112,11 @@ class FFTSpectrumPlugin(WidgetPluginBase[GlobalSettings]):
         self.current_layout.setSpacing(0)
         self.current_layout.addWidget(self.view)
 
-        self._applied_settings = self.settings.global_.model_dump()
-        self.api.globalSettingsChanged.connect(self.on_settings_changed)
-
-    @Slot()
-    def on_settings_changed(self) -> None:
-        if (current := self.settings.global_.model_dump()) == self._applied_settings:
-            return
-
-        if current["autofit"] != self._applied_settings["autofit"]:
+    @override
+    def on_global_settings_changed(self, changed: frozenset[str]) -> None:
+        if "autofit" in changed:
             self.view.set_autofit(self.settings.global_.autofit)
 
-        self._applied_settings = current
         self.view.refresh()
 
 

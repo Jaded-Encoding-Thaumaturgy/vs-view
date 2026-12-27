@@ -47,7 +47,6 @@ class RegionSelectorPlugin(WidgetPluginBase[GlobalSettings], IconReloadMixin):
         self.setup_ui()
         self.setup_shortcuts()
 
-        self.api.globalSettingsChanged.connect(self._on_global_settings_changed)
         self.api.register_on_destroy(self._on_environment_clear)
 
     def setup_ui(self) -> None:
@@ -245,6 +244,21 @@ class RegionSelectorPlugin(WidgetPluginBase[GlobalSettings], IconReloadMixin):
     def on_view_rect_selection_finished(self, group: str, rect: QRect) -> None:
         self._apply_view_selection(rect)
 
+    @override
+    def on_global_settings_changed(self, changed: frozenset[str]) -> None:
+        for spin in [
+            self.left_spin,
+            self.right_spin,
+            self.top_spin,
+            self.bottom_spin,
+            self.width_spin,
+            self.height_spin,
+        ]:
+            spin.setSingleStep(self.settings.global_.mod)
+
+        self._setup_cmd_labels()
+        self._apply_view_selection(self.crop_rect, force=True)
+
     def _on_environment_clear(self) -> None:
         with suppress(NoCurrentViewError):
             self.api.current_view.set_rect_selection_editable(self, self.RECT_SELECTION_ID, False)
@@ -264,18 +278,6 @@ class RegionSelectorPlugin(WidgetPluginBase[GlobalSettings], IconReloadMixin):
     @Slot(str)
     def _on_command_copied(self, text: str) -> None:
         self.api.notify(f"Copied to clipboard: {text}", NotificationSeverity.SUCCESS)
-
-    @Slot()
-    def _on_global_settings_changed(self) -> None:
-        self.left_spin.setSingleStep(self.settings.global_.mod)
-        self.right_spin.setSingleStep(self.settings.global_.mod)
-        self.top_spin.setSingleStep(self.settings.global_.mod)
-        self.bottom_spin.setSingleStep(self.settings.global_.mod)
-        self.width_spin.setSingleStep(self.settings.global_.mod)
-        self.height_spin.setSingleStep(self.settings.global_.mod)
-
-        self._setup_cmd_labels()
-        self._apply_view_selection(self.crop_rect, force=True)
 
     def _rect_selection_config(self) -> dict[str, Any]:
         return {

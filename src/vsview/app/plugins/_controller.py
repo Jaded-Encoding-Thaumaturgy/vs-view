@@ -27,7 +27,14 @@ from vsview.app.views import NotificationSeverity
 from vsview.types import Frame, Time
 from vsview.vsenv.loop import TaskScope, assert_main_thread, run_in_loop
 
-from ._interface import _PluginKeyRegistry, _PluginLike, _PluginSettingsStore, _SettingsProxy, _ViewportCursorReset
+from ._interface import (
+    _PluginKeyRegistry,
+    _PluginLike,
+    _PluginSettingsStore,
+    _PluginSettingsTracker,
+    _SettingsProxy,
+    _ViewportCursorReset,
+)
 from .contracts import AudioOutputProxy, VideoOutputProxy
 from .exceptions import BlockerRefusedError, NoCurrentVideoOutputError, NoCurrentViewError
 
@@ -46,6 +53,7 @@ if TYPE_CHECKING:
         WidgetPluginBase,
         _PluginBase,
     )
+    from .api_wk import PluginWorkspace
 
 
 logger = getLogger(__name__)
@@ -78,6 +86,7 @@ class PluginWorkspaceController(QObject):
         self._env_scope = workspace.env_scope.child("plugins")
         self._ui_scope = workspace.ui_scope.child("plugins")
         self.__settings_store = _PluginSettingsStore(self._get_file_path)
+        self.__settings_tracker = _PluginSettingsTracker(self.__settings_store)
         self.__cursor_reset = _ViewportCursorReset()
         self.__missed_while_hidden: QObjectSet[WidgetPluginBase[Any, Any]] = QObjectSet()
         self.__missed_refresh: QObjectSet[WidgetPluginBase[Any, Any]] = QObjectSet()
@@ -106,6 +115,8 @@ class PluginWorkspaceController(QObject):
 
         self.globalSettingsChanged.connect(self.api.globalSettingsChanged)
         self.localSettingsChanged.connect(self.api.localSettingsChanged)
+        self.globalSettingsChanged.connect(self._dispatch_global_settings_changed)
+        self.localSettingsChanged.connect(self._dispatch_local_settings_changed)
         self.aboutToSaveGlobal.connect(self.api.aboutToSaveGlobal)
         self.aboutToSaveLocal.connect(self.api.aboutToSaveLocal)
         self.api.statusMessage.connect(self.statusMessage)
@@ -324,9 +335,13 @@ class PluginWorkspaceController(QObject):
         )
 
         for plugin in self.__workspace.plugins:
+            self.register_settings_subscriber(plugin)
             for method_name, subscriber_set in subscriber_method_map:
                 if has_overriding_method(WidgetPluginBase, plugin, method_name):
                     subscriber_set.add(plugin)
+
+    def register_settings_subscriber(self, plugin: WidgetPluginBase[Any, Any] | PluginWorkspace[Any, Any]) -> None:
+        self.__settings_tracker.register(plugin)
 
     def on_workspace_loaded(self) -> None:
         assert_main_thread("PluginWorkspaceController.on_workspace_loaded")
@@ -672,6 +687,18 @@ class PluginWorkspaceController(QObject):
 
     def _on_local_settings_changed(self, path: str) -> None:
         self.localSettingsChanged.emit(path)
+
+    @Slot()
+    def _dispatch_global_settings_changed(self) -> None:
+        for plugin, changed in self.__settings_tracker.collect_global_changes():
+            with self._isolated("on_global_settings_changed", plugin.identifier):
+                plugin.on_global_settings_changed(changed)
+
+    @Slot(str)
+    def _dispatch_local_settings_changed(self, path: str) -> None:
+        for plugin, changed in self.__settings_tracker.collect_local_changes(path):
+            with self._isolated("on_local_settings_changed", plugin.identifier):
+                plugin.on_local_settings_changed(changed)
 
     def _on_about_to_save_global(self) -> None:
         self.aboutToSaveGlobal.emit()

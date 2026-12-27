@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import math
 import weakref
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from copy import Error as CopyError
 from copy import deepcopy
 from itertools import zip_longest
 from logging import getLogger
@@ -10,6 +12,7 @@ from pathlib import Path
 from types import get_original_bases
 from typing import TYPE_CHECKING, Any, ClassVar, Protocol, get_args, get_origin, override
 
+from jetpytools import MISSING
 from pydantic import BaseModel
 from PySide6.QtCore import QObject, Qt
 from PySide6.QtWidgets import QWidget
@@ -17,7 +20,8 @@ from shiboken6 import Shiboken
 
 from vsview.app.settings import SecretsManager, SettingsManager
 from vsview.app.settings.models import GlobalSettings, LocalSettings
-from vsview.app.utils import ObjectType, QObjectSet
+from vsview.app.utils import ObjectType, QObjectSet, has_overriding_method
+from vsview.types import VPath
 
 from .contracts import LocalSettingsModel
 
@@ -26,7 +30,10 @@ if TYPE_CHECKING:
     from vsview.app.views.video import GraphicsView
     from vsview.app.workspace.playback import PlaybackManager
 
-    from .api import PluginAPI
+    from .api import PluginAPI, WidgetPluginBase
+    from .api_wk import PluginWorkspace
+
+    type _SettingsSubscriber = WidgetPluginBase[Any, Any] | PluginWorkspace[Any, Any]
 
 logger = getLogger(__name__)
 
@@ -135,6 +142,10 @@ class _PluginSettingsStore:
         # Used while the workspace has no file path. It is never saved.
         self._session_settings = LocalSettings()
 
+    @property
+    def file_path(self) -> Path | None:
+        return self._file_path()
+
     def local_settings(self) -> LocalSettings:
         if (path := self._file_path()) is None:
             return self._session_settings
@@ -151,24 +162,7 @@ class _PluginSettingsStore:
 
         return settings
 
-    def get_proxy(self, plugin: _PluginLike, scope: str) -> _SettingsProxy[BaseModel] | None:
-        if (model := self._get_model(plugin, scope)) is None:
-            return None
-
-        fallback = self._get_model(plugin, "global") if isinstance(model, LocalSettingsModel) else None
-        return _SettingsProxy(model, fallback)
-
-    def update(self, plugin: _PluginLike, scope: str, **updates: Any) -> None:
-        if (model := self._get_model(plugin, scope)) is None:
-            raise ValueError(f"Plugin {plugin.identifier!r} has no {scope}_settings_model defined.")
-
-        # One assignment is validated before it is stored. Several are first tried on a copy,
-        # so a bad value in any of them leaves the model unchanged.
-        if len(updates) > 1:
-            _assign(model.model_copy(deep=True), updates)
-        _assign(model, updates)
-
-    def _get_model(self, plugin: _PluginLike, scope: str) -> BaseModel | None:
+    def get_model(self, plugin: _PluginLike, scope: str) -> BaseModel | None:
         if scope == "global":
             container: GlobalSettings | LocalSettings = SettingsManager.global_settings
         elif scope == "local":
@@ -181,6 +175,137 @@ class _PluginSettingsStore:
             if (model_cls := getattr(plugin, f"{scope}_settings_model", None))
             else None
         )
+
+    def get_proxy(self, plugin: _PluginLike, scope: str) -> _SettingsProxy[BaseModel] | None:
+        if (model := self.get_model(plugin, scope)) is None:
+            return None
+
+        fallback = self.get_model(plugin, "global") if isinstance(model, LocalSettingsModel) else None
+        return _SettingsProxy(model, fallback)
+
+    def update(self, plugin: _PluginLike, scope: str, **updates: Any) -> None:
+        if (model := self.get_model(plugin, scope)) is None:
+            raise ValueError(f"Plugin {plugin.identifier!r} has no {scope}_settings_model defined.")
+
+        # One assignment is validated before it is stored. Several are first tried on a copy,
+        # so a bad value in any of them leaves the model unchanged.
+        if len(updates) > 1:
+            _assign(model.model_copy(deep=True), updates)
+        _assign(model, updates)
+
+
+class _PluginSettingsTracker:
+    """Tracks per-plugin settings snapshots and reports only changed dotted field paths."""
+
+    def __init__(self, store: _PluginSettingsStore) -> None:
+        self._store = store
+        self._global_snapshots: weakref.WeakKeyDictionary[_SettingsSubscriber, dict[str, Any]] = (
+            weakref.WeakKeyDictionary()
+        )
+        self._local_snapshots: weakref.WeakKeyDictionary[_SettingsSubscriber, dict[str, Any]] = (
+            weakref.WeakKeyDictionary()
+        )
+
+    def register(self, plugin: _SettingsSubscriber) -> None:
+        from .api import WidgetPluginBase
+        from .api_wk import PluginWorkspace
+
+        base_cls = WidgetPluginBase if isinstance(plugin, WidgetPluginBase) else PluginWorkspace
+
+        if (
+            plugin not in self._global_snapshots
+            and has_overriding_method(base_cls, plugin, "on_global_settings_changed")
+            and (model := self._store.get_model(plugin, "global")) is not None
+        ):
+            self._global_snapshots[plugin] = _snapshot_model(model)
+
+        if (
+            plugin not in self._local_snapshots
+            and has_overriding_method(base_cls, plugin, "on_local_settings_changed")
+            and (model := self._store.get_model(plugin, "local")) is not None
+        ):
+            self._local_snapshots[plugin] = _snapshot_model(model)
+
+    def collect_global_changes(self) -> list[tuple[_SettingsSubscriber, frozenset[str]]]:
+        return self._collect_changes(self._global_snapshots, "global")
+
+    def collect_local_changes(self, saved_path: str) -> list[tuple[_SettingsSubscriber, frozenset[str]]]:
+        if (file_path := self._store.file_path) is None:
+            return []
+
+        if VPath(saved_path).resolve() != SettingsManager.local_settings_path(file_path).resolve():
+            return []
+
+        return self._collect_changes(self._local_snapshots, "local")
+
+    def _collect_changes(
+        self,
+        snapshots: weakref.WeakKeyDictionary[_SettingsSubscriber, dict[str, Any]],
+        scope: str,
+    ) -> list[tuple[_SettingsSubscriber, frozenset[str]]]:
+        results: list[tuple[_SettingsSubscriber, frozenset[str]]] = []
+
+        for plugin in list(snapshots):
+            if not Shiboken.isValid(plugin):
+                snapshots.pop(plugin, None)
+                continue
+
+            if (model := self._store.get_model(plugin, scope)) is None:
+                continue
+
+            current = _snapshot_model(model)
+            previous = snapshots.get(plugin)
+            # Update before dispatching so re-entrant saves see the new baseline.
+            snapshots[plugin] = current
+
+            if previous is not None and (changed := _diff_snapshots(previous, current)):
+                results.append((plugin, changed))
+
+        return results
+
+
+def _snapshot_model(model: BaseModel) -> dict[str, Any]:
+    out = dict[str, Any]()
+    _flatten_model(model, model.model_dump(), "", out)
+    return out
+
+
+def _flatten_model(model: BaseModel, dumped: Mapping[str, Any], prefix: str, out: dict[str, Any]) -> None:
+    for field_name in type(model).model_fields:
+        if field_name not in dumped:
+            continue
+
+        key = f"{prefix}{field_name}"
+        raw_val = getattr(model, field_name)
+        dumped_val = dumped[field_name]
+
+        if isinstance(raw_val, BaseModel) and isinstance(dumped_val, Mapping):
+            _flatten_model(raw_val, dumped_val, f"{key}.", out)
+        else:
+            out[key] = _safe_copy(dumped_val)
+
+
+def _safe_copy(value: Any) -> Any:
+    if isinstance(value, (dict, list, set, bytearray)):
+        try:
+            return deepcopy(value)
+        except (CopyError, TypeError):
+            return value.copy()
+    return value
+
+
+def _diff_snapshots(old: Mapping[str, Any], new: Mapping[str, Any]) -> frozenset[str]:
+    return frozenset(
+        key for key in old.keys() | new.keys() if _values_differ(old.get(key, MISSING), new.get(key, MISSING))
+    )
+
+
+def _values_differ(old: Any, new: Any) -> bool:
+    return (
+        False
+        if isinstance(old, float) and isinstance(new, float) and math.isnan(old) and math.isnan(new)
+        else old != new
+    )
 
 
 def _assign(model: BaseModel, updates: dict[str, Any]) -> None:

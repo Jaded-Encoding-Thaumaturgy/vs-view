@@ -3,14 +3,21 @@ from __future__ import annotations
 import copy
 import math
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any, ClassVar, override
 
 import pytest
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, Field, ValidationError
+from PySide6.QtWidgets import QWidget
+from pytestqt.qtbot import QtBot
 
-from vsview.app.plugins._interface import _PluginSettingsStore, _SettingsProxy
+from tests.harness import HarnessPluginController
+from vsview.app.plugins._controller import PluginWorkspaceController
+from vsview.app.plugins._interface import _diff_snapshots, _PluginSettingsStore, _SettingsProxy, _snapshot_model
+from vsview.app.plugins.api import PluginAPI, WidgetPluginBase
+from vsview.app.plugins.api_wk import PluginWorkspace
 from vsview.app.plugins.contracts import LocalSettingsModel
 from vsview.app.settings import SettingsManager
+from vsview.vsenv.loop import QtEventLoop
 
 pytestmark = [pytest.mark.unit]
 
@@ -362,3 +369,221 @@ def test_store_keeps_the_stored_file_settings_when_a_path_appears(script_path: P
     path[0] = script_path
 
     assert store.get_proxy(MockPlugin(), "local") == MockLocalSettings(attr2=200)
+
+
+# Snapshot & diff helpers
+def test_snapshot_and_diff_reports_dotted_paths_for_nested_models_and_leaf_dicts() -> None:
+    class AliasedChild(BaseModel):
+        mode: str = Field(default="auto", alias="nested.mode")
+        enabled: bool = True
+
+    class OptionalChild(BaseModel):
+        alpha: int = 1
+        beta: int = 2
+
+    class ComplexModel(BaseModel):
+        title: str = "init"
+        mapping: dict[str, int] = Field(default_factory=lambda: {"a": 1})
+        child: AliasedChild = Field(default_factory=AliasedChild)
+        optional: OptionalChild | None = None
+        score: float = float("nan")
+        transient: int = Field(default=0, exclude=True)
+
+    model = ComplexModel()
+    before = _snapshot_model(model)
+
+    # Identical state (including NaN and excluded fields) produces no diff
+    model.transient = 99
+    assert _diff_snapshots(before, _snapshot_model(model)) == frozenset()
+
+    # In-place mutation of a plain dict field reports the dict field name as a leaf
+    model.mapping["a"] = 2
+    model.child.mode = "strict"
+    model.optional = OptionalChild(alpha=10, beta=20)
+    after = _snapshot_model(model)
+
+    assert _diff_snapshots(before, after) == frozenset(
+        {"mapping", "child.mode", "optional", "optional.alpha", "optional.beta"}
+    )
+
+
+# Scoped settings hooks
+class _TrackedGlobalSettings(BaseModel):
+    mode: str = "h"
+    nested: MockNestedModel = Field(default_factory=MockNestedModel)
+
+
+class _TrackedLocalSettings(LocalSettingsModel):
+    mode: str | None = None
+    step: int = 1
+
+
+class _OtherGlobalSettings(BaseModel):
+    flag: bool = False
+
+
+class _TrackedPlugin(WidgetPluginBase[_TrackedGlobalSettings, _TrackedLocalSettings]):
+    identifier = "tracked_plugin"
+    display_name = "Tracked Plugin"
+
+    def __init__(self, parent: QWidget | None, api: PluginAPI) -> None:
+        # pyrefly: ignore[bad-argument-type]
+        super().__init__(parent, api)
+        self.global_changes = list[frozenset[str]]()
+        self.local_changes = list[frozenset[str]]()
+
+    @override
+    def on_global_settings_changed(self, changed: frozenset[str]) -> None:
+        self.global_changes.append(changed)
+
+    @override
+    def on_local_settings_changed(self, changed: frozenset[str]) -> None:
+        self.local_changes.append(changed)
+
+
+class _OtherPlugin(WidgetPluginBase[_OtherGlobalSettings]):
+    identifier = "other_plugin"
+    display_name = "Other Plugin"
+
+    def __init__(self, parent: QWidget | None, api: PluginAPI) -> None:
+        # pyrefly: ignore[bad-argument-type]
+        super().__init__(parent, api)
+        self.global_changes = list[frozenset[str]]()
+
+    @override
+    def on_global_settings_changed(self, changed: frozenset[str]) -> None:
+        self.global_changes.append(changed)
+
+
+@pytest.mark.qt
+def test_global_settings_hook_fires_only_for_changed_plugin_and_fields(
+    plugin_controller: HarnessPluginController,
+) -> None:
+    tracked = plugin_controller.create_plugin(_TrackedPlugin)
+    other = plugin_controller.create_plugin(_OtherPlugin)
+
+    # Unrelated core save fires neither plugin
+    SettingsManager.global_settings.notification_timeout = 1234
+    SettingsManager.save_global()
+    assert tracked.global_changes == []
+    assert other.global_changes == []
+
+    # Editing tracked plugin fires only tracked plugin with exact dotted paths
+    tracked.update_global_settings(mode="v", **{"nested.nest_attr": "updated"})
+    SettingsManager.save_global()
+    assert tracked.global_changes == [frozenset({"mode", "nested.nest_attr"})]
+    assert other.global_changes == []
+
+    # Re-saving without further changes does not re-fire
+    SettingsManager.save_global()
+    assert tracked.global_changes == [frozenset({"mode", "nested.nest_attr"})]
+
+    # Global fallback change does not fire on_local_settings_changed
+    assert tracked.local_changes == []
+
+
+@pytest.mark.qt
+def test_local_settings_hook_scopes_to_active_script_only(
+    plugin_controller: HarnessPluginController,
+    tmp_path: Path,
+) -> None:
+    active_script = tmp_path / "active.vpy"
+    other_script = tmp_path / "other.vpy"
+    plugin_controller.set_file_path(active_script)
+    tracked = plugin_controller.create_plugin(_TrackedPlugin)
+
+    # Saving local settings for another script does not notify this workspace
+    SettingsManager.get_local_settings(other_script).plugins["tracked_plugin"] = {"step": 99}
+    SettingsManager.save_local(other_script)
+    assert tracked.local_changes == []
+
+    # Saving local settings for the active script notifies with changed fields only
+    tracked.update_local_settings(step=5)
+    SettingsManager.save_local(active_script)
+    assert tracked.local_changes == [frozenset({"step"})]
+
+    # Re-saving without changes does not re-fire
+    SettingsManager.save_local(active_script)
+    assert tracked.local_changes == [frozenset({"step"})]
+
+
+@pytest.mark.qt
+def test_local_settings_hook_ignores_saves_when_workspace_has_no_file_path(
+    plugin_controller: HarnessPluginController,
+    tmp_path: Path,
+) -> None:
+    plugin_controller.set_file_path(None)
+    tracked = plugin_controller.create_plugin(_TrackedPlugin)
+
+    other_script = tmp_path / "other.vpy"
+    SettingsManager.get_local_settings(other_script).plugins["tracked_plugin"] = {"step": 7}
+    SettingsManager.save_local(other_script)
+
+    assert tracked.local_changes == []
+
+
+@pytest.mark.qt
+def test_controller_isolates_failing_settings_hook_and_notifies_hidden_plugins(
+    qtbot: QtBot,
+    qt_event_loop: QtEventLoop,
+) -> None:
+    class _BrokenPlugin(WidgetPluginBase[_TrackedGlobalSettings]):
+        identifier = "broken_plugin"
+        display_name = "Broken Plugin"
+
+        @override
+        def on_global_settings_changed(self, changed: frozenset[str]) -> None:
+            raise RuntimeError("boom")
+
+    class _FakeWorkspace(QWidget):
+        def __init__(self) -> None:
+            super().__init__()
+            from vsview.vsenv.loop import TaskScope
+
+            self.env_scope = TaskScope("env")
+            self.ui_scope = TaskScope("ui")
+            self.plugins = list[WidgetPluginBase[Any, Any]]()
+
+    workspace = _FakeWorkspace()
+    qtbot.addWidget(workspace)
+    # pyrefly: ignore[bad-argument-type]
+    controller = PluginWorkspaceController(workspace)
+
+    broken = _BrokenPlugin(workspace, controller.api)
+    hidden = _TrackedPlugin(workspace, controller.api)
+    hidden.hide()
+    workspace.plugins.extend([broken, hidden])
+    controller.update_subscribers()
+
+    broken.update_global_settings(mode="v")
+    hidden.update_global_settings(mode="v")
+    SettingsManager.save_global()
+
+    assert hidden.global_changes == [frozenset({"mode"})]
+
+
+@pytest.mark.qt
+def test_plugin_workspace_receives_scoped_global_settings_hook(qtbot: QtBot, qt_event_loop: QtEventLoop) -> None:
+    class _TrackedWorkspace(PluginWorkspace[_TrackedGlobalSettings, _TrackedLocalSettings]):
+        identifier = "tracked_workspace"
+        display_name = "Tracked Workspace"
+        title = "Tracked Workspace"
+
+        def __init__(self, parent: QWidget | None = None) -> None:
+            super().__init__(parent)
+            self.global_changes = list[frozenset[str]]()
+
+        @override
+        def on_global_settings_changed(self, changed: frozenset[str]) -> None:
+            self.global_changes.append(changed)
+
+    workspace = _TrackedWorkspace()
+    qtbot.addWidget(workspace)
+
+    SettingsManager.global_settings.notification_timeout = 999
+    SettingsManager.save_global()
+    assert workspace.global_changes == []
+
+    workspace.update_global_settings(mode="v")
+    SettingsManager.save_global()
+    assert workspace.global_changes == [frozenset({"mode"})]

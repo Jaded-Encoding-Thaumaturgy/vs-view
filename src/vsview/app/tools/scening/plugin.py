@@ -200,8 +200,6 @@ class SceningPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
 
         self.register_icon_callback(self.on_reload_icon)
 
-        self.api.globalSettingsChanged.connect(self._update_toolbar_style)
-        self.api.globalSettingsChanged.connect(self.ranges_model.refresh)
         self.api.register_on_destroy(self.shutdown_exports)
 
         self._update_toolbar_style()
@@ -545,6 +543,13 @@ class SceningPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         self.on_scene_selection_changed()
 
         return super().on_current_voutput_changed(voutput, tab_index)
+
+    @override
+    def on_global_settings_changed(self, changed: frozenset[str]) -> None:
+        if "toolbar_style" in changed:
+            self._update_toolbar_style()
+        if "exclusive" in changed:
+            self.ranges_model.refresh()
 
     def on_reload_icon(self) -> None:
         cachedproperty.clear_cache(self.scenes_delegate)
@@ -1222,7 +1227,6 @@ class SceningPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
         set_text(self.add_range_action, ShortcutDefinition.VALIDATE_RANGE.definition, "Add range")
         set_text(self.add_frame_action, ShortcutDefinition.ADD_SINGLE_FRAME.definition, "Add frame")
 
-    @Slot()
     def _update_toolbar_style(self) -> None:
         style = self.settings.global_.toolbar_style
         self.scenes_toolbar.setToolButtonStyle(style)

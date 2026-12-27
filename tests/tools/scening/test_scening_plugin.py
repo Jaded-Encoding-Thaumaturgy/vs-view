@@ -282,7 +282,11 @@ def test_scening_range_table_refreshes_when_the_settings_change(
 ) -> None:
     plugin = _single_range_plugin(plugin_controller, False, RangeFrame(start=10, end=20))
 
+    with qtbot.assertNotEmitted(plugin.ranges_model.dataChanged):
+        plugin_controller.globalSettingsChanged.emit()
+
     with qtbot.waitSignal(plugin.ranges_model.dataChanged, timeout=1000):
+        plugin.update_global_settings(exclusive=True)
         plugin_controller.globalSettingsChanged.emit()
 
 

@@ -611,13 +611,17 @@ class PluginAPI(QObject):
     """Signal emitted by `notify` with the notification to show."""
 
     globalSettingsChanged = Signal()
-    """Signal emitted when global settings change or are invalidated."""
+    """
+    Signal emitted whenever any global settings are saved or invalidated (core or any plugin).
+
+    Prefer `on_global_settings_changed` to react only to your own plugin's settings.
+    """
 
     localSettingsChanged = Signal(str)
     """
-    Signal emitted after local settings are saved, passing the path of the saved local settings JSON file.
+    Signal emitted after any local settings are saved, passing the saved JSON file path.
 
-    It is emitted for the local settings of any script, not only the script of this workspace.
+    Prefer `on_local_settings_changed` to react only to your own plugin's settings for this workspace.
     """
 
     aboutToSaveGlobal = Signal()
@@ -1275,6 +1279,34 @@ class WidgetPluginBase(_PluginBase[TGlobalSettings, TLocalSettings], QWidget, me
         Called when the plugin widget is hidden, dock tab backgrounded, or pane collapsed.
 
         Execution Thread: **Main**.
+        """
+
+    def on_global_settings_changed(self, changed: frozenset[str]) -> None:
+        """
+        Called when one or more fields of this plugin's global settings change.
+
+        Fires immediately even when the plugin is hidden,
+        provided it defines a global settings model and at least one field changed.
+
+        Execution Thread: **Main**.
+
+        Args:
+            changed: Dotted field paths that changed
+                (e.g. `frozenset({"mode"})` or `frozenset({"options.theme"})` for nested `BaseModel` fields).
+        """
+
+    def on_local_settings_changed(self, changed: frozenset[str]) -> None:
+        """
+        Called when one or more fields of this plugin's local settings change for the active script.
+
+        Fires immediately even when the plugin is hidden,
+        provided it defines a local settings model and at least one field changed for this workspace's script.
+        Changes to global fallback values only trigger `on_global_settings_changed`.
+
+        Execution Thread: **Main**.
+
+        Args:
+            changed: Dotted field paths that changed (e.g. `frozenset({"step"})`).
         """
 
 
