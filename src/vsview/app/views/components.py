@@ -60,6 +60,7 @@ from PySide6.QtWidgets import (
 from ...assets import loading_icon
 from ...types import Frame
 from ..icon import IconReloadMixin
+from ..utils import QWIDGETSIZE_MAX
 
 
 class _OverlayWidget(QWidget):
@@ -591,8 +592,8 @@ class Accordion(QFrame):
             self.content.hide()
             self.setMaximumHeight(self.header.sizeHint().height() + 4)
         else:
-            self.setMaximumHeight(16777215)
-            self.content.setMaximumHeight(16777215)
+            self.setMaximumHeight(QWIDGETSIZE_MAX)
+            self.content.setMaximumHeight(QWIDGETSIZE_MAX)
         self.content.setUpdatesEnabled(True)
 
     @Slot(bool)

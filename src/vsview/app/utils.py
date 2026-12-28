@@ -46,6 +46,9 @@ from .garbage import collect_garbage
 
 type AnyPath = str | os.PathLike[str]
 
+# Apparently missing from PySide6
+QWIDGETSIZE_MAX = 16777215
+
 logger = getLogger(__name__)
 
 
