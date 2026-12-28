@@ -28,7 +28,7 @@ Parsers return and serializers receive **inclusive** ranges:
 
 The **Enable exclusive (Python-style) ranges** setting does not affect your parser or serializer.
 The tool converts only the built-in Python List (Frames) format, and only when the setting is on.
-A format that stores exclusive ends (like a Python slice) must add or remove the extra frame itself.
+A format that stores exclusive ends (like a Python slice) is responsible for adding or removing the extra frame itself.
 
 ## Core Classes
 

@@ -72,9 +72,9 @@ def borrowed_text_wrapper(
 
 class Parser(ABC):
     """
-    Base class for implementing custom scening parsers.
+    Base class for custom scening parsers.
 
-    Parsers are responsible for reading file-like objects and converting them into `SceneRow` objects,
+    A parser reads a file-like object and converts it into `SceneRow` objects,
     which contain lists of frames or timestamps.
 
     To implement a parser, create a subclass and:
@@ -112,7 +112,7 @@ class Parser(ABC):
             Get a suggested color for the new scene row.
 
             This method is monkey-patched onto parser instances by the scening tool during the import process.
-            It exists only while `parse` runs, so call it from `parse` and not from `__init__` or later.
+            It only exists while `parse` runs, so it is available from within `parse`, but not from `__init__` or later.
             It uses a golden-ratio-based generator to ensure distinct colors for adjacent scenes.
 
             Returns:
@@ -123,10 +123,9 @@ class Parser(ABC):
 
 class Serializer(ABC):
     """
-    Base class for implementing custom scening exporters.
+    Base class for custom scening exporters.
 
-    Serializers are responsible for taking a list of ranges and writing them to a
-    file-like object in a specific format.
+    A serializer takes a list of ranges and writes them to a file-like object in a specific format.
 
     To implement a serializer, create a subclass and:
 

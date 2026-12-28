@@ -12,6 +12,8 @@ Most of these symbols are re-exported through the top-level `vsview.api` module 
 
 [:lucide-cpu:{ .middle } **Core & Proxies**](#core-proxies)
 
+[:lucide-layout-grid:{ .middle } **Workspace API**](#workspace-api)
+
 [:lucide-layout-template:{ .middle } **Custom Widgets**](#custom-widgets)
 
 [:lucide-settings:{ .middle } **UI Settings**](#ui-settings)
@@ -35,12 +37,34 @@ Most of these symbols are re-exported through the top-level `vsview.api` module 
            - TimelineProxy
            - PlaybackProxy
            - PluginSettings
+           - PluginSecrets
            - WidgetPluginBase
            - NodeProcessor
            - ActionDefinition
+           - ShortcutEnum
+           - action
+           - shortcut
            - LocalSettingsModel
            - WorkspaceBlocker
+           - CallbackHandle
            - NotificationSeverity
+           - BlockerRefusedError
+           - NoEnvironmentError
+           - NoCurrentVideoOutputError
+           - NoCurrentViewError
+
+
+## Workspace API
+
+!!! warning "Experimental API"
+    The workspace plugin API is unstable and subject to breaking changes.
+
+::: vsview.api.workspace
+    options:
+        heading_level: 3
+        members:
+           - PluginBaseWorkspace
+           - PluginWorkspace
 
 
 ## Custom Widgets
@@ -102,7 +126,10 @@ Most of these symbols are re-exported through the top-level `vsview.api` module 
         members:
            - hookimpl
            - Packer
+           - QtFuture
+           - TaskScope
            - TaskLane
+           - current_task_scope
            - assert_main_thread
            - assert_not_main_thread
            - is_main_thread
@@ -114,6 +141,8 @@ Most of these symbols are re-exported through the top-level `vsview.api` module 
            - to_thread_scoped
            - to_thread_in_lane
            - wait_for_threads
+           - safe_delete_later
+           - stop_and_delete_timer
            - IconName
            - IconReloadMixin
            - load_icon

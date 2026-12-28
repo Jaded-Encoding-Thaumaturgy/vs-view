@@ -28,7 +28,7 @@ hookimpl = pluggy.HookimplMarker("vsview")
 @hookspec
 def vsview_register_tooldock() -> type[WidgetPluginBase[Any, Any]]:
     """
-    Register a tool dock widget.
+    Hook for registering a tool dock widget.
 
     Returns:
         A WidgetPluginBase subclass defining a QDockWidget-based tool.
@@ -39,7 +39,7 @@ def vsview_register_tooldock() -> type[WidgetPluginBase[Any, Any]]:
 @hookspec
 def vsview_register_toolpanel() -> type[WidgetPluginBase[Any, Any]]:
     """
-    Register a tool panel widget.
+    Hook for registering a tool panel widget.
 
     Returns:
         A WidgetPluginBase subclass defining a panel-based tool.
@@ -50,7 +50,7 @@ def vsview_register_toolpanel() -> type[WidgetPluginBase[Any, Any]]:
 @hookspec(firstresult=True)
 def vsview_get_video_processor() -> type[NodeProcessor[VideoNode, Any, Any]]:
     """
-    Retrieve a processor for the video streams.
+    Hook for retrieving a processor for the video streams.
 
     Returns:
         A NodeProcessor[VideoNode] subclass.
@@ -62,7 +62,7 @@ def vsview_get_video_processor() -> type[NodeProcessor[VideoNode, Any, Any]]:
 @hookspec(firstresult=True)
 def vsview_get_audio_processor() -> type[NodeProcessor[AudioNode, Any, Any]]:
     """
-    Retrieve a processor for the audio streams.
+    Hook for retrieving a processor for the audio streams.
 
     This hook allows for real-time processing of the raw audio stream before it reaches the output device.
 
@@ -81,7 +81,7 @@ def vsview_get_audio_processor() -> type[NodeProcessor[AudioNode, Any, Any]]:
 @hookspec
 def vsview_register_workspace() -> type[PluginBaseWorkspace[Any, Any]]:
     """
-    Register a new workspace.
+    Hook for registering a new workspace.
 
     Returns:
         A PluginBaseWorkspace subclass.

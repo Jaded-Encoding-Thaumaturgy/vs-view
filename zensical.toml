@@ -73,7 +73,13 @@ nav = [
         { "First-party" = "plugins/first-party.md" },
         { "Second-party" = "plugins/second-party.md" },
         { "Third-party" = "plugins/third-party.md" },
-        { "Development" = "plugins/development.md" },
+        { "Development" = [
+            { "Getting Started" = "plugins/development/index.md" },
+            { "Threading & Lifecycle" = "plugins/development/threading.md" },
+            { "UI, Settings & Shortcuts" = "plugins/development/ui-and-settings.md" },
+            { "Examples & Patterns" = "plugins/development/examples.md" },
+            { "Workspace Plugins" = "plugins/development/workspaces.md" },
+        ] },
     ] },
     { "API Reference" = [
         { "User API" = "api/user.md" },
