@@ -10,7 +10,7 @@ from importlib import import_module
 from inspect import ismethod
 from logging import getLogger
 from threading import Lock
-from typing import TYPE_CHECKING, Any, ClassVar, Concatenate, cast
+from typing import TYPE_CHECKING, Any, Concatenate, cast
 
 import pluggy
 from jetpytools import Singleton, inject_self
@@ -80,8 +80,6 @@ def ensure_loaded[T: PluginManager, **P, R](
 
 
 class PluginManager(Singleton):
-    ALLOWED_WORKSPACES: ClassVar[Set[str]] = {"vsview_editor", "vsview_remote"}
-
     def __init__(self) -> None:
         self.manager = pluggy.PluginManager("vsview")
         self._notifier = Notifier()
@@ -190,12 +188,7 @@ class PluginManager(Singleton):
         return sorted(all_plugins, key=lambda p: p.identifier)
 
     def _workspaces(self) -> list[type[PluginBaseWorkspace[Any, Any]]]:
-        restricted_caller = self.manager.subset_hook_caller(
-            "vsview_register_workspace",
-            remove_plugins=(p for n, p in self.manager.list_name_plugin() if n not in self.ALLOWED_WORKSPACES),
-        )
-
-        return restricted_caller()
+        return self.manager.hook.vsview_register_workspace()
 
     def _identifier_owners(self) -> dict[str, set[str]]:
         owners = defaultdict[str, set[str]](set)
