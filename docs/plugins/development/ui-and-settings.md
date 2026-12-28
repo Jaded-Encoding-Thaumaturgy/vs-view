@@ -141,12 +141,10 @@ class MyPlugin(WidgetPluginBase):
         self.registered_actions["reload"].setEnabled(False)
 
     @action("reload", "Reload analysis", "Ctrl+R", tooltip="Reload analysis")
-    def reload(self) -> None:
-        ...
+    def reload(self) -> None: ...
 
     @shortcut("clear", "Clear results", "Delete")
-    def clear(self) -> None:
-        ...
+    def clear(self) -> None: ...
 ```
 
 Namespaced [`ActionDefinition`](../../api/developer/index.md#vsview.api.ActionDefinition) entries (`"{identifier}.{name}"`)

@@ -234,6 +234,7 @@ min-severity = "warn"
 preset = "strict"
 check-unannotated-defs = true
 type-ignore-unknown-tag-behavior = "no-effect"
+ignore-missing-imports = ["_overlapped"]
 
 [tool.pyrefly.errors]
 implicit-any-lambda = "ignore"
