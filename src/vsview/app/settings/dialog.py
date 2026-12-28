@@ -19,6 +19,7 @@ from PySide6.QtCore import (
     Qt,
     Slot,
 )
+from PySide6.QtGui import QColor, QFont, QIcon, QKeyEvent, QKeySequence, QPalette
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -451,6 +452,29 @@ class SettingsDialog(QDialog, IconReloadMixin):
 
             grouped_actions.setdefault(group_name, []).append(aid)
 
+        reset_icon_size = QSize(20, 20)
+
+        def make_reset_icon() -> QIcon:
+            return self._make_icon_from_iconname(IconName.ARROW_U_TOP_LEFT, self.palette(), reset_icon_size)
+
+        def reload_reset_icons() -> None:
+            icon = make_reset_icon()
+            for btn in self._shortcut_widgets.reset_buttons.values():
+                if Shiboken.isValid(btn):
+                    btn.setIcon(icon)
+
+        self.register_icon_callback(reload_reset_icons)
+
+        reset_icon = make_reset_icon()
+        conflict_font = QFont(self.font())
+        conflict_font.setBold(True)
+        conflict_palette = QPalette(self.palette())
+        conflict_palette.setColor(QPalette.ColorRole.WindowText, QColor("#e74c3c"))
+        conflict_whats_this = format_whats_this(
+            "Indicates that this key sequence is currently assigned to another action in the same scope.",
+            title="Shortcut Conflict",
+        )
+
         with SettingsTab("Shortcuts", self) as tab:
             # Create a section for each group
             for group_name, actions in grouped_actions.items():
@@ -466,13 +490,13 @@ class SettingsDialog(QDialog, IconReloadMixin):
                     current_key = SettingsManager.global_settings.get_key(aid)
                     self._shortcut_widgets.original_shortcuts[aid] = current_key
 
-                    row_widget = QWidget(self)
+                    row_widget = QWidget(shortcuts_section)
                     row_layout = QHBoxLayout(row_widget)
                     row_layout.setContentsMargins(0, 0, 0, 0)
                     row_layout.setSpacing(4)
 
                     editor = ShortcutEditor(
-                        self,
+                        row_widget,
                         keySequence=current_key,
                         clearButtonEnabled=True,
                         maximumSequenceLength=1,
@@ -490,7 +514,13 @@ class SettingsDialog(QDialog, IconReloadMixin):
                     editor.keySequenceChanged.connect(self._on_shortcut_changed)
                     row_layout.addWidget(editor)
 
-                    reset_btn = self.make_tool_button(IconName.ARROW_U_TOP_LEFT, f"Reset to default: {default_key_str}")
+                    reset_btn = self.make_tool_button(
+                        reset_icon,
+                        f"Reset to default: {default_key_str}",
+                        row_widget,
+                        register_icon=False,
+                        icon_size=reset_icon_size,
+                    )
                     reset_btn.setWhatsThis(
                         format_whats_this(
                             f"Restores <b>{html.escape(definition.label)}</b> to its default key binding "
@@ -501,17 +531,12 @@ class SettingsDialog(QDialog, IconReloadMixin):
                     reset_btn.clicked.connect(lambda checked=False, aid=aid: self._reset_shortcut(aid))
                     row_layout.addWidget(reset_btn)
 
-                    conflict_label = QLabel(self)
+                    conflict_label = QLabel(row_widget)
                     conflict_label.setFixedWidth(20)
-                    conflict_label.setStyleSheet("color: #e74c3c; font-weight: bold;")
+                    conflict_label.setFont(conflict_font)
+                    conflict_label.setPalette(conflict_palette)
                     conflict_label.setToolTip("This shortcut conflicts with another action")
-                    conflict_label.setWhatsThis(
-                        format_whats_this(
-                            "Indicates that this key sequence is currently assigned "
-                            "to another action in the same scope.",
-                            title="Shortcut Conflict",
-                        )
-                    )
+                    conflict_label.setWhatsThis(conflict_whats_this)
                     row_layout.addWidget(conflict_label)
 
                     row_layout.addStretch()
