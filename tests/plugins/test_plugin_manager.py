@@ -183,6 +183,7 @@ def test_notifier_does_not_keep_bound_method_owners_alive(qt_event_loop: QtEvent
     [
         ("vsview_register_tooldock", "tooldocks", True),
         ("vsview_register_toolpanel", "toolpanels", True),
+        ("vsview_register_workspace", "workspaces", True),
         ("vsview_get_video_processor", "video_processor", False),
         ("vsview_get_audio_processor", "audio_processor", False),
     ],
@@ -217,24 +218,16 @@ def test_builtin_audio_processor_is_used_alone(init_plugin_manager: PluginManage
     assert init_plugin_manager.audio_processor is BuiltinAudioConvert
 
 
-def test_workspaces_only_lists_allowed_plugins(init_plugin_manager: PluginManager) -> None:
-    editor, remote, other = make_tool("vsview_editor"), make_tool("vsview_remote"), make_tool("other_workspace")
-    for name, workspace in [("vsview_editor", editor), ("vsview_remote", remote), ("other_plugin", other)]:
-        init_plugin_manager.manager.register(hook_plugin("vsview_register_workspace", workspace), name=name)
-
-    assert set(init_plugin_manager.workspaces) == {editor, remote}
-
-
 def test_all_plugins_lists_every_kind_sorted_by_identifier(init_plugin_manager: PluginManager) -> None:
     registrations = [
-        ("vsview_register_tooldock", "z_dock", None),
-        ("vsview_register_toolpanel", "a_panel", None),
-        ("vsview_register_workspace", "b_workspace", "vsview_editor"),
-        ("vsview_get_video_processor", "m_video", None),
-        ("vsview_get_audio_processor", "c_audio", None),
+        ("vsview_register_tooldock", "z_dock"),
+        ("vsview_register_toolpanel", "a_panel"),
+        ("vsview_register_workspace", "b_workspace"),
+        ("vsview_get_video_processor", "m_video"),
+        ("vsview_get_audio_processor", "c_audio"),
     ]
-    for hook_name, identifier, name in registrations:
-        init_plugin_manager.manager.register(hook_plugin(hook_name, make_tool(identifier)), name=name)
+    for hook_name, identifier in registrations:
+        init_plugin_manager.manager.register(hook_plugin(hook_name, make_tool(identifier)))
 
     identifiers = [p.identifier for p in init_plugin_manager.all_plugins]
 

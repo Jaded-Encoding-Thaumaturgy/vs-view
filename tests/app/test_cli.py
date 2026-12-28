@@ -4,7 +4,7 @@ import importlib.metadata
 import logging
 import os
 import sys
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from concurrent.futures import Future
 from pathlib import Path
 from typing import Any
@@ -224,15 +224,23 @@ class TestMainCommandRouting:
         mocker: MockerFixture,
         init_plugin_manager: PluginManager,
     ) -> tuple[MagicMock, MagicMock]:
-        """Replace the Qt Application and MainWindow, the GUI boundary of the CLI."""
+        """Replace the Qt Application, MainWindow, and timer dispatch, the GUI boundary of the CLI."""
+        deferred = list[Callable[[], Any]]()
+
+        def app_exec() -> int:
+            while deferred:
+                deferred.pop(0)()
+            return 0
+
         mock_app = MagicMock()
         mock_app.exit.return_value = 0
-        mock_app.exec.return_value = 0
+        mock_app.exec.side_effect = app_exec
         mocker.patch("vsview.app.main.Application", return_value=mock_app)
 
         mock_window = MagicMock()
         mocker.patch("vsview.app.main.MainWindow", return_value=mock_window)
 
+        mocker.patch("PySide6.QtCore.QTimer.singleShot", side_effect=lambda _msec, _ctx, fn: deferred.append(fn))
         mocker.patch("vsview.assets.load_fonts")
 
         return mock_app, mock_window
