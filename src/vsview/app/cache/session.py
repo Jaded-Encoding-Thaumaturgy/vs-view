@@ -11,8 +11,6 @@ from .io import LockPath
 from .storage import CUSTOM_ROOT_NAME, CacheSession, default_root
 
 BYTES_PER_GB = 1000**3
-# The cache directory can be any folder the user picks, so the cleanup only touches entries named like a session.
-SESSION_NAME = re.compile(r"\d+-[0-9a-f]{8}")
 
 _lock = threading.Lock()
 _session: CacheSession | None = None
@@ -68,7 +66,9 @@ def remove_orphans(root: Path) -> list[Path]:
 
     for entry in root.iterdir():
         with suppress(OSError):
-            if SESSION_NAME.fullmatch(entry.name) and entry.is_dir() and _remove_session_dir(entry):
+            # The cache directory can be any folder the user picks,
+            # so the cleanup only touches entries named like a session.
+            if re.fullmatch(r"\d+-[0-9a-f]{8}", entry.name) and entry.is_dir() and _remove_session_dir(entry):
                 removed.append(entry)
 
     return removed

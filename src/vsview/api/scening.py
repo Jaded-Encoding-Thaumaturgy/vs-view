@@ -17,8 +17,6 @@ from .info import Context
 type RangePoint = int | timedelta | str
 type RangeInput = RangePoint | Sequence[RangePoint]
 
-_TIMESTAMP_RE = re.compile(r"^(\d+):([0-5]?\d):([0-5]?\d(?:\.\d+)?)$")
-
 
 class ScriptRange(NamedTuple):
     """A range of a scene declared by a script with `set_scening`."""
@@ -140,7 +138,7 @@ def _to_point(value: object, scene_name: str) -> int | timedelta:
                 raise CustomValueError(f"Negative time {value} in the scene {scene_name!r}", set_scening)
             return value
         case str():
-            if m := _TIMESTAMP_RE.match(value.strip()):
+            if m := re.match(r"^(\d+):([0-5]?\d):([0-5]?\d(?:\.\d+)?)$", value.strip()):
                 h, mi, s = m.groups()
                 return timedelta(hours=int(h), minutes=int(mi), seconds=float(s))
 
