@@ -24,6 +24,7 @@ from vsview.app.settings.metadata import Dropdown, LineEdit, SecretLineEdit
 from vsview.app.settings.models import GlobalSettings, SettingEntry, ShortcutConfig, extract_settings
 from vsview.app.settings.secrets import SecretsManager
 from vsview.app.views.components import Accordion
+from vsview.vsenv import QtEventLoop
 
 pytestmark = [pytest.mark.unit, pytest.mark.qt]
 
@@ -50,6 +51,11 @@ def script(tmp_path: Path) -> Path:
 
 
 @pytest.fixture(autouse=True)
+def qt_event_loop(qt_event_loop: QtEventLoop) -> QtEventLoop:
+    return qt_event_loop
+
+
+@pytest.fixture(autouse=True)
 def warnings_shown(mocker: MockerFixture) -> MagicMock:
     """Record the warning message boxes, which would otherwise block the test in a modal loop."""
     return mocker.patch.object(QMessageBox, "warning", return_value=QMessageBox.StandardButton.Ok)
@@ -62,6 +68,8 @@ def _entry(field: str, metadata: Any) -> SettingEntry:
 def _open_dialog(qtbot: QtBot, script_path: Path | None = None) -> SettingsDialog:
     dialog = SettingsDialog(script_path)
     qtbot.addWidget(dialog)
+    if dialog._loading_secret_widgets:
+        qtbot.waitUntil(lambda: not dialog._loading_secret_widgets)
     return dialog
 
 

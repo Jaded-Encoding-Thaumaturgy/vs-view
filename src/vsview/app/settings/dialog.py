@@ -8,8 +8,17 @@ from pathlib import Path
 from typing import Any, Literal, Self, override
 
 from jetpytools import cachedproperty, classproperty
-from PySide6.QtCore import QAbstractAnimation, QCoreApplication, QEvent, QObject, QPoint, Qt, Slot
-from PySide6.QtGui import QKeyEvent, QKeySequence
+from PySide6.QtCore import (
+    QAbstractAnimation,
+    QCoreApplication,
+    QEvent,
+    QObject,
+    QPoint,
+    QSignalBlocker,
+    QSize,
+    Qt,
+    Slot,
+)
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -32,8 +41,10 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from shiboken6 import Shiboken
 
 from ...assets import IconName
+from ...vsenv import TaskLane, to_thread_in_lane
 from ..icon import IconReloadMixin
 from ..views.components import Accordion
 from ..whats_this import format_whats_this
@@ -276,8 +287,12 @@ class SettingsDialog(QDialog, IconReloadMixin):
 
         self._global_widgets = dict[str, QWidget]()
         self._local_widgets = dict[str, QWidget]()
+        self._shortcut_widgets = ShortcutWidgets()
+        self._shortcuts_loaded = False
+        self._loading_secret_widgets = set[QWidget]()
         self._wheel_filter = WheelEventFilter(self)
         self._updating_shortcuts_ui = False
+        self.shortcuts_tab: SettingsTab | None = None
 
         self.setWindowTitle("Settings")
         self.setWindowFlag(Qt.WindowType.WindowContextHelpButtonHint, True)
@@ -294,6 +309,7 @@ class SettingsDialog(QDialog, IconReloadMixin):
     def deleteLater(self) -> None:
         self._global_widgets.clear()
         self._local_widgets.clear()
+        self._loading_secret_widgets.clear()
         super().deleteLater()
 
     @classproperty
@@ -321,14 +337,12 @@ class SettingsDialog(QDialog, IconReloadMixin):
 
         self.global_tab = self._create_global_tab()
         self.local_tab = self._create_local_tab()
-        self.shortcuts_tab = self._create_shortcuts_tab()
-
-        # Update shortcut conflicts
-        self._on_shortcut_changed()
+        self._shortcuts_placeholder = QWidget(self)
 
         self.tab_widget.addTab(self.global_tab, "Global")
         self.tab_widget.addTab(self.local_tab, "Local")
-        self.tab_widget.addTab(self.shortcuts_tab, "Shortcuts")
+        self.tab_widget.addTab(self._shortcuts_placeholder, "Shortcuts")
+        self.tab_widget.currentChanged.connect(self._on_tab_changed)
         self.tab_widget.setTabWhatsThis(
             0,
             format_whats_this(
@@ -572,31 +586,63 @@ class SettingsDialog(QDialog, IconReloadMixin):
                 else:
                     entry.metadata.populate(widget, settings.get_nested_value(entry.metadata.depends_on))
 
-        # Load registry-driven global settings
-        for entry in self.global_settings_registry:
-            if (widget := self._global_widgets.get(entry.key)) is None:
-                continue
-            populate_if_supported(entry, widget, global_settings)
+        pending_secrets = list[tuple[SettingEntry[Any], SecretWidgetMetadata[Any], QWidget, Any]]()
 
-            value = global_settings.get_nested_value(entry.key)
-            try:
-                entry.metadata.load_value(widget, value)
-            except Exception:
-                logger.exception("The entry %s couldn't be load with the error:", entry)
-
-        # Load local settings if available
-        if self._script_path:
-            local_settings = SettingsManager.get_local_settings(self._script_path)
-            for entry in self.local_settings_registry:
-                if (widget := self._local_widgets.get(entry.key)) is None:
+        def load_scope(registry: list[SettingEntry], widgets: dict[str, QWidget], settings: BaseSettings) -> None:
+            for entry in registry:
+                if (widget := widgets.get(entry.key)) is None:
                     continue
-                populate_if_supported(entry, widget, local_settings)
+                populate_if_supported(entry, widget, settings)
 
-                value = local_settings.get_nested_value(entry.key)
+                value = settings.get_nested_value(entry.key)
+                if isinstance(entry.metadata, SecretWidgetMetadata):
+                    entry.metadata.prepare_load(widget)
+                    pending_secrets.append((entry, entry.metadata, widget, value))
+                    continue
+
                 try:
                     entry.metadata.load_value(widget, value)
                 except Exception:
                     logger.exception("The entry %s couldn't be load with the error:", entry)
+
+        load_scope(self.global_settings_registry, self._global_widgets, global_settings)
+
+        if self._script_path:
+            local_settings = SettingsManager.get_local_settings(self._script_path)
+            load_scope(self.local_settings_registry, self._local_widgets, local_settings)
+
+        if not pending_secrets:
+            return
+
+        for _, _, widget, _ in pending_secrets:
+            self._loading_secret_widgets.add(widget)
+            widget.setEnabled(False)
+
+        def fetch_all() -> list[tuple[Any, bool]]:
+            results = list[tuple[Any, bool]]()
+            for entry, meta, _, value in pending_secrets:
+                try:
+                    results.append((meta.fetch_secret(value), True))
+                except Exception:
+                    logger.exception("The entry %s couldn't be load with the error:", entry)
+                    results.append((None, False))
+            return results
+
+        def apply_all(results: list[tuple[Any, bool]]) -> None:
+            for (entry, meta, widget, _), (secret_data, ok) in zip(pending_secrets, results, strict=True):
+                self._loading_secret_widgets.discard(widget)
+                if not Shiboken.isValid(widget):
+                    continue
+                widget.setEnabled(True)
+                if not ok:
+                    continue
+                try:
+                    meta.apply_secret(widget, secret_data)
+                except Exception:
+                    logger.exception("The entry %s couldn't be load with the error:", entry)
+
+        fut = to_thread_in_lane(TaskLane.WAITER, self, "LoadSettingsSecrets", fetch_all)
+        fut.map(apply_all, on_loop=True, owner=self)
 
     def _wire_setting_dependencies(self) -> None:
         def on_parent_combobox_changed(meta: Dropdown, target: QComboBox, parent: QComboBox, index: int) -> None:
@@ -635,8 +681,14 @@ class SettingsDialog(QDialog, IconReloadMixin):
         data = SettingsManager.global_settings.model_dump()
 
         for entry in self.global_settings_registry:
-            if (widget := self._global_widgets.get(entry.key)) is None or (
-                isinstance(entry.metadata, Dropdown) and isinstance(widget, QComboBox) and widget.currentIndex() == -1
+            if (
+                (widget := self._global_widgets.get(entry.key)) is None
+                or widget in self._loading_secret_widgets
+                or (
+                    isinstance(entry.metadata, Dropdown)
+                    and isinstance(widget, QComboBox)
+                    and widget.currentIndex() == -1
+                )
             ):
                 continue
             try:
@@ -666,8 +718,14 @@ class SettingsDialog(QDialog, IconReloadMixin):
         data = local_settings.model_dump()
 
         for entry in self.local_settings_registry:
-            if (widget := self._local_widgets.get(entry.key)) is None or (
-                isinstance(entry.metadata, Dropdown) and isinstance(widget, QComboBox) and widget.currentIndex() == -1
+            if (
+                (widget := self._local_widgets.get(entry.key)) is None
+                or widget in self._loading_secret_widgets
+                or (
+                    isinstance(entry.metadata, Dropdown)
+                    and isinstance(widget, QComboBox)
+                    and widget.currentIndex() == -1
+                )
             ):
                 continue
             try:
@@ -684,6 +742,30 @@ class SettingsDialog(QDialog, IconReloadMixin):
         _validate_plugin_entries(data["plugins"], "local")
 
         return LocalSettings.model_validate(data)
+
+    @Slot(int)
+    def _on_tab_changed(self, index: int) -> None:
+        if self._shortcuts_loaded or self.tab_widget.widget(index) is not self._shortcuts_placeholder:
+            return
+
+        self._shortcuts_loaded = True
+        self.tab_widget.setUpdatesEnabled(False)
+        try:
+            self.shortcuts_tab = self._create_shortcuts_tab()
+            self._on_shortcut_changed()
+
+            if (idx := self.tab_widget.indexOf(self._shortcuts_placeholder)) < 0:
+                return
+
+            whats_this = self.tab_widget.tabWhatsThis(idx)
+            with QSignalBlocker(self.tab_widget):
+                self.tab_widget.removeTab(idx)
+                self._shortcuts_placeholder.deleteLater()
+                self.tab_widget.insertTab(idx, self.shortcuts_tab, "Shortcuts")
+                self.tab_widget.setTabWhatsThis(idx, whats_this)
+                self.tab_widget.setCurrentIndex(idx)
+        finally:
+            self.tab_widget.setUpdatesEnabled(True)
 
     @Slot()
     def _on_ok(self) -> None:
@@ -751,7 +833,11 @@ class SettingsDialog(QDialog, IconReloadMixin):
 
         for registry, widgets in scopes:
             for entry in registry:
-                if not isinstance(entry.metadata, SecretWidgetMetadata) or (widget := widgets.get(entry.key)) is None:
+                if (
+                    not isinstance(entry.metadata, SecretWidgetMetadata)
+                    or (widget := widgets.get(entry.key)) is None
+                    or widget in self._loading_secret_widgets
+                ):
                     continue
                 try:
                     entry.metadata.store_secret(widget)

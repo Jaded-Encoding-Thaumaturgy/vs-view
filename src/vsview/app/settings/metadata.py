@@ -151,6 +151,22 @@ class WidgetMetadataWithDependency[W: QWidget](WidgetMetadata[W]):
 class SecretWidgetMetadata[W: QWidget](WidgetMetadata[W]):
     """Base class for widget metadata that keeps its secret in the keyring."""
 
+    def prepare_load(self, widget: W) -> None:
+        """Prepare the widget on the main thread before fetching its secret."""
+
+    @abstractmethod
+    def fetch_secret(self, value: Any) -> Any:
+        """Fetch secret data from the keyring (safe to run off the main thread)."""
+
+    @abstractmethod
+    def apply_secret(self, widget: W, secret_data: Any) -> None:
+        """Apply fetched secret data to the widget on the main thread."""
+
+    @override
+    def load_value(self, widget: W, value: Any) -> None:
+        self.prepare_load(widget)
+        self.apply_secret(widget, self.fetch_secret(value))
+
     @abstractmethod
     def read_value(self, widget: W) -> Any:
         """Get the value for the settings model, without touching the keyring."""
@@ -183,8 +199,7 @@ class Login(SecretWidgetMetadata[LoginCredentialsInput]):
     def create_widget(self, parent: QWidget | None = None) -> LoginCredentialsInput:
         return LoginCredentialsInput(parent)
 
-    @override
-    def load_value(self, widget: LoginCredentialsInput, value: str) -> None:
+    def fetch_secret(self, value: str) -> tuple[str, str]:
         username = value
         password = ""
 
@@ -194,8 +209,12 @@ class Login(SecretWidgetMetadata[LoginCredentialsInput]):
             username = cred.username
             password = cred.password or ""
 
-        widget.credentials = (username or "", password or "")
-        widget.setProperty("_old_username", username or "")
+        return username or "", password or ""
+
+    def apply_secret(self, widget: LoginCredentialsInput, secret_data: tuple[str, str]) -> None:
+        username, password = secret_data
+        widget.credentials = (username, password)
+        widget.setProperty("_old_username", username)
 
     @override
     def read_value(self, widget: LoginCredentialsInput) -> Any:
@@ -248,14 +267,16 @@ class SecretLineEdit(SecretWidgetMetadata[QLineEdit]):
         return QLineEdit(parent, echoMode=self.echo_mode, placeholderText=self.placeholder_text)
 
     @override
-    def load_value(self, widget: QLineEdit, value: Any) -> None:
+    def prepare_load(self, widget: QLineEdit) -> None:
         widget.setProperty(LOADED_PROPERTY, None)
         widget.setProperty(LOAD_FAILED_PROPERTY, True)
 
-        secret = SecretsManager.get(self.namespace, self.context, self.key) or ""
-        widget.setText(secret)
+    def fetch_secret(self, value: Any) -> str:
+        return SecretsManager.get(self.namespace, self.context, self.key) or ""
 
-        widget.setProperty(LOADED_PROPERTY, secret)
+    def apply_secret(self, widget: QLineEdit, secret_data: str) -> None:
+        widget.setText(secret_data)
+        widget.setProperty(LOADED_PROPERTY, secret_data)
         widget.setProperty(LOAD_FAILED_PROPERTY, False)
 
     @override
