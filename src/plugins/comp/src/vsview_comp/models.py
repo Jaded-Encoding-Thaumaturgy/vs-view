@@ -70,6 +70,10 @@ class ComparisonImage(NamedTuple):
     frame_no: int
     timestamp: str
 
+    @property
+    def pict_type_label(self) -> str:
+        return f"({self.pict_type})" if self.pict_type != "?" else ""
+
 
 class ComparisonSource(NamedTuple):
     name: str
@@ -123,13 +127,15 @@ class SlowPicsSources(NamedTuple):
 
                 for i, (source_name, images) in enumerate(self.sources):
                     payload[f"comparisons[{j}].images[{i}].name"] = (
-                        f"{source_name}{f' ({images[j].pict_type})' if images[j].pict_type != '?' else ''}"
+                        f"{source_name} {images[j].pict_type_label}".rstrip()
                     )
             else:
                 # Single source collection
                 source_name, images = self.sources[0]
                 image = images[j]
-                payload[f"images[{j}].name"] = f"{image.timestamp} / {image.frame_no} - {source_name}"
+                payload[f"images[{j}].name"] = (
+                    f"{image.timestamp} / {image.frame_no} - {source_name} {image.pict_type_label}".rstrip()
+                )
 
         if self.public:
             payload |= {f"tags[{i}]": tag for i, tag in enumerate(self.tags)}
