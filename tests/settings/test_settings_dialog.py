@@ -11,19 +11,31 @@ import pytest
 from keyring.backends.fail import Keyring as FailKeyring
 from pydantic import BaseModel
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QKeySequence
-from PySide6.QtWidgets import QComboBox, QDialogButtonBox, QFormLayout, QLineEdit, QMessageBox, QWidget
+from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtWidgets import (
+    QComboBox,
+    QDialogButtonBox,
+    QFormLayout,
+    QKeySequenceEdit,
+    QLineEdit,
+    QMessageBox,
+    QTreeWidgetItem,
+    QWidget,
+)
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
 
 from vsview.app.plugins import specs
 from vsview.app.plugins.manager import PluginManager
-from vsview.app.settings.dialog import SettingsDialog
+from vsview.app.settings.action import ActionID
+from vsview.app.settings.dialog import SettingsDialog, SettingsTab
 from vsview.app.settings.manager import SettingsManager
-from vsview.app.settings.metadata import Dropdown, LineEdit, SecretLineEdit
+from vsview.app.settings.metadata import ColorPicker, Dropdown, FilePicker, LineEdit, ListEdit, SecretLineEdit
 from vsview.app.settings.models import GlobalSettings, SettingEntry, ShortcutConfig, extract_settings
 from vsview.app.settings.secrets import SecretsManager
+from vsview.app.settings.shortcuts import ShortcutManager
 from vsview.app.views.components import Accordion
+from vsview.app.whats_this import format_whats_this
 from vsview.vsenv import QtEventLoop
 
 pytestmark = [pytest.mark.unit, pytest.mark.qt]
@@ -491,19 +503,354 @@ def test_settings_dialog_propagates_whats_this_to_widget_label_accordion_and_nav
     assert len(matching_labels) == 1
     assert matching_labels[0].whatsThis() == "<p>Field help</p>"
 
-    plugin_accordion = next(
-        acc for acc in dialog.global_tab.findChildren(Accordion) if acc.header.text().strip() == PLUGIN_SECTION
-    )
+    plugin_accordion = _find_accordion(dialog.global_tab, PLUGIN_SECTION)
     assert plugin_accordion.header.whatsThis() == "<p>Section help</p>"
 
-    plugins_root = next(
-        item
-        for i in range(dialog.global_tab.tree.topLevelItemCount())
-        if (item := dialog.global_tab.tree.topLevelItem(i)) is not None and item.text(0) == "Plugins"
-    )
+    plugins_root = _find_top_tree_item(dialog.global_tab, "Plugins")
     plugin_item = next(
         child
         for i in range(plugins_root.childCount())
         if (child := plugins_root.child(i)) is not None and child.text(0) == "Test Plugin"
     )
     assert plugin_item.whatsThis(0) == "<p>Section help</p>"
+
+
+def _find_top_tree_item(tab: SettingsTab, title: str) -> QTreeWidgetItem:
+    return next(
+        item
+        for i in range(tab.tree.topLevelItemCount())
+        if (item := tab.tree.topLevelItem(i)) is not None and item.text(0) == title
+    )
+
+
+def _find_accordion(tab: SettingsTab, title: str) -> Accordion:
+    return next(acc for acc in tab.findChildren(Accordion) if acc.header.text().strip() == title)
+
+
+def _find_filter_action(dialog: SettingsDialog, token: str) -> QAction:
+    return next(action for action in dialog.filter_menu.actions() if token in action.text())
+
+
+def _set_shortcut_override(action_id: ActionID, key: str) -> None:
+    shortcuts = SettingsManager.global_settings.shortcuts
+    for idx, config in enumerate(shortcuts):
+        if config.action_id == action_id:
+            shortcuts[idx] = ShortcutConfig(action_id=action_id, key_sequence=QKeySequence(key), is_custom=True)
+            return
+    shortcuts.append(ShortcutConfig(action_id=action_id, key_sequence=QKeySequence(key), is_custom=True))
+
+
+def test_search_filters_rows_sections_tree_and_updates_tab_badges_without_switching(
+    qtbot: QtBot, register_entries: RegisterEntries, script: Path
+) -> None:
+    register_entries([GLOBAL_OPTION], [LOCAL_COUNT])
+    SettingsManager.global_settings.plugins[PLUGIN_ID] = {"option": "original"}
+    SettingsManager.get_local_settings(script).plugins[PLUGIN_ID] = {"count": 1}
+    dialog = _open_shown_dialog(qtbot, script)
+
+    assert dialog.focusWidget() is dialog.search_edit
+    assert dialog.shortcuts_tab is None
+
+    dialog.search_edit.setText("global-option")
+    qtbot.waitUntil(lambda: dialog.tab_widget.tabText(0) == "Global (1)")
+
+    assert dialog.tab_widget.currentIndex() == 0
+    assert dialog.shortcuts_tab is None
+    assert dialog.tab_widget.tabText(1) == "Local (0)"
+    assert dialog.tab_widget.tabText(2) == "Shortcuts (0)"
+
+    assert _find_top_tree_item(dialog.global_tab, "Plugins").isHidden() is False
+    assert _find_top_tree_item(dialog.global_tab, "Playback").isHidden() is True
+    assert _find_accordion(dialog.global_tab, "Playback").isHidden() is True
+    assert _find_by_tooltip(dialog, QLineEdit, "global-option").isHidden() is False
+
+
+def test_search_expands_collapsed_accordions_and_restores_state_on_clear(
+    qtbot: QtBot, register_entries: RegisterEntries
+) -> None:
+    register_entries([GLOBAL_OPTION], [])
+    SettingsManager.global_settings.plugins[PLUGIN_ID] = {"option": "original"}
+    dialog = _open_shown_dialog(qtbot)
+
+    plugin_section = _find_accordion(dialog.global_tab, PLUGIN_SECTION)
+    plugin_section.set_expanded(False, animate=False)
+    assert plugin_section.header.isChecked() is False
+
+    dialog.search_edit.setText("global-option")
+    qtbot.waitUntil(lambda: dialog.tab_widget.tabText(0) == "Global (1)")
+    assert plugin_section.isHidden() is False
+    assert plugin_section.header.isChecked() is True
+
+    dialog.search_edit.clear()
+    qtbot.waitUntil(lambda: dialog.tab_widget.tabText(0) == "Global")
+    assert plugin_section.header.isChecked() is False
+
+
+def test_search_preserves_tree_visibility_and_selection_across_inactive_tabs_and_zero_matches(
+    qtbot: QtBot, register_entries: RegisterEntries, script: Path
+) -> None:
+    parent_entry: SettingEntry[Any] = SettingEntry(
+        f"plugins.{PLUGIN_ID}.parent_opt",
+        PLUGIN_SECTION,
+        LineEdit(label="Parent Opt", tooltip="parent-only-token"),
+    )
+    child_entry: SettingEntry[Any] = SettingEntry(
+        f"plugins.{PLUGIN_ID}.child_opt",
+        f"{PLUGIN_SECTION} - Sub",
+        LineEdit(label="Child Opt", tooltip="child-only-token"),
+    )
+    register_entries([parent_entry, child_entry], [LOCAL_COUNT])
+    SettingsManager.global_settings.plugins[PLUGIN_ID] = {"parent_opt": "a", "child_opt": "b"}
+    SettingsManager.get_local_settings(script).plugins[PLUGIN_ID] = {"count": 1}
+    dialog = _open_shown_dialog(qtbot, script)
+
+    dialog.tab_widget.setCurrentIndex(1)
+    dialog.search_edit.setText("parent-only-token")
+    qtbot.waitUntil(lambda: dialog.tab_widget.tabText(0) == "Global (1)")
+
+    dialog.tab_widget.setCurrentIndex(0)
+    plugins_root = _find_top_tree_item(dialog.global_tab, "Plugins")
+    assert plugins_root.isHidden() is False
+    parent_item = next(
+        child
+        for i in range(plugins_root.childCount())
+        if (child := plugins_root.child(i)) is not None and child.text(0) == "Test Plugin"
+    )
+    assert parent_item.isHidden() is False
+    assert dialog.global_tab.tree.currentItem() is parent_item
+
+    dialog.search_edit.setText("zzzz_nonexistent_token")
+    qtbot.waitUntil(lambda: dialog.tab_widget.tabText(0) == "Global (0)")
+    assert dialog.global_tab.tree.currentItem() is None
+
+    dialog.search_edit.clear()
+    qtbot.waitUntil(lambda: dialog.tab_widget.tabText(0) == "Global")
+    restored = dialog.global_tab.tree.currentItem()
+    assert restored is not None
+    assert restored.isHidden() is False
+
+
+def test_search_descriptions_opt_in_matches_field_help_without_section_or_doc_link_pollution(
+    qtbot: QtBot, register_entries: RegisterEntries
+) -> None:
+    documented: SettingEntry[Any] = SettingEntry(
+        f"plugins.{PLUGIN_ID}.secret_word",
+        PLUGIN_SECTION,
+        LineEdit(
+            label="Custom Field",
+            tooltip="custom-field-tip",
+            whats_this=format_whats_this(
+                "Uses unique_zyxwvut_token inside help prose.",
+                title="Custom Field",
+                doc_path="usage/configuration/",
+            ),
+        ),
+        section_whats_this="<p>Section summary mentioning unique_section_only_token.</p>",
+    )
+    register_entries([documented], [])
+    SettingsManager.global_settings.plugins[PLUGIN_ID] = {"secret_word": "x"}
+    dialog = _open_shown_dialog(qtbot)
+
+    dialog.search_edit.setText("unique_zyxwvut_token")
+    qtbot.waitUntil(lambda: dialog.tab_widget.tabText(0) == "Global (0)")
+
+    _find_filter_action(dialog, "@desc").trigger()
+    assert dialog.filter_button.text() == "Filters (1)"
+    assert dialog.tab_widget.tabText(0) == "Global (1)"
+
+    dialog.search_edit.setText("unique_section_only_token @desc")
+    qtbot.waitUntil(lambda: dialog.tab_widget.tabText(0) == "Global (0)")
+
+    dialog.search_edit.setText("read more in the documentation @desc")
+    qtbot.waitUntil(lambda: dialog.tab_widget.tabText(0) == "Global (0)")
+
+
+def test_empty_state_clear_button_and_menu_clear_search_reset_filter(
+    qtbot: QtBot, register_entries: RegisterEntries
+) -> None:
+    register_entries([GLOBAL_OPTION], [])
+    SettingsManager.global_settings.plugins[PLUGIN_ID] = {"option": "original"}
+    dialog = _open_shown_dialog(qtbot)
+
+    dialog.search_edit.setText("zzzz_no_match @desc")
+    qtbot.waitUntil(lambda: dialog.tab_widget.tabText(0) == "Global (0)")
+    assert dialog.global_tab.empty_state.isVisible() is True
+
+    qtbot.mouseClick(dialog.global_tab.clear_filter_button, Qt.MouseButton.LeftButton)
+    assert dialog.search_edit.text() == ""
+    assert dialog.tab_widget.tabText(0) == "Global"
+    assert dialog.filter_button.text() == "Filters"
+    assert dialog.global_tab.empty_state.isVisible() is False
+
+    dialog.search_edit.setText("global-option")
+    qtbot.waitUntil(lambda: dialog.tab_widget.tabText(0) == "Global (1)")
+    clear_action = next(action for action in dialog.filter_menu.actions() if action.text() == "Clear search")
+    clear_action.trigger()
+    assert dialog.search_edit.text() == ""
+    assert dialog.tab_widget.tabText(0) == "Global"
+
+
+def test_modified_filter_tracks_live_edits_and_keeps_rows_stable_while_editing(
+    qtbot: QtBot, register_entries: RegisterEntries
+) -> None:
+    register_entries([GLOBAL_OPTION, GLOBAL_SECRET], [])
+    SettingsManager.global_settings.plugins[PLUGIN_ID] = {"option": "original", "token": None}
+    dialog = _open_shown_dialog(qtbot)
+
+    option_widget = _find_by_tooltip(dialog, QLineEdit, "global-option")
+    secret_widget = _find_by_tooltip(dialog, QLineEdit, "global-secret")
+    option_widget.setText("edited")
+    secret_widget.setText("my-token")
+
+    _find_filter_action(dialog, "@modified").trigger()
+    assert dialog.search_edit.text() == "@modified"
+    assert option_widget.isHidden() is False
+    assert secret_widget.isHidden() is False
+
+    # Reverting while @modified is active keeps the row visible until the filter is re-run
+    option_widget.setText("original")
+    assert option_widget.isHidden() is False
+
+
+def test_modified_filter_ignores_untouched_canonicalized_defaults(
+    qtbot: QtBot, init_plugin_manager: PluginManager, register_entries: RegisterEntries
+) -> None:
+    class CanonicalPluginSettings(BaseModel):
+        color: str = "#FFD64F"
+        items: list[str] = ["b", "a"]
+        optional_text: str | None = None
+        executable: str = ""
+
+    class CanonicalPlugin:
+        identifier = PLUGIN_ID
+        display_name = "Test Plugin"
+        global_settings_model = CanonicalPluginSettings
+        local_settings_model: None = None
+
+        @specs.hookimpl
+        def vsview_register_tooldock(self) -> type[CanonicalPlugin]:
+            return CanonicalPlugin
+
+    plugin = CanonicalPlugin()
+    init_plugin_manager.manager.register(plugin, name="canonical_plugin")
+    try:
+        entries = [
+            _entry("color", ColorPicker(label="Color", tooltip="canon-color")),
+            _entry("items", ListEdit(label="Items", value_type=str, tooltip="canon-items", sort=True)),
+            _entry("optional_text", LineEdit(label="Optional", tooltip="canon-opt")),
+            _entry("executable", FilePicker(label="Executable", tooltip="canon-file")),
+        ]
+        register_entries(entries, [])
+        SettingsManager.global_settings.plugins[PLUGIN_ID] = CanonicalPluginSettings()
+        dialog = _open_shown_dialog(qtbot)
+
+        _find_filter_action(dialog, "@modified").trigger()
+
+        assert dialog.tab_widget.tabText(0) == "Global (0)"
+    finally:
+        init_plugin_manager.manager.unregister(plugin)
+
+
+def test_shortcut_conflict_filter_stays_lazy_and_updates_badge_on_live_resolution(
+    qtbot: QtBot, register_entries: RegisterEntries
+) -> None:
+    register_entries([], [])
+    _set_shortcut_override(ActionID.PLAY_PAUSE, "F9")
+    _set_shortcut_override(ActionID.SEEK_NEXT_FRAME, "F9")
+    dialog = _open_shown_dialog(qtbot)
+
+    _find_filter_action(dialog, "@conflict").trigger()
+    assert dialog.shortcuts_tab is None
+    assert dialog.tab_widget.tabText(0) == "Global (0)"
+    assert dialog.tab_widget.tabText(2) == "Shortcuts (2)"
+
+    dialog.tab_widget.setCurrentIndex(2)
+    assert dialog.shortcuts_tab is not None
+    visible_editors = [e for e in dialog.shortcuts_tab.findChildren(QKeySequenceEdit) if e.isVisible()]
+    assert len(visible_editors) == 2
+
+    # Resolving a conflict updates the tab count badge without hiding the row mid-edit
+    visible_editors[0].setKeySequence(QKeySequence("Ctrl+Alt+F9"))
+    assert dialog.tab_widget.tabText(2) == "Shortcuts (0)"
+    assert visible_editors[0].isVisible() is True
+
+
+def test_shortcut_unbound_filter_matches_cleared_shortcuts(qtbot: QtBot, register_entries: RegisterEntries) -> None:
+    register_entries([], [])
+    baseline_unbound = sum(
+        1 for aid in ShortcutManager.definitions if SettingsManager.global_settings.get_key(aid).isEmpty()
+    )
+    _set_shortcut_override(ActionID.SEEK_PREVIOUS_FRAME, "")
+    dialog = _open_shown_dialog(qtbot)
+
+    _find_filter_action(dialog, "@unbound").trigger()
+
+    assert dialog.shortcuts_tab is None
+    assert dialog.tab_widget.tabText(2) == f"Shortcuts ({baseline_unbound + 1})"
+
+
+def test_search_enter_focuses_first_focusable_widget_and_skips_labels(
+    qtbot: QtBot, register_entries: RegisterEntries, script: Path
+) -> None:
+    file_entry = _entry("exe", FilePicker(label="Executable", tooltip="local-file-picker"))
+    register_entries([], [file_entry])
+    SettingsManager.get_local_settings(script).plugins[PLUGIN_ID] = {"exe": ""}
+    dialog = _open_shown_dialog(qtbot, script)
+
+    dialog.tab_widget.setCurrentIndex(1)
+    dialog.search_edit.setFocus()
+    qtbot.keyClick(dialog.search_edit, Qt.Key.Key_Return)
+
+    # Skips the non-focusable Script > Path QLabel and focuses a real input widget
+    assert dialog.isVisible() is True
+    assert dialog.focusWidget() is not dialog.search_edit
+
+    dialog.search_edit.setFocus()
+    dialog.search_edit.setText("local-file-picker")
+    qtbot.keyClick(dialog.search_edit, Qt.Key.Key_Return)
+    picker = _find_by_tooltip(dialog, QWidget, "local-file-picker")
+    assert dialog.focusWidget() is picker.focusProxy()
+
+
+def test_escape_clears_search_during_debounce_without_closing_and_cancel_closes(
+    qtbot: QtBot, register_entries: RegisterEntries
+) -> None:
+    register_entries([GLOBAL_OPTION], [])
+    SettingsManager.global_settings.plugins[PLUGIN_ID] = {"option": "original"}
+    dialog = _open_shown_dialog(qtbot)
+
+    # Press Esc immediately before the 120 ms debounce timer fires
+    dialog.search_edit.setText("global-option")
+    qtbot.keyClick(dialog, Qt.Key.Key_Escape)
+    assert dialog.isVisible() is True
+    assert dialog.search_edit.text() == ""
+
+    dialog.search_edit.setText("global-option")
+    qtbot.waitUntil(lambda: dialog.tab_widget.tabText(0) == "Global (1)")
+    cancel_btn = dialog.button_box.button(QDialogButtonBox.StandardButton.Cancel)
+    assert cancel_btn is not None
+    qtbot.mouseClick(cancel_btn, Qt.MouseButton.LeftButton)
+    assert dialog.isVisible() is False
+
+
+def test_ctrl_f_focuses_search_from_setting_widgets_and_is_captured_by_shortcut_editor(
+    qtbot: QtBot, register_entries: RegisterEntries
+) -> None:
+    register_entries([GLOBAL_OPTION], [])
+    SettingsManager.global_settings.plugins[PLUGIN_ID] = {"option": "original"}
+    dialog = _open_shown_dialog(qtbot)
+
+    option_widget = _find_by_tooltip(dialog, QLineEdit, "global-option")
+    option_widget.setFocus()
+    qtbot.keyClick(option_widget, Qt.Key.Key_F, Qt.KeyboardModifier.ControlModifier)
+    assert dialog.focusWidget() is dialog.search_edit
+
+    dialog.tab_widget.setCurrentIndex(2)
+    assert dialog.shortcuts_tab is not None
+    first_editor = dialog.shortcuts_tab.findChildren(QKeySequenceEdit)[0]
+    inner_edit = first_editor.findChild(QLineEdit)
+    assert inner_edit is not None
+    inner_edit.setFocus()
+    qtbot.keyClick(inner_edit, Qt.Key.Key_F, Qt.KeyboardModifier.ControlModifier)
+    assert first_editor.keySequence() == QKeySequence("Ctrl+F")
+    assert dialog.focusWidget() is not dialog.search_edit

@@ -48,6 +48,8 @@ class LoginCredentialsInput(QWidget):
         self.password_edit.setEchoMode(QLineEdit.EchoMode.PasswordEchoOnEdit)
         layout.addWidget(self.password_edit)
 
+        self.setFocusProxy(self.username_edit)
+
     @property
     def credentials(self) -> tuple[str, str]:
         return self.username_edit.text().strip(), self.password_edit.text()
@@ -97,7 +99,9 @@ class ColorPickerInput(QWidget):
         self.hex_edit.editingFinished.connect(self._on_hex_edited)
 
         layout.addWidget(self.hex_edit)
-        if not show_hex:
+        if show_hex:
+            self.setFocusProxy(self.hex_edit)
+        else:
             self.hex_edit.hide()
 
         layout.addStretch()
@@ -197,6 +201,7 @@ class ListEditWidget[T](QWidget, IconReloadMixin):
         self.list_widget.setDragDropMode(QListWidget.DragDropMode.InternalMove)
         self.list_widget.setDefaultDropAction(Qt.DropAction.MoveAction)
         layout.addWidget(self.list_widget)
+        self.setFocusProxy(self.list_widget)
 
         btn_layout = QHBoxLayout()
         btn_layout.setSpacing(4)
@@ -306,6 +311,7 @@ class PathListEditWidget(QWidget, IconReloadMixin):
         self.list_widget.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.MinimumExpanding)
         self.list_widget.setMaximumHeight(100)
         layout.addWidget(self.list_widget)
+        self.setFocusProxy(self.list_widget)
 
         btn_layout = QHBoxLayout()
         btn_layout.setSpacing(4)
@@ -363,6 +369,7 @@ class FilePickerWidget(QWidget, IconReloadMixin):
         self.line_edit = QLineEdit(self)
         self.line_edit.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         layout.addWidget(self.line_edit)
+        self.setFocusProxy(self.line_edit)
 
         self.browse_btn = self.make_tool_button(IconName.FILE_IMPORT, "Browse File", self)
         self.browse_btn.clicked.connect(self._browse_file)

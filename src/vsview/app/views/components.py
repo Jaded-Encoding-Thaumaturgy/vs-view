@@ -15,6 +15,7 @@ from PySide6.QtCore import (
     QPropertyAnimation,
     QRectF,
     QSequentialAnimationGroup,
+    QSignalBlocker,
     QSize,
     Qt,
     QTime,
@@ -564,10 +565,7 @@ class Accordion(QFrame):
         self.animation.finished.connect(self._on_animation_finished)
 
         if collapsed:
-            self.content.setMaximumHeight(0)
-            self.content.setMinimumHeight(0)
-            self.content.hide()
-            self.setMaximumHeight(self.header.sizeHint().height() + 4)
+            self.set_expanded(False, animate=False)
 
     def add_widget(self, widget: QWidget) -> None:
         self.content_layout.addWidget(widget)
@@ -586,15 +584,32 @@ class Accordion(QFrame):
         self.content_layout.addLayout(layout)
         return layout
 
-    @Slot()
-    def _on_animation_finished(self) -> None:
-        if not self.header.isChecked():
-            self.content.hide()
-            self.setMaximumHeight(self.header.sizeHint().height() + 4)
-        else:
+    def set_expanded(self, expanded: bool, *, animate: bool = True) -> None:
+        if animate:
+            if self.header.isChecked() != expanded:
+                self.header.setChecked(expanded)
+            return
+
+        self.animation.stop()
+        with QSignalBlocker(self.header):
+            self.header.setChecked(expanded)
+        self.header.setArrowType(Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow)
+        self.content.setUpdatesEnabled(True)
+
+        if expanded:
             self.setMaximumHeight(QWIDGETSIZE_MAX)
             self.content.setMaximumHeight(QWIDGETSIZE_MAX)
-        self.content.setUpdatesEnabled(True)
+            self.content.setMinimumHeight(0)
+            self.content.show()
+        else:
+            self.content.hide()
+            self.content.setMaximumHeight(0)
+            self.content.setMinimumHeight(0)
+            self.setMaximumHeight(self.header.sizeHint().height() + 4)
+
+    @Slot()
+    def _on_animation_finished(self) -> None:
+        self.set_expanded(self.header.isChecked(), animate=False)
 
     @Slot(bool)
     def on_toggle(self, checked: bool) -> None:

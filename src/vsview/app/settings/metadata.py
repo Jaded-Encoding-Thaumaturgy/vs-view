@@ -115,6 +115,10 @@ class WidgetMetadata[W: QWidget](ABC, metaclass=WidgetMetadataMeta):
     def get_value(self, widget: W) -> Any:
         """Get the current value from the widget."""
 
+    def normalize_default(self, default: Any) -> Any:
+        """Canonicalize a model default value to match the form returned by get_value."""
+        return default
+
     @contextmanager
     def apply_transform[T0, T1](self, value: T0, transform: Callable[[T0], T1] | None) -> Generator[T0 | T1]:
         if transform:
@@ -181,6 +185,10 @@ class SecretWidgetMetadata[W: QWidget](WidgetMetadata[W]):
         self.store_secret(widget)
         return value
 
+    def has_value(self, widget: W) -> bool:
+        """Return whether the widget currently holds a configured secret value."""
+        return bool(self.read_value(widget))
+
 
 @dataclass(frozen=True)
 class Login(SecretWidgetMetadata[LoginCredentialsInput]):
@@ -235,6 +243,10 @@ class Login(SecretWidgetMetadata[LoginCredentialsInput]):
             SecretsManager.delete(self.namespace, self.context, username)
 
         widget.setProperty("_old_username", username)
+
+    @override
+    def has_value(self, widget: LoginCredentialsInput) -> bool:
+        return any(widget.credentials)
 
 
 LOADED_PROPERTY: Final[str] = "_loaded_secret"
@@ -303,6 +315,11 @@ class SecretLineEdit(SecretWidgetMetadata[QLineEdit]):
 
         widget.setProperty(LOADED_PROPERTY, secret)
 
+    @override
+    def has_value(self, widget: QLineEdit) -> bool:
+        secret = widget.text().strip() if self.strip else widget.text()
+        return bool(secret)
+
 
 @dataclass(frozen=True, slots=True)
 class ColorPicker(WidgetMetadata[ColorPickerInput]):
@@ -326,6 +343,15 @@ class ColorPicker(WidgetMetadata[ColorPickerInput]):
             if isinstance(value, QColor):
                 return value.name()
             return value
+
+    @override
+    def normalize_default(self, default: Any) -> Any:
+        if self.to_ui is None and self.from_ui is None:
+            if isinstance(default, str) and QColor.isValidColorName(default):
+                return QColor(default).name()
+            if isinstance(default, QColor) and default.isValid():
+                return default.name()
+        return default
 
 
 @dataclass(frozen=True, slots=True)
@@ -359,6 +385,12 @@ class Checkbox(WidgetMetadata[QCheckBox]):
         with self.apply_transform(val, self.from_ui) as value:
             return value
 
+    @override
+    def normalize_default(self, default: Any) -> Any:
+        if self.tristate and self.to_ui is None and self.from_ui is None and isinstance(default, bool):
+            return Qt.CheckState.Checked if default else Qt.CheckState.Unchecked
+        return default
+
 
 @dataclass(frozen=True, slots=True)
 class LineEdit(WidgetMetadata[QLineEdit]):
@@ -379,6 +411,12 @@ class LineEdit(WidgetMetadata[QLineEdit]):
     def get_value(self, widget: QLineEdit) -> Any:
         with self.apply_transform(widget.text(), self.from_ui) as value:
             return self.default_value if not value and self.default_value is not None else value
+
+    @override
+    def normalize_default(self, default: Any) -> Any:
+        if default is None and self.to_ui is None and self.from_ui is None:
+            return self.default_value if self.default_value is not None else ""
+        return default
 
 
 @dataclass(frozen=True, slots=True)
@@ -566,6 +604,14 @@ class PlainTextEdit[T: SupportsRichComparison](WidgetMetadata[QPlainTextEdit]):
         with self.apply_transform(widget.toPlainText(), self.from_ui) as value:
             return value
 
+    @override
+    def normalize_default(self, default: Any) -> Any:
+        if not isinstance(default, list):
+            return default
+        if default:
+            return sorted(set(default))
+        return [self.default_value] if self.default_value is not None else []
+
     def _list_to_ui(self, values: list[T]) -> str:
         return "\n".join(str(v) for v in values)
 
@@ -654,6 +700,17 @@ class ListEdit[T: SupportsRichComparison](WidgetMetadata[ListEditWidget[T]]):
                 value = sorted(value)
             return value
 
+    @override
+    def normalize_default(self, default: Any) -> Any:
+        if not isinstance(default, list):
+            return default
+        value = list(default)
+        if self.unique:
+            value = list(dict.fromkeys(value))
+        if self.sort:
+            value = sorted(value)
+        return value
+
 
 @dataclass(frozen=True, slots=True)
 class WidgetTimeEdit(WidgetMetadata[QTimeEdit]):
@@ -714,6 +771,10 @@ class PathListEdit(WidgetMetadata[PathListEditWidget]):
         with self.apply_transform(widget.get_values(), self.from_ui) as value:
             return sorted(set(value)) if isinstance(value, list) else value
 
+    @override
+    def normalize_default(self, default: Any) -> Any:
+        return sorted(set(default)) if isinstance(default, list) else default
+
 
 @dataclass(frozen=True, slots=True)
 class FilePicker(WidgetMetadata[FilePickerWidget]):
@@ -735,3 +796,9 @@ class FilePicker(WidgetMetadata[FilePickerWidget]):
     def get_value(self, widget: FilePickerWidget) -> Any:
         with self.apply_transform(widget.file_path, self.from_ui) as value:
             return value or None
+
+    @override
+    def normalize_default(self, default: Any) -> Any:
+        if self.to_ui is None and self.from_ui is None:
+            return default or None
+        return default
