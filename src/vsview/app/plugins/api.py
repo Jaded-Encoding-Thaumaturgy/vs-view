@@ -11,7 +11,7 @@ from contextlib import contextmanager
 from datetime import timedelta
 from logging import getLogger
 from pathlib import Path
-from types import SimpleNamespace
+from types import MappingProxyType, SimpleNamespace
 from typing import TYPE_CHECKING, Any, ClassVar, Generic, Literal, Protocol, TypeVar, cast, runtime_checkable
 
 import vapoursynth as vs
@@ -42,6 +42,9 @@ from vsview.vsenv.loop import TaskScope, run_in_loop
 
 from ._controller import get_controller as _get_controller
 from ._interface import (
+    _ACTION_SPEC_ATTR,
+    _ActionSpec,
+    _bind_plugin_shortcuts,
     _GraphicsViewProxy,
     _PlaybackProxy,
     _PluginBaseMeta,
@@ -1023,7 +1026,7 @@ class _PluginBase(Generic[TGlobalSettings, TLocalSettings], metaclass=_PluginBas
     display_name: ClassVar[str]
     """Display name for the plugin."""
 
-    shortcuts: ClassVar[Sequence[ActionDefinition]] = ()
+    shortcuts: ClassVar[Iterable[ActionDefinition]] = ()
     """
     Keyboard shortcuts for this plugin.
 
@@ -1093,6 +1096,17 @@ class WidgetPluginBase(_PluginBase[TGlobalSettings, TLocalSettings], QWidget, me
         QWidget.__init__(self, parent)
         self.api = api
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self._registered_actions, self._registered_shortcuts = _bind_plugin_shortcuts(self)
+
+    @property
+    def registered_actions(self) -> MappingProxyType[str, QAction]:
+        """Read-only mapping of `@action`-decorated QActions keyed by local name."""
+        return self._registered_actions
+
+    @property
+    def registered_shortcuts(self) -> MappingProxyType[str, QShortcut]:
+        """Read-only mapping of `@shortcut`-decorated QShortcuts keyed by local name."""
+        return self._registered_shortcuts
 
     def on_workspace_loaded(self) -> None:
         """
@@ -1418,3 +1432,59 @@ class NodeProcessor(
             The processed node compatible with the player's output requirements.
         """
         raise NotImplementedError
+
+
+def action[F: Callable[..., Any]](
+    name: str,
+    label: str,
+    default_key: str = "",
+    *,
+    tooltip: str | None = None,
+    context: Qt.ShortcutContext = Qt.ShortcutContext.WidgetWithChildrenShortcut,
+    checkable: bool = False,
+) -> Callable[[F], F]:
+    """
+    Decorate a `WidgetPluginBase` or `PluginWorkspace` method to register a managed `QAction`.
+
+    The action is namespaced under `{identifier}.{name}`, added to the widget via `addAction()`,
+    registered with `ShortcutManager`, and exposed in `self.registered_actions[name]`.
+    """
+    if not name or "." in name:
+        raise ValueError(f"Action name {name!r} must be a non-empty local identifier without '.'.")
+
+    spec = _ActionSpec("action", name, label, default_key, context, tooltip, checkable)
+
+    def decorator(func: F) -> F:
+        if hasattr(func, _ACTION_SPEC_ATTR):
+            raise TypeError(f"{func.__qualname__!r} is already decorated with @action or @shortcut.")
+        setattr(func, _ACTION_SPEC_ATTR, spec)
+        return func
+
+    return decorator
+
+
+def shortcut[F: Callable[..., Any]](
+    name: str,
+    label: str,
+    default_key: str = "",
+    *,
+    context: Qt.ShortcutContext = Qt.ShortcutContext.WidgetWithChildrenShortcut,
+) -> Callable[[F], F]:
+    """
+    Decorate a `WidgetPluginBase` or `PluginWorkspace` method to register a managed `QShortcut`.
+
+    The shortcut is namespaced under `{identifier}.{name}`, parented to `self`,
+    registered with `ShortcutManager`, and exposed in `self.registered_shortcuts[name]`.
+    """
+    if not name or "." in name:
+        raise ValueError(f"Shortcut name {name!r} must be a non-empty local identifier without '.'.")
+
+    spec = _ActionSpec("shortcut", name, label, default_key, context)
+
+    def decorator(func: F) -> F:
+        if hasattr(func, _ACTION_SPEC_ATTR):
+            raise TypeError(f"{func.__qualname__!r} is already decorated with @action or @shortcut.")
+        setattr(func, _ACTION_SPEC_ATTR, spec)
+        return func
+
+    return decorator

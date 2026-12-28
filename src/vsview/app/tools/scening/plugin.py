@@ -3,12 +3,11 @@ from __future__ import annotations
 import shutil
 import sys
 from collections.abc import Sequence
-from enum import StrEnum
 from functools import cache
 from itertools import chain, count, cycle, islice
 from logging import getLogger
 from pathlib import Path
-from typing import Annotated, Any, Literal, Self, override
+from typing import Annotated, Any, Literal, override
 from uuid import UUID, uuid4
 
 import pluggy
@@ -32,7 +31,6 @@ from PySide6.QtWidgets import (
 )
 
 from vsview.api import (
-    ActionDefinition,
     Checkbox,
     ColorGenerator,
     Dropdown,
@@ -44,6 +42,7 @@ from vsview.api import (
     NotificationSeverity,
     PluginAPI,
     ScriptScene,
+    ShortcutEnum,
     TaskLane,
     Time,
     VideoOutputProxy,
@@ -86,8 +85,8 @@ def load_plugins() -> None:
     logger.debug("Loaded %d plugins", n)
 
 
-class ShortcutDefinition(StrEnum):
-    definition: ActionDefinition
+class ShortcutDefinition(ShortcutEnum):
+    __action_prefix__ = PLUGIN_IDENTIFIER
 
     CYCLE_TOOLBAR_STYLE = "cycle_toolbar_style", "Cycle toolbar style", ""
 
@@ -100,12 +99,6 @@ class ShortcutDefinition(StrEnum):
     VALIDATE_RANGE = "validate_range", "Validate selected range", "E"
     ADD_SINGLE_FRAME = "add_single_frame", "Add Single Frame", "R"
     REMOVE_RANGE = "remove_range", "Remove selected range", "Delete"
-
-    def __new__(cls, value: str, label: str, default_key: str = "") -> Self:
-        obj = str.__new__(cls, value)
-        obj._value_ = value
-        obj.definition = ActionDefinition(f"{PLUGIN_IDENTIFIER}.{value}", label, default_key)
-        return obj
 
 
 class GlobalSettings(BaseModel):
@@ -181,7 +174,7 @@ class SceningPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
     identifier = PLUGIN_IDENTIFIER
     display_name = PLUGIN_DISPLAY_NAME
 
-    shortcuts = tuple(s.definition for s in ShortcutDefinition)
+    shortcuts = ShortcutDefinition
 
     def __init__(self, parent: QWidget, api: PluginAPI) -> None:
         super().__init__(parent, api)
@@ -461,51 +454,51 @@ class SceningPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
 
     def setup_shortcuts(self) -> None:
         self.api.register_shortcut(
-            ShortcutDefinition.REMOVE_SCENE.definition,
+            ShortcutDefinition.REMOVE_SCENE,
             self.on_remove_scene_triggered,
             self.scenes_view,
             context=Qt.ShortcutContext.WidgetShortcut,
         )
         self.api.register_action(
-            ShortcutDefinition.TOGGLE_RANGE_START.definition,
+            ShortcutDefinition.TOGGLE_RANGE_START,
             self.range_start_action,
             context=Qt.ShortcutContext.WindowShortcut,
         )
         self.api.register_action(
-            ShortcutDefinition.TOGGLE_RANGE_END.definition,
+            ShortcutDefinition.TOGGLE_RANGE_END,
             self.range_end_action,
             context=Qt.ShortcutContext.WindowShortcut,
         )
         self.api.register_shortcut(
-            ShortcutDefinition.TOGGLE_FIRST_FRAME.definition,
+            ShortcutDefinition.TOGGLE_FIRST_FRAME,
             self.on_first_frame_toggle,
             self.range_container,
             context=Qt.ShortcutContext.WindowShortcut,
         )
         self.api.register_shortcut(
-            ShortcutDefinition.TOGGLE_LAST_FRAME.definition,
+            ShortcutDefinition.TOGGLE_LAST_FRAME,
             self.on_last_frame_toggle,
             self.range_container,
             context=Qt.ShortcutContext.WindowShortcut,
         )
         self.api.register_action(
-            ShortcutDefinition.VALIDATE_RANGE.definition,
+            ShortcutDefinition.VALIDATE_RANGE,
             self.add_range_action,
             context=Qt.ShortcutContext.WindowShortcut,
         )
         self.api.register_action(
-            ShortcutDefinition.ADD_SINGLE_FRAME.definition,
+            ShortcutDefinition.ADD_SINGLE_FRAME,
             self.add_frame_action,
             context=Qt.ShortcutContext.WindowShortcut,
         )
         self.api.register_action(
-            ShortcutDefinition.REMOVE_RANGE.definition,
+            ShortcutDefinition.REMOVE_RANGE,
             self.remove_range_action,
             context=Qt.ShortcutContext.WidgetShortcut,
         )
 
         self.api.register_shortcut(
-            ShortcutDefinition.CYCLE_TOOLBAR_STYLE.definition,
+            ShortcutDefinition.CYCLE_TOOLBAR_STYLE,
             self.on_cycle_toolbar_style,
             self,
             context=Qt.ShortcutContext.WidgetWithChildrenShortcut,
@@ -1238,10 +1231,10 @@ class SceningPlugin(WidgetPluginBase[GlobalSettings, LocalSettings], IconReloadM
             key = self.api.get_shortcut_label(action_id)
             action.setIconText(f"{base_text} ({key})" if key else base_text)
 
-        set_text(self.range_start_action, ShortcutDefinition.TOGGLE_RANGE_START.definition, "Mark in")
-        set_text(self.range_end_action, ShortcutDefinition.TOGGLE_RANGE_END.definition, "Mark out")
-        set_text(self.add_range_action, ShortcutDefinition.VALIDATE_RANGE.definition, "Add range")
-        set_text(self.add_frame_action, ShortcutDefinition.ADD_SINGLE_FRAME.definition, "Add frame")
+        set_text(self.range_start_action, ShortcutDefinition.TOGGLE_RANGE_START, "Mark in")
+        set_text(self.range_end_action, ShortcutDefinition.TOGGLE_RANGE_END, "Mark out")
+        set_text(self.add_range_action, ShortcutDefinition.VALIDATE_RANGE, "Add range")
+        set_text(self.add_frame_action, ShortcutDefinition.ADD_SINGLE_FRAME, "Add frame")
 
     def _update_toolbar_style(self) -> None:
         style = self.settings.global_.toolbar_style

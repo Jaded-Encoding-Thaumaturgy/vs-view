@@ -9,16 +9,18 @@ from copy import deepcopy
 from itertools import zip_longest
 from logging import getLogger
 from pathlib import Path
-from types import get_original_bases
-from typing import TYPE_CHECKING, Any, ClassVar, Protocol, get_args, get_origin, override
+from types import MappingProxyType, get_original_bases
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, NamedTuple, Protocol, get_args, get_origin, override
 
 from jetpytools import MISSING
 from pydantic import BaseModel
 from PySide6.QtCore import QObject, Qt
+from PySide6.QtGui import QAction, QShortcut
 from PySide6.QtWidgets import QWidget
 from shiboken6 import Shiboken
 
 from vsview.app.settings import SecretsManager, SettingsManager
+from vsview.app.settings.action import ActionDefinition, ShortcutEnum
 from vsview.app.settings.models import GlobalSettings, LocalSettings
 from vsview.app.utils import ObjectType, QObjectSet, has_overriding_method
 from vsview.types import VPath
@@ -326,9 +328,51 @@ def _unwrap(value: Any) -> Any:
     return value._model if isinstance(value, _SettingsProxy) else value
 
 
+_ACTION_SPEC_ATTR = "__vsview_action_spec__"
+
+
+class _ActionSpec(NamedTuple):
+    kind: Literal["action", "shortcut"]
+    name: str
+    label: str
+    default_key: str
+    context: Qt.ShortcutContext
+    tooltip: str | None = None
+    checkable: bool = False
+
+
+def _bind_plugin_shortcuts(
+    plugin: WidgetPluginBase[Any, Any] | PluginWorkspace[Any, Any],
+) -> tuple[MappingProxyType[str, QAction], MappingProxyType[str, QShortcut]]:
+    specs: Mapping[str, _ActionSpec] = getattr(type(plugin), "_plugin_action_specs", {})
+    actions = dict[str, QAction]()
+    shortcuts = dict[str, QShortcut]()
+
+    for method_name, spec in specs.items():
+        action_id = f"{plugin.identifier}.{spec.name}"
+        callback = getattr(plugin, method_name)
+
+        if spec.kind == "action":
+            act = QAction(spec.label, plugin)
+            act.setCheckable(spec.checkable)
+            if spec.tooltip is not None:
+                act.setToolTip(spec.tooltip)
+            act.triggered.connect(callback)
+            plugin.addAction(act)
+            plugin.api.register_action(action_id, act, context=spec.context)
+            actions[spec.name] = act
+        else:
+            sc = plugin.api.register_shortcut(action_id, callback, plugin, context=spec.context)
+            shortcuts[spec.name] = sc
+
+    return MappingProxyType(actions), MappingProxyType(shortcuts)
+
+
 class _PluginBaseMeta(ObjectType):
     global_settings_model: type[BaseModel] | None
     local_settings_model: type[BaseModel] | None
+    _manual_shortcuts: tuple[ActionDefinition, ...]
+    _plugin_action_specs: Mapping[str, _ActionSpec]
 
     def __new__[MetaSelf: _PluginBaseMeta](  # ruff: ignore[custom-type-var-for-self]
         mcls: type[MetaSelf],
@@ -378,7 +422,58 @@ class _PluginBaseMeta(ObjectType):
             cls.global_settings_model = getattr(cls, "global_settings_model", None)
             cls.local_settings_model = getattr(cls, "local_settings_model", None)
 
+        if (action_specs := _collect_action_specs(cls)) and issubclass(cls, NodeProcessor):
+            raise TypeError(f"NodeProcessor {cls.__name__!r} cannot use @action or @shortcut decorators.")
+
+        manual_shortcuts: tuple[ShortcutEnum, ...]
+        if "shortcuts" in namespace:
+            manual_shortcuts = tuple(namespace["shortcuts"])
+        else:
+            manual_shortcuts = next(
+                (b._manual_shortcuts for b in cls.__mro__[1:] if hasattr(b, "_manual_shortcuts")), ()
+            )
+
+        cls._manual_shortcuts = manual_shortcuts
+        cls._plugin_action_specs = MappingProxyType(action_specs)
+
+        if not manual_shortcuts and not action_specs:
+            return cls
+
+        if not (identifier := getattr(cls, "identifier", None)):
+            raise ValueError(f"Plugin {cls.__name__!r} defines shortcuts without setting 'identifier'.")
+
+        expected_prefix = f"{identifier}."
+        for definition in manual_shortcuts:
+            if not definition.startswith(expected_prefix):
+                raise ValueError(
+                    f"Plugin {identifier!r} has shortcut {str(definition)!r} "
+                    f"without expected prefix {expected_prefix!r}."
+                )
+
+        decorated_definitions = tuple(
+            ActionDefinition(f"{identifier}.{spec.name}", spec.label, spec.default_key)
+            for spec in action_specs.values()
+        )
+
+        seen = set[str]()
+        merged = list[ActionDefinition]()
+        for definition in (*manual_shortcuts, *decorated_definitions):
+            if definition in seen:
+                raise ValueError(f"Plugin {identifier!r} defines duplicate shortcut {str(definition)!r}.")
+            seen.add(definition)
+            merged.append(definition)
+
+        setattr(cls, "shortcuts", tuple(merged))
         return cls
+
+
+def _collect_action_specs(cls: type) -> dict[str, _ActionSpec]:
+    specs = dict[str, _ActionSpec]()
+    for base in reversed(cls.__mro__):
+        for attr_name, attr_value in base.__dict__.items():
+            if (spec := getattr(attr_value, _ACTION_SPEC_ATTR, None)) is not None:
+                specs[attr_name] = spec
+    return specs
 
 
 class _GraphicsViewProxy(QObject):

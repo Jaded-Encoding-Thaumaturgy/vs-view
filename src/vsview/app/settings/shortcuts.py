@@ -54,7 +54,7 @@ class ShortcutManager(Singleton):
         self._definitions = dict[str, ActionDefinition]()
 
         # Pre-register all core actions
-        self.register_definitions(aid.definition for aid in ActionID)
+        self.register_definitions(ActionID)
 
         # Connect to settings change signal for hot reload
         SettingsManager.signals.globalChanged.connect(self._on_settings_changed)
@@ -103,6 +103,9 @@ class ShortcutManager(Singleton):
             action: The QAction to manage.
             context: The context in which the shortcut should be active.
         """
+        if action_id not in self._definitions:
+            logger.warning("Registering action for unknown action ID %r.", action_id)
+
         action.setShortcutContext(context)
 
         self._actions[action_id].add(action)
@@ -131,6 +134,9 @@ class ShortcutManager(Singleton):
         Returns:
             The created QShortcut instance.
         """
+        if action_id not in self._definitions:
+            logger.warning("Registering shortcut for unknown action ID %r.", action_id)
+
         shortcut = QShortcut(parent)
         shortcut.setContext(context)
         shortcut.activated.connect(callback)

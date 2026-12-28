@@ -27,7 +27,6 @@ from vsview_remote.workspace import RemoteWorkspace, VSViewRemoteClient
 
 from vsview.app.plugins.manager import PluginManager
 from vsview.app.settings.secrets import SecretsManager
-from vsview.app.settings.shortcuts import ShortcutManager
 from vsview.app.workspace import LoadResult
 from vsview.vsenv.loop import QtEventLoop, get_qt_loop
 
@@ -350,11 +349,7 @@ def test_cancelling_the_load_dialog_keeps_the_previous_connection(
 
 def configure_connection(workspace: RemoteWorkspace) -> None:
     """Trigger the "configure connection" shortcut of `workspace`."""
-    shortcuts = [
-        sc for sc in ShortcutManager().get_shortcuts(RemoteWorkspace.CONFIGURE_CONNECTION) if sc.parent() is workspace
-    ]
-    assert len(shortcuts) == 1
-    shortcuts[0].activated.emit()
+    workspace.registered_shortcuts["configure_connection"].activated.emit()
 
 
 def test_configure_connection_without_a_script_loads_nothing(

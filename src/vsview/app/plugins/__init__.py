@@ -9,6 +9,8 @@ from .api import (
     TimelineProxy,
     WidgetPluginBase,
     WorkspaceBlocker,
+    action,
+    shortcut,
 )
 from .contracts import AudioOutputProxy, LocalSettingsModel, VideoOutputProxy
 from .exceptions import (
@@ -39,5 +41,7 @@ __all__ = [
     "VideoOutputProxy",
     "WidgetPluginBase",
     "WorkspaceBlocker",
+    "action",
     "hookimpl",
+    "shortcut",
 ]

@@ -6,7 +6,7 @@ from concurrent.futures import CancelledError, Future
 from dataclasses import dataclass
 from logging import getLogger
 from pathlib import Path
-from typing import Any, ClassVar, override
+from typing import Any, override
 
 from PySide6.QtCore import QTimer, Slot
 from PySide6.QtGui import QDropEvent
@@ -24,7 +24,7 @@ from vsremote import (
     VSRemoteError,
 )
 
-from vsview.api import ActionDefinition, IconName, NotificationSeverity, TaskLane, assert_main_thread, to_thread_in_lane
+from vsview.api import IconName, NotificationSeverity, TaskLane, assert_main_thread, shortcut, to_thread_in_lane
 from vsview.api.workspace import PluginWorkspace
 from vsview.app.error import ScriptLoadError, StackFrame
 from vsview.app.outputs import VideoMetadata
@@ -58,14 +58,6 @@ class RemoteWorkspace(PythonScriptWorkspace, PluginWorkspace[GlobalSettings, Non
     identifier = WORKSPACE_ID
     display_name = "Remote"
 
-    CONFIGURE_CONNECTION: ClassVar[ActionDefinition] = ActionDefinition(
-        "jet_vsview_remote.configure_connection",
-        "Configure Remote Connection...",
-        default_key="Ctrl+Alt+R",
-    )
-
-    shortcuts = (CONFIGURE_CONNECTION,)
-
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._client: VSViewRemoteClient | None = None
@@ -77,8 +69,6 @@ class RemoteWorkspace(PythonScriptWorkspace, PluginWorkspace[GlobalSettings, Non
         self._session_secrets = SessionSecrets(self.secrets, self._show_secrets_error)
         self.dialog = RemoteConnectionDialog(self, self.settings, self._session_secrets)
         self.dialog.secretsError.connect(self._show_secrets_error)
-
-        self.api.register_shortcut(self.CONFIGURE_CONNECTION, self._on_configure_connection, self)
 
     @property
     def auth_token(self) -> str | None:
@@ -336,6 +326,7 @@ class RemoteWorkspace(PythonScriptWorkspace, PluginWorkspace[GlobalSettings, Non
             return
         super()._on_open_file_button_clicked()
 
+    @shortcut("configure_connection", "Configure Remote Connection...", "Ctrl+Alt+R")
     @Slot()
     def _on_configure_connection(self) -> None:
         if self.lifecycle.phase in (Phase.LOADING, Phase.REPLACING, Phase.CLOSING, Phase.CLOSED):

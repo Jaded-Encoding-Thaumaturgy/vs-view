@@ -6,10 +6,9 @@ import os
 import subprocess
 from collections.abc import Sequence
 from contextlib import suppress
-from enum import StrEnum
 from logging import getLogger
 from pathlib import Path
-from typing import Any, Literal, Self, assert_never, override
+from typing import Any, Literal, assert_never, override
 from uuid import uuid4
 
 from jetpytools import SPath, fallback
@@ -31,7 +30,7 @@ from PySide6.QtWidgets import (
 from shiboken6 import Shiboken
 from vsengine.loops import Cancelled
 
-from vsview.api import ActionDefinition, IconName, IconReloadMixin, PluginAPI, PluginSettings, QtFuture, to_thread_named
+from vsview.api import IconName, IconReloadMixin, PluginAPI, PluginSettings, QtFuture, ShortcutEnum, to_thread_named
 from vsview.api.workspace import PluginWorkspace
 from vsview.app.plugins.manager import PluginManager
 from vsview.app.settings import SettingsManager
@@ -255,18 +254,16 @@ class MonacoEditorDock(QDockWidget, IconReloadMixin):
         self._setup_shortcuts()
 
     def _setup_shortcuts(self) -> None:
-        self.api.register_shortcut(EditorShortcut.NEW_SCRIPT.definition, self.new_btn.click, self)
-        self.api.register_shortcut(EditorShortcut.OPEN_SCRIPT.definition, self.open_btn.click, self)
-        self.api.register_shortcut(EditorShortcut.SAVE_SCRIPT.definition, self.save_btn.click, self)
-        self.api.register_shortcut(EditorShortcut.SAVE_SCRIPT_AS.definition, self.save_as_btn.click, self)
-        self.api.register_shortcut(EditorShortcut.FORMAT_DOCUMENT.definition, self.format_btn.click, self)
-        self.api.register_shortcut(EditorShortcut.TOGGLE_WORD_WRAP.definition, self.wrap_btn.click, self)
-        self.api.register_shortcut(EditorShortcut.TOGGLE_CONSOLE.definition, self.console_btn.click, self)
-        self.api.register_shortcut(EditorShortcut.RUN_SCRIPT.definition, self.run_btn.click, self)
-        self.api.register_shortcut(
-            EditorShortcut.GENERATE_STUBS.definition, lambda: self._generate_stubs(force=True), self
-        )
-        self.api.register_shortcut(EditorShortcut.RESTART_LSP.definition, self.restart_lsp, self)
+        self.api.register_shortcut(EditorShortcut.NEW_SCRIPT, self.new_btn.click, self)
+        self.api.register_shortcut(EditorShortcut.OPEN_SCRIPT, self.open_btn.click, self)
+        self.api.register_shortcut(EditorShortcut.SAVE_SCRIPT, self.save_btn.click, self)
+        self.api.register_shortcut(EditorShortcut.SAVE_SCRIPT_AS, self.save_as_btn.click, self)
+        self.api.register_shortcut(EditorShortcut.FORMAT_DOCUMENT, self.format_btn.click, self)
+        self.api.register_shortcut(EditorShortcut.TOGGLE_WORD_WRAP, self.wrap_btn.click, self)
+        self.api.register_shortcut(EditorShortcut.TOGGLE_CONSOLE, self.console_btn.click, self)
+        self.api.register_shortcut(EditorShortcut.RUN_SCRIPT, self.run_btn.click, self)
+        self.api.register_shortcut(EditorShortcut.GENERATE_STUBS, lambda: self._generate_stubs(force=True), self)
+        self.api.register_shortcut(EditorShortcut.RESTART_LSP, self.restart_lsp, self)
 
     @override
     def deleteLater(self) -> None:
@@ -720,8 +717,8 @@ class MonacoEditorDock(QDockWidget, IconReloadMixin):
         return None
 
 
-class EditorShortcut(StrEnum):
-    definition: ActionDefinition
+class EditorShortcut(ShortcutEnum):
+    __action_prefix__ = "jet_vsview_editor"
 
     NEW_SCRIPT = "new_script", "New Script", "Ctrl+N"
     OPEN_SCRIPT = "open_script", "Open Script", "Ctrl+O"
@@ -735,12 +732,6 @@ class EditorShortcut(StrEnum):
     RESTART_LSP = "restart_lsp", "Restart Language Server", ""
     FOCUS_CODE_EDITOR = "focus_code_editor", "Focus Code Editor", "Ctrl+F1"
     FOCUS_PREVIEW = "focus_preview", "Focus Preview", "Ctrl+F2"
-
-    def __new__(cls, value: str, label: str, default_key: str = "") -> Self:
-        obj = str.__new__(cls, value)
-        obj._value_ = value
-        obj.definition = ActionDefinition(f"jet_vsview_editor.{value}", label, default_key)
-        return obj
 
 
 class StackDock(QDockWidget):
@@ -775,20 +766,7 @@ class EditorWorkspace(
     identifier = "jet_vsview_editor"
     display_name = "Editor"
 
-    shortcuts = (
-        EditorShortcut.NEW_SCRIPT.definition,
-        EditorShortcut.OPEN_SCRIPT.definition,
-        EditorShortcut.SAVE_SCRIPT.definition,
-        EditorShortcut.SAVE_SCRIPT_AS.definition,
-        EditorShortcut.FORMAT_DOCUMENT.definition,
-        EditorShortcut.TOGGLE_WORD_WRAP.definition,
-        EditorShortcut.TOGGLE_CONSOLE.definition,
-        EditorShortcut.RUN_SCRIPT.definition,
-        EditorShortcut.GENERATE_STUBS.definition,
-        EditorShortcut.RESTART_LSP.definition,
-        EditorShortcut.FOCUS_CODE_EDITOR.definition,
-        EditorShortcut.FOCUS_PREVIEW.definition,
-    )
+    shortcuts = EditorShortcut
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -825,8 +803,8 @@ class EditorWorkspace(
 
         self.stack.setCurrentWidget(self.loaded_page)
 
-        self.api.register_shortcut(EditorShortcut.FOCUS_CODE_EDITOR.definition, self._focus_code_dock, self)
-        self.api.register_shortcut(EditorShortcut.FOCUS_PREVIEW.definition, self._focus_preview_dock, self)
+        self.api.register_shortcut(EditorShortcut.FOCUS_CODE_EDITOR, self._focus_code_dock, self)
+        self.api.register_shortcut(EditorShortcut.FOCUS_PREVIEW, self._focus_preview_dock, self)
         self.api.aboutToSaveLocal.connect(self._on_about_to_save_local)
 
     @property

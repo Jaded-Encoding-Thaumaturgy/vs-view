@@ -222,7 +222,7 @@ class TestEditorShortcuts:
 
     def test_workspace_shortcuts_contain_all_definitions(self) -> None:
         workspace_defs = {str(s) for s in EditorWorkspace.shortcuts}
-        enum_defs = {str(s.definition) for s in EditorShortcut}
+        enum_defs = {str(s) for s in EditorShortcut}
         assert workspace_defs == enum_defs
 
 

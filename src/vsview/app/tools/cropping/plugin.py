@@ -9,7 +9,6 @@ from PySide6.QtCore import QRect, QSignalBlocker, QSize, Qt, Slot
 from PySide6.QtWidgets import QGridLayout, QGroupBox, QHBoxLayout, QLabel, QSpinBox, QVBoxLayout, QWidget
 
 from vsview.api import (
-    ActionDefinition,
     IconName,
     IconReloadMixin,
     NoCurrentViewError,
@@ -19,6 +18,7 @@ from vsview.api import (
     WidgetPluginBase,
     assert_main_thread,
     format_whats_this,
+    shortcut,
 )
 
 from .settings import GlobalSettings
@@ -30,7 +30,6 @@ logger = getLogger(__name__)
 class RegionSelectorPlugin(WidgetPluginBase[GlobalSettings], IconReloadMixin):
     identifier: ClassVar[str] = "jet_vsview_regionselector"
     display_name: ClassVar[str] = "Region Selector"
-    shortcuts = (ActionDefinition(f"{identifier}.toggle", "Toggle region selector", "C"),)
 
     RECT_SELECTION_ID: ClassVar[str] = "crop"
 
@@ -45,7 +44,6 @@ class RegionSelectorPlugin(WidgetPluginBase[GlobalSettings], IconReloadMixin):
         self.main_layout.setSpacing(8)
 
         self.setup_ui()
-        self.setup_shortcuts()
 
         self.api.register_on_destroy(self._on_environment_clear)
 
@@ -132,14 +130,6 @@ class RegionSelectorPlugin(WidgetPluginBase[GlobalSettings], IconReloadMixin):
 
         self.main_layout.addWidget(self.cmd_group)
         self.main_layout.addStretch()
-
-    def setup_shortcuts(self) -> None:
-        self.api.register_shortcut(
-            f"{self.identifier}.toggle",
-            self.enable_btn.toggle,
-            self,
-            context=Qt.ShortcutContext.WindowShortcut,
-        )
 
     @property
     def left_box(self) -> QSpinBox:
@@ -356,6 +346,10 @@ class RegionSelectorPlugin(WidgetPluginBase[GlobalSettings], IconReloadMixin):
             self.bottom_spin.setValue(min(values.bottom, bottom_max))
             self.width_spin.setValue(min(values.width, width_max))
             self.height_spin.setValue(min(values.height, height_max))
+
+    @shortcut("toggle", "Toggle region selector", "C", context=Qt.ShortcutContext.WindowShortcut)
+    def _toggle_region(self) -> None:
+        self.enable_btn.toggle()
 
     @Slot(int)
     def _on_crop_spin_changed(self, value: int) -> None:

@@ -1,13 +1,15 @@
-from collections.abc import Sequence
+from collections.abc import Iterable
+from types import MappingProxyType
 from typing import Any, ClassVar, Generic
 
+from PySide6.QtGui import QAction, QShortcut
 from PySide6.QtWidgets import QWidget
 
 from vsview.app.settings.action import ActionDefinition
 from vsview.app.workspace import BaseWorkspace, LoaderWorkspace
 
 from ._controller import get_controller
-from ._interface import _PluginBaseMeta
+from ._interface import _bind_plugin_shortcuts, _PluginBaseMeta
 from .api import PluginSecrets, PluginSettings, TGlobalSettings, TLocalSettings
 
 
@@ -25,7 +27,7 @@ class PluginBaseWorkspace(BaseWorkspace, Generic[TGlobalSettings, TLocalSettings
     display_name: ClassVar[str]
     """Display name for the plugin."""
 
-    shortcuts: ClassVar[Sequence[ActionDefinition]] = ()
+    shortcuts: ClassVar[Iterable[ActionDefinition]] = ()
     """
     Keyboard shortcuts for this workspace.
 
@@ -44,6 +46,17 @@ class PluginWorkspace(
         super().__init__(parent)
         self.api = self.plugin_controller.api
         self.plugin_controller.register_settings_subscriber(self)
+        self._registered_actions, self._registered_shortcuts = _bind_plugin_shortcuts(self)
+
+    @property
+    def registered_actions(self) -> MappingProxyType[str, QAction]:
+        """Read-only mapping of `@action`-decorated QActions keyed by local name."""
+        return self._registered_actions
+
+    @property
+    def registered_shortcuts(self) -> MappingProxyType[str, QShortcut]:
+        """Read-only mapping of `@shortcut`-decorated QShortcuts keyed by local name."""
+        return self._registered_shortcuts
 
     @property
     def settings(self) -> PluginSettings[TGlobalSettings, TLocalSettings]:

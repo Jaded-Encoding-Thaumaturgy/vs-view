@@ -1,13 +1,12 @@
 from __future__ import annotations
 
-from enum import StrEnum
-from typing import Annotated, Literal, Self, cast
+from typing import Annotated, Literal, cast
 
 from pydantic import BaseModel
 from PySide6.QtCore import QKeyCombination, Qt
 from PySide6.QtGui import QKeySequence
 
-from vsview.api import ActionDefinition, Checkbox, DoubleSpin, Dropdown, Spin, format_whats_this
+from vsview.api import Checkbox, DoubleSpin, Dropdown, ShortcutEnum, Spin, format_whats_this
 
 from .bridge import KeybindingRule
 from .constants import PLUGIN_IDENTIFIER
@@ -182,8 +181,8 @@ QT_TO_DOM_KEYS = {
 }
 
 
-class GraphShortcut(StrEnum):
-    definition: ActionDefinition
+class GraphShortcut(ShortcutEnum):
+    __action_prefix__ = PLUGIN_IDENTIFIER
 
     FIT = "fit", "Fit Graph", "F"
     RESET_VIEW = "reset_view", "Reset Zoom", "Ctrl+0"
@@ -198,16 +197,10 @@ class GraphShortcut(StrEnum):
     NAVIGATE_UP = "navigate_up", "Navigate Up / Cycle Inward", "Up"
     NAVIGATE_DOWN = "navigate_down", "Navigate Down / Cycle Outward", "Down"
 
-    def __new__(cls, value: str, label: str, default_key: str = "") -> Self:
-        obj = str.__new__(cls, value)
-        obj._value_ = value
-        obj.definition = ActionDefinition(f"{PLUGIN_IDENTIFIER}.{value}", label, default_key)
-        return obj
-
     @property
     def action_name(self) -> str:
         """CamelCase identifier matching TypeScript KeybindingActions."""
-        parts = self.value.split("_")
+        parts = self.value.rsplit(".", 1)[-1].split("_")
         return parts[0] + "".join(p.capitalize() for p in parts[1:])
 
     def to_rule(self, key_sequence: QKeySequence) -> KeybindingRule | None:

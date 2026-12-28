@@ -1,5 +1,5 @@
-from enum import StrEnum
-from typing import Self, override
+from enum import ReprEnum
+from typing import ClassVar, Self, override
 
 from PySide6.QtGui import QKeySequence
 
@@ -28,10 +28,34 @@ class ActionDefinition(str):  # ruff: ignore[subclass-builtin]
         )
 
 
-class ActionID(StrEnum):
-    """Identifiers for keyboard shortcut actions."""
+class ShortcutEnum(ActionDefinition, ReprEnum):
+    """
+    Base enum whose members are `ActionDefinition` instances.
 
-    definition: ActionDefinition
+    Set `__action_prefix__` to your plugin's `identifier`
+    so every member ID is automatically namespaced as `"{__action_prefix__}.{name}"`.
+    """
+
+    __action_prefix__: ClassVar[str] = ""
+
+    def __new__(cls, name: str, label: str, default_key: str = "") -> Self:
+        action_id = f"{cls.__action_prefix__}.{name}" if cls.__action_prefix__ else name
+        obj = ActionDefinition.__new__(cls, action_id, label, default_key)
+        obj._value_ = action_id  # type: ignore[pyrefly:bad-assignment]
+        return obj
+
+    @property
+    def definition(self) -> ActionDefinition:
+        """Return this member as an ActionDefinition (kept for backwards compatibility)."""
+        return self
+
+    @override
+    def __repr__(self) -> str:
+        return f"<{self.__class__.__name__}.{self._name_}: {self._value_!r}>"
+
+
+class ActionID(ShortcutEnum):
+    """Identifiers for keyboard shortcut actions."""
 
     # Menu actions
     LOAD_SCRIPT = "menu.new.load_script", "Load Script", "Ctrl+O"
@@ -110,9 +134,3 @@ class ActionID(StrEnum):
     SWITCH_TAB_19 = "workspace.loader.tab.switch_19", "Switch to Output 19", ""
     SWITCH_PREVIOUS_TAB = "workspace.loader.tab.switch_previous_tab", "Switch to Previous Output", ""
     SWITCH_NEXT_TAB = "workspace.loader.tab.switch_next_tab", "Switch to Next Output", ""
-
-    def __new__(cls, value: str, label: str, default_key: str = "") -> Self:
-        obj = str.__new__(cls, value)
-        obj._value_ = value
-        obj.definition = ActionDefinition(value, label, default_key)
-        return obj

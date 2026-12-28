@@ -23,9 +23,11 @@ from ..app.plugins import (
     VideoOutputProxy,
     WidgetPluginBase,
     WorkspaceBlocker,
+    action,
     hookimpl,
+    shortcut,
 )
-from ..app.settings.action import ActionDefinition
+from ..app.settings.action import ActionDefinition, ShortcutEnum
 from ..app.settings.metadata import (
     Checkbox,
     ColorPicker,
@@ -181,6 +183,7 @@ __all__ = [
     "SecretLineEdit",
     "SecretsError",
     "SegmentedControl",
+    "ShortcutEnum",
     "Spin",
     "TaskLane",
     "TaskScope",
@@ -194,6 +197,7 @@ __all__ = [
     "WidgetPluginBase",
     "WidgetTimeEdit",
     "WorkspaceBlocker",
+    "action",
     "app_icon",
     "assert_main_thread",
     "assert_not_main_thread",
@@ -226,6 +230,7 @@ __all__ = [
     "set_output",
     "set_scening",
     "setup_web_logger",
+    "shortcut",
     "stop_and_delete_timer",
     "to_thread",
     "to_thread_in_lane",

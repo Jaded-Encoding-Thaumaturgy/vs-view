@@ -57,7 +57,7 @@ class GraphPlugin(WidgetPluginBase[GraphSettings, None]):
     identifier = PLUGIN_IDENTIFIER
     display_name = PLUGIN_DISPLAY_NAME
 
-    shortcuts = tuple(s.definition for s in GraphShortcut)
+    shortcuts = GraphShortcut
 
     def __init__(self, parent: QWidget, api: PluginAPI) -> None:
         super().__init__(parent, api)
@@ -133,9 +133,9 @@ class GraphPlugin(WidgetPluginBase[GraphSettings, None]):
         self.api.globalSettingsChanged.connect(self._sync_keybindings)
         self.api.register_on_destroy(self.on_destroy)
 
-        self.api.register_action(GraphShortcut.FIT.definition, self.fit_act)
-        self.api.register_action(GraphShortcut.RESET_VIEW.definition, self.reset_act)
-        self.api.register_action(GraphShortcut.RELOAD.definition, self.reload_act)
+        self.api.register_action(GraphShortcut.FIT, self.fit_act)
+        self.api.register_action(GraphShortcut.RESET_VIEW, self.reset_act)
+        self.api.register_action(GraphShortcut.RELOAD, self.reload_act)
 
     @property
     def default_export_dir(self) -> Path:
@@ -413,7 +413,7 @@ class GraphPlugin(WidgetPluginBase[GraphSettings, None]):
         rules = [
             rule
             for shortcut in GraphShortcut
-            if (rule := shortcut.to_rule(self.api.get_shortcut_key_sequence(shortcut.definition))) is not None
+            if (rule := shortcut.to_rule(self.api.get_shortcut_key_sequence(shortcut))) is not None
         ]
         self.view.bridge.dispatch(PyToJsCommand.SET_KEYBINDINGS, {"keybindings": rules})
 
