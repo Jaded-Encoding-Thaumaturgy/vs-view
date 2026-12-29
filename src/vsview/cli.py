@@ -277,9 +277,11 @@ def main(
             os.environ.setdefault("QSG_RHI_BACKEND", "vulkan")
             os.environ.setdefault("QSG_RENDER_LOOP", "basic")
     elif sys.platform == "win32":
-        # HDR requires flip model, so this is only applied without --hdr. This "fixes" #212.
-        # If an user needs `--hdr` and has VRR enabled, they can just cope or disable fucking VRR.
-        os.environ.setdefault("QT_D3D_NO_FLIP", "1")
+        # Explicitly set QT_D3D_NO_FLIP=0 (the default) to avoid rounding errors
+        # during window resizing/scaling at custom DPI factors,
+        # depending on whether the window dimensions are even or odd.
+        # This reintroduces the VRR flicker bug in #212 though ;).
+        os.environ.setdefault("QT_D3D_NO_FLIP", "0")
 
     if settings_roaming:
         os.environ["VSVIEW_GLOBAL_SETTINGS_ROAMING"] = "true"
