@@ -151,6 +151,10 @@ class WidgetMetadataWithDependency[W: QWidget](WidgetMetadata[W]):
     def populate(self, widget: W, parent_value: Any | None = None) -> None: ...
 
 
+LOADED_PROPERTY: Final[str] = "_loaded_secret"
+LOAD_FAILED_PROPERTY: Final[str] = "_secret_load_failed"
+
+
 @dataclass(frozen=True, slots=True)
 class SecretWidgetMetadata[W: QWidget](WidgetMetadata[W]):
     """Base class for widget metadata that keeps its secret in the keyring."""
@@ -207,6 +211,11 @@ class Login(SecretWidgetMetadata[LoginCredentialsInput]):
     def create_widget(self, parent: QWidget | None = None) -> LoginCredentialsInput:
         return LoginCredentialsInput(parent)
 
+    @override
+    def prepare_load(self, widget: LoginCredentialsInput) -> None:
+        widget.setProperty(LOADED_PROPERTY, None)
+        widget.setProperty(LOAD_FAILED_PROPERTY, True)
+
     def fetch_secret(self, value: str) -> tuple[str, str]:
         username = value
         password = ""
@@ -223,15 +232,23 @@ class Login(SecretWidgetMetadata[LoginCredentialsInput]):
         username, password = secret_data
         widget.credentials = (username, password)
         widget.setProperty("_old_username", username)
+        widget.setProperty(LOADED_PROPERTY, (username, password))
+        widget.setProperty(LOAD_FAILED_PROPERTY, False)
 
-    @override
     def read_value(self, widget: LoginCredentialsInput) -> Any:
         username, _ = widget.credentials
         return username
 
-    @override
     def store_secret(self, widget: LoginCredentialsInput) -> None:
+        # After a failed load the fields are empty, so writing them would delete stored credentials
+        if widget.property(LOAD_FAILED_PROPERTY):
+            logger.warning("Skipping the secret %s/%s: it could not be loaded", self.namespace, self.context)
+            return
+
         username, password = widget.credentials
+        if (username, password) == widget.property(LOADED_PROPERTY):
+            return
+
         old_username = widget.property("_old_username")
 
         if old_username and old_username != username:
@@ -243,14 +260,11 @@ class Login(SecretWidgetMetadata[LoginCredentialsInput]):
             SecretsManager.delete(self.namespace, self.context, username)
 
         widget.setProperty("_old_username", username)
+        widget.setProperty(LOADED_PROPERTY, (username, password))
 
     @override
     def has_value(self, widget: LoginCredentialsInput) -> bool:
         return any(widget.credentials)
-
-
-LOADED_PROPERTY: Final[str] = "_loaded_secret"
-LOAD_FAILED_PROPERTY: Final[str] = "_secret_load_failed"
 
 
 @dataclass(frozen=True, slots=True)
@@ -274,7 +288,6 @@ class SecretLineEdit(SecretWidgetMetadata[QLineEdit]):
     to_ui: None = None
     from_ui: None = None
 
-    @override
     def create_widget(self, parent: QWidget | None = None) -> QLineEdit:
         return QLineEdit(parent, echoMode=self.echo_mode, placeholderText=self.placeholder_text)
 
@@ -291,11 +304,9 @@ class SecretLineEdit(SecretWidgetMetadata[QLineEdit]):
         widget.setProperty(LOADED_PROPERTY, secret_data)
         widget.setProperty(LOAD_FAILED_PROPERTY, False)
 
-    @override
     def read_value(self, widget: QLineEdit) -> Any:
         return None
 
-    @override
     def store_secret(self, widget: QLineEdit) -> None:
         # After a failed load the field is empty, so writing it would delete the stored secret
         if widget.property(LOAD_FAILED_PROPERTY):
