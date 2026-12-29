@@ -173,52 +173,22 @@ class PluginWorkspaceController(QObject):
 
     @property
     def voutputs(self) -> list[VideoOutputProxy]:
-        return [
-            VideoOutputProxy(
-                v.vs_index,
-                v.vs_name,
-                v.vs_output,
-                v.source_clip,
-                v.props,
-                v.framedurs,
-                v.cum_durations,
-                v.midpoints,
-                v.kwargs,
-                v.info,
-                v.packer,
-            )
-            for v in self.__workspace.outputs_manager.voutputs
-        ]
+        return [v.to_proxy() for v in self.__workspace.outputs_manager.voutputs]
 
     @property
     def current_voutput(self) -> VideoOutputProxy:
         if v := self.__workspace.outputs_manager.current_voutput:
-            return VideoOutputProxy(
-                v.vs_index,
-                v.vs_name,
-                v.vs_output,
-                v.source_clip,
-                v.props,
-                v.framedurs,
-                v.cum_durations,
-                v.midpoints,
-                v.kwargs,
-                v.info,
-                v.packer,
-            )
+            return v.to_proxy()
         raise NoCurrentVideoOutputError("No video output is currently available in the active workspace.")
 
     @property
     def aoutputs(self) -> list[AudioOutputProxy]:
-        return [
-            AudioOutputProxy(aoutput.vs_index, aoutput.vs_name, aoutput.vs_output, aoutput.kwargs)
-            for aoutput in self.__workspace.outputs_manager.aoutputs
-        ]
+        return [aoutput.to_proxy() for aoutput in self.__workspace.outputs_manager.aoutputs]
 
     @property
     def current_aoutput(self) -> AudioOutputProxy | None:
         if aoutput := self.__workspace.outputs_manager.current_aoutput:
-            return AudioOutputProxy(aoutput.vs_index, aoutput.vs_name, aoutput.vs_output, aoutput.kwargs)
+            return aoutput.to_proxy()
         return None
 
     @property

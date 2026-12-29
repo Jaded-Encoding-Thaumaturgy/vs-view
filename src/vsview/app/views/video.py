@@ -1315,16 +1315,7 @@ class BaseGraphicsView(QGraphicsView):
         if rect.isEmpty() or not Shiboken.isValid(self.pixmap_item) or (pixmap := self.pixmap_item.pixmap()).isNull():
             return QRect()
 
-        image_w, image_h = pixmap.width(), pixmap.height()
-        x0, y0, x1, y1 = self._rect_selection_edges(rect)
-
-        x0, x1 = clamp(x0, 0, image_w), clamp(x1, 0, image_w)
-        y0, y1 = clamp(y0, 0, image_h), clamp(y1, 0, image_h)
-
-        if x1 <= x0 or y1 <= y0:
-            return QRect()
-
-        return QRect(x0, y0, x1 - x0, y1 - y0)
+        return clamp_rect_to_bounds(rect, pixmap.width(), pixmap.height())
 
     @property
     def _image_rect(self) -> QRectF:
@@ -1767,6 +1758,26 @@ class GraphicsView(BaseGraphicsView):
             buttons,
             QApplication.keyboardModifiers(),
         )
+
+
+def clamp_rect_to_bounds(rect: QRect, width: int, height: int) -> QRect:
+    """Clamp a rect to `(0, 0, width, height)`, returning an empty `QRect` if degenerate."""
+    if rect.isEmpty() or width <= 0 or height <= 0:
+        return QRect()
+
+    x0, y0 = rect.x(), rect.y()
+    x1, y1 = x0 + rect.width(), y0 + rect.height()
+    if x0 > x1:
+        x0, x1 = x1, x0
+    if y0 > y1:
+        y0, y1 = y1, y0
+
+    x0, x1 = clamp(x0, 0, width), clamp(x1, 0, width)
+    y0, y1 = clamp(y0, 0, height), clamp(y1, 0, height)
+    if x1 <= x0 or y1 <= y0:
+        return QRect()
+
+    return QRect(x0, y0, x1 - x0, y1 - y0)
 
 
 class _KeyId(NamedTuple):

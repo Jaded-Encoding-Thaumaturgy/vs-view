@@ -21,7 +21,7 @@ from ..settings import SettingsManager
 from ..utils import LRUCache
 
 if TYPE_CHECKING:
-    from ..plugins import PluginAPI
+    from ..plugins import AudioOutputProxy, PluginAPI
 
 logger = getLogger(__name__)
 
@@ -331,6 +331,11 @@ class AudioOutput:
 
     def sample_to_time(self, sample_num: int) -> Time:
         return Time(seconds=sample_num / self.prepared_audio.sample_rate)
+
+    def to_proxy(self) -> AudioOutputProxy:
+        from ..plugins import AudioOutputProxy
+
+        return AudioOutputProxy(self.vs_index, self.vs_name, self.vs_output, self.kwargs)
 
     @run_in_loop(return_future=False)
     def _release_sink(self) -> None:

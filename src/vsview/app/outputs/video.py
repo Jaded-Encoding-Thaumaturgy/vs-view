@@ -19,7 +19,7 @@ from ..settings import SettingsManager
 from ..utils import LRUCache, cache_clip, download_clip
 
 if TYPE_CHECKING:
-    from ..plugins import PluginAPI
+    from ..plugins import PluginAPI, VideoOutputProxy
     from ..views.status import OutputInfo
 
 
@@ -71,22 +71,7 @@ class VideoOutput:
                 self.cache = OutputCache(self.vs_output.clip)
                 self.vs_output = self.vs_output._replace(clip=self.cache.clip)
 
-        if self.framedurs:
-            self.cum_durations: tuple[float, ...] | None = tuple(accumulate(self.framedurs))
-        elif self.vs_output.clip.fps > 0:
-            self.cum_durations = tuple(
-                float(1 / self.vs_output.clip.fps) * i for i in range(1, self.vs_output.clip.num_frames + 1)
-            )
-        else:
-            self.cum_durations = None
-
-        if (self.framedurs or self.vs_output.clip.fps == 0) and self.cum_durations:
-            self.midpoints: tuple[float, ...] | None = tuple(
-                ((self.cum_durations[k - 1] if k > 0 else 0.0) + self.cum_durations[k]) / 2
-                for k in range(len(self.cum_durations) - 1)
-            )
-        else:
-            self.midpoints = None
+        self.cum_durations, self.midpoints = compute_output_timing(self.vs_output.clip, self.framedurs)
 
         self.props = LRUCache[int, Mapping[str, Any]](
             cache_size=SettingsManager.global_settings.playback.buffer_size * 2
@@ -97,36 +82,7 @@ class VideoOutput:
 
     @property
     def info(self) -> OutputInfo:
-        from ..views.status import OutputInfo
-
-        if self.vs_output.clip.fps.numerator > 0:
-            total_duration = Time(seconds=float(self.vs_output.clip.num_frames * 1 / self.vs_output.clip.fps))
-            fps = self.vs_output.clip.fps
-        elif self.cum_durations:
-            total_duration = Time(seconds=self.cum_durations[-1])
-            seconds = total_duration.total_seconds()
-            fps = self.vs_output.clip.num_frames / seconds if seconds > 0 else 0
-        else:
-            total_duration = Time()
-            fps = 0
-
-        sar = 1.0
-        if props := self.props.get(self.last_frame):
-            sar_num, sar_den = props.get("_SARNum"), props.get("_SARDen")
-
-            # A zero or negative SAR (unknown or broken metadata) is shown as square pixels.
-            if isinstance(sar_num, int) and isinstance(sar_den, int) and sar_num > 0 and sar_den > 0:
-                sar = sar_num / sar_den
-
-        return OutputInfo(
-            total_duration=total_duration,
-            total_frames=self.vs_output.clip.num_frames,
-            width=self.vs_output.clip.width,
-            height=self.vs_output.clip.height,
-            format_name=self.vs_output.clip.format.name if self.vs_output.clip.format else "NONE",
-            fps=fps,
-            sar=sar,
-        )
+        return build_output_info(self.vs_output.clip, self.cum_durations, self.props.get(self.last_frame))
 
     def prepare_video(self, api: PluginAPI) -> None:
         from ..plugins.manager import PluginManager
@@ -189,6 +145,23 @@ class VideoOutput:
 
         return Time(seconds=frame * fps.denominator / fps.numerator if fps > 0 else 0)
 
+    def to_proxy(self) -> VideoOutputProxy:
+        from ..plugins import VideoOutputProxy
+
+        return VideoOutputProxy(
+            self.vs_index,
+            self.vs_name,
+            self.vs_output,
+            self.source_clip,
+            self.props,
+            self.framedurs,
+            self.cum_durations,
+            self.midpoints,
+            self.kwargs,
+            self.info,
+            self.packer,
+        )
+
     def _get_clip_times(
         self, fps: VideoOutput | Fraction | None
     ) -> tuple[Fraction, Sequence[float] | None, Sequence[float] | None]:
@@ -206,3 +179,64 @@ class VideoOutput:
 
     def __del__(self) -> None:
         self.clear()
+
+
+def compute_output_timing(
+    clip: vs.VideoNode, framedurs: Sequence[float] | None
+) -> tuple[tuple[float, ...] | None, tuple[float, ...] | None]:
+    """Compute `(cum_durations, midpoints)` for a clip and optional VFR frame durations."""
+    if framedurs:
+        cum_durations = tuple(accumulate(framedurs))
+    elif clip.fps > 0:
+        cum_durations = tuple(float(1 / clip.fps) * i for i in range(1, clip.num_frames + 1))
+    else:
+        cum_durations = None
+
+    if (framedurs or clip.fps == 0) and cum_durations:
+        midpoints = tuple(
+            ((cum_durations[k - 1] if k > 0 else 0.0) + cum_durations[k]) / 2 for k in range(len(cum_durations) - 1)
+        )
+    else:
+        midpoints = None
+
+    return cum_durations, midpoints
+
+
+def parse_sar(props: Mapping[str, Any] | None) -> float:
+    """Extract sample aspect ratio from frame properties, defaulting to `1.0`."""
+    if props:
+        sar_num, sar_den = props.get("_SARNum"), props.get("_SARDen")
+        # A zero or negative SAR (unknown or broken metadata) is shown as square pixels.
+        if isinstance(sar_num, int) and isinstance(sar_den, int) and sar_num > 0 and sar_den > 0:
+            return sar_num / sar_den
+    return 1.0
+
+
+def build_output_info(
+    clip: vs.VideoNode,
+    cum_durations: Sequence[float] | None,
+    props: Mapping[str, Any] | None = None,
+) -> OutputInfo:
+    """Build an `OutputInfo` snapshot from clip metadata, cumulative durations, and optional frame props."""
+    from ..views.status import OutputInfo
+
+    if clip.fps.numerator > 0:
+        total_duration = Time(seconds=float(clip.num_frames * 1 / clip.fps))
+        fps = clip.fps
+    elif cum_durations:
+        total_duration = Time(seconds=cum_durations[-1])
+        seconds = total_duration.total_seconds()
+        fps = clip.num_frames / seconds if seconds > 0 else 0
+    else:
+        total_duration = Time()
+        fps = 0
+
+    return OutputInfo(
+        total_duration=total_duration,
+        total_frames=clip.num_frames,
+        width=clip.width,
+        height=clip.height,
+        format_name=clip.format.name if clip.format else "NONE",
+        fps=fps,
+        sar=parse_sar(props),
+    )
