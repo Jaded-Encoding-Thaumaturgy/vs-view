@@ -110,8 +110,7 @@ vsview COMMAND [OPTIONS] [ARGS...]
 #### `--hdr`
 :   Enable High Dynamic Range (HDR) support and configure target graphics API (Direct3D12, Vulkan, Metal).
 
-    On Windows, this can make VRR displays (G-SYNC / FreeSync) change refresh rate and flicker.
-    See [Variable Refresh Rate (VRR) on Windows](color-management.md#high-dynamic-range-hdr).
+    HDR output requires a flip-model swapchain on Windows. See [Variable Refresh Rate (VRR) on Windows](#variable-refresh-rate-vrr-on-windows).
 
     **Env:** `VSVIEW_HDR`
 
@@ -454,3 +453,19 @@ VSView automatically searches for and loads `.env` files on startup.
 The search starts from your **current working directory** and moves up through parent directories until a `.env` file is found.
 
 Setting `VSVIEW_NO_DOTENV` will disable .env file loading.
+
+---
+
+## Variable Refresh Rate (VRR) on Windows
+
+On Windows, VSView uses Qt's default flip-model Direct3D swapchain (`QT_D3D_NO_FLIP=0`).
+This lets G-SYNC or FreeSync apply to VSView, even when windowed VRR is off.
+
+VSView redraws only when something changes, so the refresh rate follows those updates. On OLED panels, this can cause flicker.
+
+[`--hdr`](#-hdr) always requires the flip model.
+
+To avoid the flicker on a VRR display, you can either:
+
+- Disable G-SYNC / FreeSync while using VSView.
+- Create a driver profile with a fixed refresh rate for `vsview.exe` (or your `python.exe`). Results vary between drivers.
