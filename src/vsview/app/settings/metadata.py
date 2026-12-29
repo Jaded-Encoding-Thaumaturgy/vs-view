@@ -441,6 +441,9 @@ class Dropdown(WidgetMetadataWithDependency[QComboBox]):
     @override
     def create_widget(self, parent: QWidget | None = None) -> QComboBox:
         widget = QComboBox(parent)
+        # Dependent dropdowns are populated from their parent setting in _load_settings_to_ui
+        if self.depends_on:
+            return widget
         items = self._resolve_items()
         if isinstance(items, QAbstractItemModel):
             widget.setModel(items)
