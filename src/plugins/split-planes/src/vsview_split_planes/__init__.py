@@ -19,7 +19,9 @@ from vsview.api import (
     Spin,
     WidgetPluginBase,
     format_whats_this,
+    from_thread,
     hookimpl,
+    stop_and_delete_timer,
 )
 
 
@@ -150,6 +152,10 @@ class SplitPlanesPlugin(WidgetPluginBase[GlobalSettings, LocalSettings]):
         self.current_layout.setContentsMargins(0, 0, 0, 0)
         self.current_layout.setSpacing(0)
         self.current_layout.addWidget(self.view)
+
+    @override
+    def on_workspace_destroy(self) -> None:
+        from_thread(stop_and_delete_timer, self.view._offset_timer)
 
     @override
     def on_global_settings_changed(self, changed: frozenset[str]) -> None:
