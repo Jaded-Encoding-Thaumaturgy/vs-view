@@ -1,17 +1,46 @@
 ---
 icon: lucide/settings
 title: Configuration & CLI
-description: Command-line options and environment variables for VSView.
+description: Settings Dialog guide, command-line options, and environment variables for VSView.
 ---
 
 # Configuration & CLI
 
-VSView can be configured through **command-line arguments** and **environment variables**.
+VSView can be configured through the built-in **Settings Dialog**, **command-line arguments**, and **environment variables**.
 
-!!! note
+---
 
-    Application settings (appearance, timeline, playback, etc.) are managed
-    through the built-in **Settings Dialog** accessible from the menu bar.
+## Settings Dialog
+
+Open **Settings** from the menu bar to configure application options, per-script options, plugin settings, and keyboard shortcuts.
+
+The dialog adapts dynamically to whichever plugins are installed.
+Core sections appear at the top level of the left navigation tree, while plugin settings and plugin shortcuts are grouped under **Plugins**.
+
+!!! tip "Contextual Help for Individual Options"
+
+    Click the **?** button in the dialog's title bar and then click any widget
+    to inspect its **What's This?** description, including plugin-specific options that are not listed here.
+
+### Tabs
+
+| Tab           | Scope                                                                                                                                      |
+| :------------ | :----------------------------------------------------------------------------------------------------------------------------------------- |
+| **Global**    | Application-wide settings. Saved to `global_settings.json` when applied and on exit.    |
+| **Local**     | Per-script settings (stored alongside the script in `.vsjet`). |
+| **Shortcuts** | Keyboard shortcuts for core actions and installed plugins.      |
+
+### Search & Filters
+
+The search bar filters across all tabs (focus with ++ctrl+f++ / ++cmd+f++).
+Combine terms with filter tokens (also in the **Filters** menu): `@desc` (search **What's This?** text), `@modified`, `@conflict`, and `@unbound`.
+
+### Keyboard Shortcuts
+
+Click a field and press a key combination to rebind it (including ++tab++).
+Use the clear button to unbind or the reset button to restore the default (adapted to your active keyboard layout).
+
+Conflicts are flagged with `⚠`. Widget-scoped plugin shortcuts only conflict when their scopes overlap.
 
 ---
 
@@ -274,7 +303,7 @@ Pre-built standalone executables feature an embedded Python runtime managed via 
 
         ```bash
         # Install additional plugins or package bundles
-        ./VSView env pip install "vsjetpack[full,gpu,cl,vulkan]" 
+        ./VSView env pip install "vsjetpack[full,gpu,cl,vulkan]"
 
         # List installed packages in the executable environment
         ./VSView env pip list
