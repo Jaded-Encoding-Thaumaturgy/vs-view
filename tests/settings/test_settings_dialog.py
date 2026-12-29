@@ -9,7 +9,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from keyring.backends.fail import Keyring as FailKeyring
-from pydantic import BaseModel
+from pydantic import BaseModel, BeforeValidator, ConfigDict
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
@@ -34,6 +34,7 @@ from vsview.app.settings.metadata import ColorPicker, Dropdown, FilePicker, Line
 from vsview.app.settings.models import GlobalSettings, SettingEntry, ShortcutConfig, extract_settings
 from vsview.app.settings.secrets import SecretsManager
 from vsview.app.settings.shortcuts import ShortcutManager
+from vsview.app.settings.widgets import ListEditWidget
 from vsview.app.views.components import Accordion
 from vsview.app.whats_this import format_whats_this
 from vsview.vsenv import QtEventLoop
@@ -747,6 +748,83 @@ def test_modified_filter_ignores_untouched_canonicalized_defaults(
         _find_filter_action(dialog, "@modified").trigger()
 
         assert dialog.tab_widget.tabText(0) == "Global (0)"
+    finally:
+        init_plugin_manager.manager.unregister(plugin)
+
+
+class _UnorderableItem:
+    def __init__(self, label: str) -> None:
+        self.label = label
+
+    def __str__(self) -> str:
+        return self.label
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, _UnorderableItem) and self.label == other.label
+
+    def __hash__(self) -> int:
+        return hash(self.label)
+
+
+type _CoercedUnorderableItem = Annotated[
+    _UnorderableItem,
+    BeforeValidator(lambda v: v if isinstance(v, _UnorderableItem) else _UnorderableItem(str(v))),
+]
+
+
+def test_modified_filter_handles_unorderable_list_edit_model_defaults(
+    qtbot: QtBot, init_plugin_manager: PluginManager, register_entries: RegisterEntries
+) -> None:
+    class UnorderablePluginSettings(BaseModel):
+        model_config = ConfigDict(arbitrary_types_allowed=True)
+
+        sorted_items: list[_CoercedUnorderableItem] = [_UnorderableItem("beta"), _UnorderableItem("alpha")]
+        transformed_items: list[_CoercedUnorderableItem] = [_UnorderableItem("beta"), _UnorderableItem("alpha")]
+
+    class UnorderablePlugin:
+        identifier = PLUGIN_ID
+        display_name = "Test Plugin"
+        global_settings_model = UnorderablePluginSettings
+        local_settings_model: None = None
+
+        @specs.hookimpl
+        def vsview_register_tooldock(self) -> type[UnorderablePlugin]:
+            return UnorderablePlugin
+
+    plugin = UnorderablePlugin()
+    init_plugin_manager.manager.register(plugin, name="unorderable_plugin")
+    try:
+        entries = [
+            _entry(
+                "sorted_items",
+                ListEdit(label="Sorted Items", value_type=str, tooltip="unorderable-sorted", sort=True),
+            ),
+            _entry(
+                "transformed_items",
+                ListEdit(
+                    label="Transformed Items",
+                    value_type=str,
+                    tooltip="unorderable-transformed",
+                    sort=False,
+                    to_ui=lambda items: [str(item) for item in items],
+                    from_ui=lambda items: [_UnorderableItem(item) for item in items],
+                ),
+            ),
+        ]
+        register_entries(entries, [])
+        SettingsManager.global_settings.plugins[PLUGIN_ID] = UnorderablePluginSettings()
+        dialog = _open_shown_dialog(qtbot)
+
+        _find_filter_action(dialog, "@modified").trigger()
+        assert dialog.tab_widget.tabText(0) == "Global (0)"
+
+        sorted_widget = _find_by_tooltip(dialog, ListEditWidget, "unorderable-sorted")
+        sorted_widget.set_values(["alpha", "beta", "gamma"])
+
+        _find_filter_action(dialog, "@modified").trigger()
+        _find_filter_action(dialog, "@modified").trigger()
+        assert dialog.tab_widget.tabText(0) == "Global (1)"
+        assert sorted_widget.isHidden() is False
     finally:
         init_plugin_manager.manager.unregister(plugin)
 

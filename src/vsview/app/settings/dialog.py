@@ -1269,7 +1269,17 @@ class SettingsDialog(QDialog, IconReloadMixin):
             except (KeyError, AttributeError):
                 return False
 
-        return not values_equal(current, entry.metadata.normalize_default(default_value))
+        try:
+            normalized_default = entry.metadata.normalize_default(default_value)
+        except Exception:
+            logger.debug(
+                "Falling back to raw default for %s because normalize_default failed",
+                entry.key,
+                exc_info=True,
+            )
+            normalized_default = default_value
+
+        return not values_equal(current, normalized_default)
 
     def _shortcut_group_name(self, aid: str) -> str:
         first_component = aid.split(".", maxsplit=1)[0]

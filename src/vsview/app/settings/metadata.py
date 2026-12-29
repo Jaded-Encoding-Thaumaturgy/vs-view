@@ -3,14 +3,14 @@ from __future__ import annotations
 import inspect
 from abc import ABC, ABCMeta, abstractmethod
 from collections.abc import Callable, Generator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import KW_ONLY, dataclass, field
 from functools import cache, wraps
 from itertools import chain
 from logging import getLogger
 from typing import TYPE_CHECKING, Any, Concatenate, Final, TypeGuard, get_args, get_origin, override
 
-from jetpytools import CustomTypeError, SupportsRichComparison
+from jetpytools import CustomTypeError, SupportsRichComparison, to_arr
 from pydantic import TypeAdapter, ValidationError
 from PySide6.QtCore import QAbstractItemModel, Qt, QTime
 from PySide6.QtGui import QColor
@@ -622,9 +622,13 @@ class PlainTextEdit[T: SupportsRichComparison](WidgetMetadata[QPlainTextEdit]):
     def normalize_default(self, default: Any) -> Any:
         if not isinstance(default, list):
             return default
-        if default:
-            return sorted(set(default))
-        return [self.default_value] if self.default_value is not None else []
+        if not default:
+            return [self.default_value] if self.default_value is not None else []
+        with (
+            self.apply_transform(default, self.to_ui) as ui_val,
+            self.apply_transform(str(ui_val), self.from_ui) as value,
+        ):
+            return value
 
     def _list_to_ui(self, values: list[T]) -> str:
         return "\n".join(str(v) for v in values)
@@ -716,14 +720,39 @@ class ListEdit[T: SupportsRichComparison](WidgetMetadata[ListEditWidget[T]]):
 
     @override
     def normalize_default(self, default: Any) -> Any:
-        if not isinstance(default, list):
-            return default
-        value = list(default)
-        if self.unique:
-            value = list(dict.fromkeys(value))
-        if self.sort:
-            value = sorted(value)
-        return value
+        with self.apply_transform(default, self.to_ui) as ui_values:
+            if not isinstance(ui_values, Sequence) or isinstance(ui_values, (str, bytes)):
+                return default
+            values = list(ui_values)
+
+        adapter = _get_type_adapter(self.value_type)
+        parsed = list[Any]()
+        for item in values:
+            target = str(item) if self.items is None else item
+            with suppress(ValidationError):
+                parsed.append(adapter.validate_python(target))
+
+        if not parsed and not self.allow_empty and self.default_value is not None:
+            resolved_default = (
+                self.default_value()
+                if is_callable(self.default_value, Callable[[], T | Sequence[T]])
+                else self.default_value
+            )
+            parsed = to_arr(resolved_default)
+
+        with self.apply_transform(parsed, self.from_ui) as value:
+            if not isinstance(value, list):
+                return value
+            if self.unique:
+                value = list(dict.fromkeys(value))
+            if self.sort:
+                value = sorted(value)
+            return value
+
+
+@cache
+def _get_type_adapter[T](value_type: type[T]) -> TypeAdapter[T]:
+    return TypeAdapter(value_type)
 
 
 @dataclass(frozen=True, slots=True)
@@ -787,7 +816,14 @@ class PathListEdit(WidgetMetadata[PathListEditWidget]):
 
     @override
     def normalize_default(self, default: Any) -> Any:
-        return sorted(set(default)) if isinstance(default, list) else default
+        with self.apply_transform(default, self.to_ui) as ui_values:
+            if not isinstance(ui_values, Sequence) or isinstance(ui_values, (str, bytes)):
+                return default
+            values = [str(v) for v in ui_values]
+            if not values and self.default_value:
+                values = to_arr(self.default_value)
+        with self.apply_transform(values, self.from_ui) as value:
+            return sorted(set(value)) if isinstance(value, list) else value
 
 
 @dataclass(frozen=True, slots=True)
