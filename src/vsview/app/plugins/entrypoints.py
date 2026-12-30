@@ -25,10 +25,17 @@ def load_entrypoints(manager: pluggy.PluginManager, group: str) -> int:
             continue
 
         try:
-            manager.register(ep.load(), name=ep.name)
+            plugin = ep.load()
+            manager.register(plugin, name=ep.name)
         except Exception:
             logger.exception("Couldn't load entry point %r (%s) of group %r", ep.name, ep.value, group)
             continue
+
+        for hook in manager.get_hookcallers(plugin) or ():
+            if hook.has_spec():
+                continue
+            if any(impl.plugin is plugin and not impl.optionalhook for impl in hook.get_hookimpls()):
+                logger.warning("Entry point %r of group %r implements unknown hook %r.", ep.name, group, hook.name)
 
         count += 1
 
