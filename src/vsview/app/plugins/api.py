@@ -12,7 +12,7 @@ from datetime import timedelta
 from logging import getLogger
 from pathlib import Path
 from types import MappingProxyType, SimpleNamespace
-from typing import TYPE_CHECKING, Any, ClassVar, Generic, Literal, Protocol, TypeVar, cast, runtime_checkable
+from typing import TYPE_CHECKING, Any, ClassVar, Generic, Literal, Protocol, Self, TypeVar, cast, runtime_checkable
 
 import vapoursynth as vs
 from jetpytools import copy_signature
@@ -1416,6 +1416,11 @@ class NodeProcessor(
     """
 
     __plugin_base__ = True
+
+    def __new__(cls, *args: Any, **kwargs: Any) -> Self:
+        if cls.prepare is NodeProcessor.prepare:
+            raise TypeError(f"Can't instantiate NodeProcessor {cls.__name__} without overriding prepare().")
+        return super().__new__(cls)
 
     def prepare(self, node: NodeT, /) -> NodeT:
         """
