@@ -122,7 +122,7 @@ to test deferred updates and `on_hide` / `on_current_voutput_changed` replay:
 vsview_harness.visibility_gating = True
 plugin = vsview_harness.create_plugin(MyPlugin, show=False)
 
-vsview_harness.set_frame(3)         # Skipped while hidden
+vsview_harness.set_frame(3)  # Skipped while hidden
 vsview_harness.show_plugin(plugin)  # Shows widget and replays on_current_voutput_changed
 vsview_harness.hide_plugin(plugin)  # Hides widget and invokes on_hide()
 ```
