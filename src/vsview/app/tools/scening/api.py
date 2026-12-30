@@ -3,11 +3,13 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from collections.abc import Generator, Iterator, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass
 from fractions import Fraction
 from io import TextIOWrapper
-from typing import TYPE_CHECKING, BinaryIO, ClassVar, NamedTuple, override
+from typing import TYPE_CHECKING, BinaryIO, ClassVar, override
 
 import pluggy
+from jetpytools import to_arr
 
 from .models import RangeFrame, RangeTime, SceneRow, UnifiedRange
 
@@ -30,7 +32,8 @@ __all__ = [
 hookimpl = pluggy.HookimplMarker("vsview.scening")
 
 
-class FileFilter(NamedTuple):
+@dataclass(frozen=True, slots=True)
+class FileFilter:
     """
     Metadata used to define file types in the scening tool's import/export dialogs.
     """
@@ -39,6 +42,18 @@ class FileFilter(NamedTuple):
     """The human-readable description of the file format (e.g., "Matroska XML Chapters")."""
     suffix: str | Sequence[str]
     """The file extension(s) without the leading dot (e.g., "xml" or ["txt", "log"])."""
+
+    def __post_init__(self) -> None:
+        if not self.label.strip():
+            raise ValueError("FileFilter.label must be a non-empty string.")
+        suffixes = to_arr(self.suffix)
+        if not suffixes or any(
+            not s.strip() or s.startswith(".") or "*" in s or any(c.isspace() for c in s) for s in suffixes
+        ):
+            raise ValueError(
+                "FileFilter.suffix must contain non-empty extensions without leading '.', "
+                f"wildcards, or whitespace, got {self.suffix!r}."
+            )
 
 
 _FileFilter = FileFilter
