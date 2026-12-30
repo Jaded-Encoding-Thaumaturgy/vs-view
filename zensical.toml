@@ -78,6 +78,7 @@ nav = [
             { "Threading & Lifecycle" = "plugins/development/threading.md" },
             { "UI, Settings & Shortcuts" = "plugins/development/ui-and-settings.md" },
             { "Examples & Patterns" = "plugins/development/examples.md" },
+            { "Testing" = "plugins/development/testing.md" },
             { "Workspace Plugins" = "plugins/development/workspaces.md" },
         ] },
     ] },
@@ -88,6 +89,7 @@ nav = [
             { "Hook Specs" = "api/developer/hooks.md" },
             { "Scening Tool" = "api/developer/tools/scening.md" },
             { "Frameprops Tool" = "api/developer/tools/frameprops.md" },
+            { "Testing" = "api/developer/testing.md" },
         ] },
     ] },
 ]

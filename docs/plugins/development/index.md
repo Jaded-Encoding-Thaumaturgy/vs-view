@@ -120,6 +120,14 @@ See the [Developer API Overview](../../api/developer/index.md) for the full list
 
     [:octicons-arrow-right-24: Examples & Patterns](examples.md)
 
+- :lucide-flask-conical:{ .lg .middle } **Testing Plugins**
+
+    ---
+
+    Write deterministic pytest suites with `vsview.testing`, `PluginTestHarness`, output factories, and contract validators.
+
+    [:octicons-arrow-right-24: Testing Plugins](testing.md)
+
 - :lucide-layout-grid:{ .lg .middle } **Workspace Plugins** *(experimental)*
 
     ---
