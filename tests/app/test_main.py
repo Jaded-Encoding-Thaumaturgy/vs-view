@@ -30,7 +30,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.qt, pytest.mark.vpy("no-polic
 
 
 @pytest.fixture
-def main_window(qapp: QApplication, qtbot: QtBot, qt_event_loop: QtEventLoop) -> MainWindow:
+def main_window(qapp: QApplication, qtbot: QtBot, vsview_event_loop: QtEventLoop) -> MainWindow:
     window = MainWindow()
     window.stack.animations_enabled = False
     qtbot.addWidget(window)
@@ -306,7 +306,7 @@ def test_workspace_delete_cancelled_by_confirm_close(main_window: MainWindow) ->
 
 def test_restore_geometry_offscreen_fallback(
     qtbot: QtBot,
-    qt_event_loop: QtEventLoop,
+    vsview_event_loop: QtEventLoop,
 ) -> None:
     # Set out-of-bounds coordinates prior to window construction
     SettingsManager.global_settings.window_geometry = WindowGeometry(

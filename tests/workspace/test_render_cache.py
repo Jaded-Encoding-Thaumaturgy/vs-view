@@ -35,7 +35,7 @@ def scratch_directory(tmp_path: Path) -> Iterator[Path]:
 
 @pytest.fixture
 def new_workspace(
-    qt_event_loop: QtEventLoop, qtbot: QtBot, init_plugin_manager: PluginManager, mocker: MockerFixture
+    vsview_event_loop: QtEventLoop, qtbot: QtBot, init_plugin_manager: PluginManager, mocker: MockerFixture
 ) -> Callable[[], PythonScriptWorkspace]:
     # The dialog blocks the event loop, so a script error would hang the test instead of failing it.
     mocker.patch("vsview.app.error.display_error_dialog", return_value=0)

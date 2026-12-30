@@ -81,6 +81,7 @@ recommended = [
     "vsview-comp",
 ]
 secrets = ["keyring>=25.7.0"]
+testing = ["pytest>=9.0.0", "pytest-qt>=4.5.0"]
 full = [
     "vsview[recommended]",
     "vsview-graph",

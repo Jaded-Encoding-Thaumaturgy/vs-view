@@ -64,8 +64,8 @@ def script(tmp_path: Path) -> Path:
 
 
 @pytest.fixture(autouse=True)
-def qt_event_loop(qt_event_loop: QtEventLoop) -> QtEventLoop:
-    return qt_event_loop
+def vsview_event_loop(vsview_event_loop: QtEventLoop) -> QtEventLoop:
+    return vsview_event_loop
 
 
 @pytest.fixture(autouse=True)

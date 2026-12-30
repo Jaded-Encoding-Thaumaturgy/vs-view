@@ -5,17 +5,18 @@ import time
 from collections.abc import Callable, Generator
 from concurrent.futures import wait
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock, call
 
 import keyring.errors
 import msgspec
 import pytest
+import vsview_remote
 import zmq
 from keyring.backends.fail import Keyring
 from PySide6.QtCore import QMimeData, QPointF, Qt, QTimer, QUrl
 from PySide6.QtGui import QDropEvent
-from PySide6.QtWidgets import QDialogButtonBox, QFileDialog, QMessageBox
+from PySide6.QtWidgets import QApplication, QDialogButtonBox, QFileDialog, QMessageBox
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
 from vsremote import RemoteClient, RemoteTimeoutError, TransportNotConnectedError
@@ -28,9 +29,18 @@ from vsview_remote.workspace import RemoteWorkspace, VSViewRemoteClient
 from vsview.app.plugins.manager import PluginManager
 from vsview.app.settings.secrets import SecretsManager
 from vsview.app.workspace import LoadResult
+from vsview.testing import assert_valid_plugin_module
 from vsview.vsenv.loop import QtEventLoop, get_qt_loop
 
+if TYPE_CHECKING:
+    from vsview.testing import InMemoryKeyring
+
 pytestmark = [pytest.mark.qt, pytest.mark.integration, pytest.mark.vpy("no-core")]
+
+
+def test_remote_module_contract(qapp: QApplication) -> None:
+    assert assert_valid_plugin_module(vsview_remote) == [RemoteWorkspace]
+
 
 SERVER_KEY = "S" * 40
 PUBLIC_KEY = "P" * 40
@@ -102,7 +112,7 @@ SCRIPT_ERROR = RemoteErrorPayload("ValueError: boom", "ValueError", "boom", "<re
 
 
 @pytest.fixture(autouse=True)
-def _setup(qt_event_loop: QtEventLoop, init_plugin_manager: PluginManager) -> None:
+def _setup(vsview_event_loop: QtEventLoop, init_plugin_manager: PluginManager) -> None:
     return None
 
 
@@ -443,18 +453,18 @@ def test_connect_without_a_keyring_backend_keeps_the_secrets_for_the_session(
 
 
 def test_dialog_reads_the_keyring_off_the_gui_thread(
-    workspace: RemoteWorkspace, isolate_secrets: Any, monkeypatch: pytest.MonkeyPatch
+    workspace: RemoteWorkspace, vsview_secrets: InMemoryKeyring, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     store_curve_keys(workspace, use_curve=True)
     workspace.auth_token = "stored-token"
     read_threads = list[threading.Thread]()
-    real_get = isolate_secrets.get_password
+    real_get = vsview_secrets.get_password
 
     def recording_get(service: str, username: str) -> str | None:
         read_threads.append(threading.current_thread())
         return real_get(service, username)
 
-    monkeypatch.setattr(isolate_secrets, "get_password", recording_get)
+    monkeypatch.setattr(vsview_secrets, "get_password", recording_get)
     shown = list[tuple[str, str, list[threading.Thread]]]()
 
     # Saving on Connect may read the keyring again; only the reads made while the dialog is open are checked.
@@ -473,17 +483,17 @@ def test_dialog_reads_the_keyring_off_the_gui_thread(
 
 
 def test_dialog_blocks_connect_until_the_secrets_are_read(
-    workspace: RemoteWorkspace, isolate_secrets: Any, monkeypatch: pytest.MonkeyPatch
+    workspace: RemoteWorkspace, vsview_secrets: InMemoryKeyring, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     workspace.auth_token = "stored-token"
     release = threading.Event()
-    real_get = isolate_secrets.get_password
+    real_get = vsview_secrets.get_password
 
     def slow_get(service: str, username: str) -> str | None:
         release.wait(5)
         return real_get(service, username)
 
-    monkeypatch.setattr(isolate_secrets, "get_password", slow_get)
+    monkeypatch.setattr(vsview_secrets, "get_password", slow_get)
     dialog = workspace.dialog
     while_reading = list[tuple[bool, bool, bool, str]]()
 
@@ -574,28 +584,28 @@ def test_the_next_load_after_a_new_server_closes_the_old_client_and_connects_to_
 
 def test_a_failed_keyring_read_never_deletes_the_stored_secret(
     workspace: RemoteWorkspace,
-    isolate_secrets: Any,
+    vsview_secrets: InMemoryKeyring,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     workspace.auth_token = "stored-token"
-    stored = isolate_secrets.stored
+    stored = vsview_secrets.stored
 
     def fail_read(service: str, username: str) -> str | None:
         raise RuntimeError("keyring is locked")
 
-    monkeypatch.setattr(isolate_secrets, "get_password", fail_read)
+    monkeypatch.setattr(vsview_secrets, "get_password", fail_read)
 
     res = accept_dialog(workspace)
 
     assert res is not None
     assert res.auth_token is None
-    assert isolate_secrets.stored == stored
+    assert vsview_secrets.stored == stored
 
 
 def test_connect_with_a_failing_keyring_write_keeps_the_secret_for_the_session(
     workspace: RemoteWorkspace,
     script: Path,
-    isolate_secrets: Any,
+    vsview_secrets: InMemoryKeyring,
     mocker: MockerFixture,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -606,7 +616,7 @@ def test_connect_with_a_failing_keyring_write_keeps_the_secret_for_the_session(
     def fail_write(service: str, username: str, password: str) -> None:
         raise RuntimeError("keyring is read-only")
 
-    monkeypatch.setattr(isolate_secrets, "set_password", fail_write)
+    monkeypatch.setattr(vsview_secrets, "set_password", fail_write)
 
     def edit() -> None:
         workspace.dialog.token_edit.setText("new-token")
@@ -619,7 +629,7 @@ def test_connect_with_a_failing_keyring_write_keeps_the_secret_for_the_session(
     assert remote_client.call_args.kwargs["auth_token"] == "new-token"
     assert messages == [WRITE_ERROR_MESSAGE]
     assert workspace.auth_token == "new-token"
-    assert isolate_secrets.stored == {}
+    assert vsview_secrets.stored == {}
 
 
 def load_with_error(

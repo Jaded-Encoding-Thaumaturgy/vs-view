@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 import vapoursynth as vs
 import vsgraph
+import vsview_graph
 import vsview_graph.plugin
 from PySide6.QtCore import QBuffer, QCoreApplication, QEvent, QIODevice, Qt, QUrl
 from PySide6.QtGui import QImage, QKeySequence
@@ -33,18 +34,19 @@ from vsview_graph.plugin import GraphPlugin
 from vsview_graph.settings import GraphShortcut
 from vsview_graph.web import GraphWebView
 
-from tests.harness import HarnessPluginController
-from vsview.app.outputs.video import VideoOutput
-from vsview.app.packing import Packer
-from vsview.app.settings.manager import SettingsManager
+from vsview.testing import PluginTestHarness, assert_valid_plugin_module
 from vsview.vsenv.loop import QtEventLoop
 
 pytestmark = [pytest.mark.unit, pytest.mark.qt, pytest.mark.vpy("no-core")]
 
 
+def test_graph_module_contract(qapp: QApplication) -> None:
+    assert assert_valid_plugin_module(vsview_graph) == [GraphPlugin]
+
+
 # Fixtures & Helpers
 @pytest.fixture(autouse=True)
-def cleanup_webengine(qt_event_loop: QtEventLoop) -> Generator[None]:
+def cleanup_webengine(vsview_event_loop: QtEventLoop) -> Generator[None]:
     try:
         yield
     finally:
@@ -71,35 +73,21 @@ def stub_graph_web_view(mocker: MockerFixture) -> None:
     mocker.patch.object(vsview_graph.plugin, "GraphWebView", StubGraphWebView)
 
 
-def make_video_output(clip: vs.VideoNode, index: int = 0) -> VideoOutput:
-    """Helper to wrap a VapourSynth clip in a VideoOutput with default packer."""
-    return VideoOutput(vs.VideoOutputTuple(clip, None, 0), index, Packer())
-
-
 @pytest.fixture
 def graph_env(vpy_env_factory: Callable[[], ManagedEnvironment]) -> ManagedEnvironment:
     return vpy_env_factory()
 
 
 @pytest.fixture
-def populated_harness(
-    qtbot: QtBot,
-    tmp_path: Path,
-    graph_env: ManagedEnvironment,
-) -> tuple[HarnessPluginController, GraphPlugin]:
-    """Fixture providing a HarnessPluginController and GraphPlugin loaded with a two-node clip."""
-    with graph_env.use():
-        clip = graph_env.core.std.BlankClip(width=128, height=128, length=20, format=vs.RGB24)
-        clip = graph_env.core.std.Crop(clip, left=8, right=8)
-        voutput = make_video_output(clip, index=0)
+def populated_harness(vsview_harness: PluginTestHarness) -> tuple[PluginTestHarness, GraphPlugin]:
+    """Fixture providing a PluginTestHarness and GraphPlugin loaded with a two-node clip."""
+    with vsview_harness.vs_context():
+        clip = vs.core.std.BlankClip(width=128, height=128, length=20, format=vs.RGB24)
+        clip = vs.core.std.Crop(clip, left=8, right=8)
+        vsview_harness.set_clip(clip, index=0)
 
-    harness = HarnessPluginController(qtbot, tmp_path, env=graph_env)
-    harness.set_current_voutput(voutput)
-
-    plugin = harness.create_plugin(GraphPlugin)
-    plugin.show()
-
-    return harness, plugin
+    plugin = vsview_harness.create_plugin(GraphPlugin, show=True)
+    return vsview_harness, plugin
 
 
 # Command Bridge & Serialization
@@ -239,7 +227,7 @@ def test_graph_web_view_theme_sync(qtbot: QtBot) -> None:
 
 # Plugin Lifecycle & Initial State
 def test_graph_plugin_initial_sync_on_web_ready(
-    populated_harness: tuple[HarnessPluginController, GraphPlugin],
+    populated_harness: tuple[PluginTestHarness, GraphPlugin],
     qtbot: QtBot,
 ) -> None:
     """Test full initial state sync (theme, options, outputs, keybindings, data) upon frontend readiness."""
@@ -287,7 +275,7 @@ def test_graph_plugin_initial_sync_on_web_ready(
 
 
 def test_graph_plugin_unchanged_graph_is_idempotent(
-    populated_harness: tuple[HarnessPluginController, GraphPlugin],
+    populated_harness: tuple[PluginTestHarness, GraphPlugin],
     qtbot: QtBot,
 ) -> None:
     """Verify calling update_graph without layout changes or cache eviction dispatches nothing."""
@@ -306,7 +294,7 @@ def test_graph_plugin_unchanged_graph_is_idempotent(
 
 
 def test_graph_plugin_reload_command_updates_timings(
-    populated_harness: tuple[HarnessPluginController, GraphPlugin],
+    populated_harness: tuple[PluginTestHarness, GraphPlugin],
     qtbot: QtBot,
 ) -> None:
     """Verify explicit reload command pushes timing updates."""
@@ -327,7 +315,7 @@ def test_graph_plugin_reload_command_updates_timings(
 
 # Settings Propagation
 def test_graph_plugin_settings_propagation(
-    populated_harness: tuple[HarnessPluginController, GraphPlugin],
+    populated_harness: tuple[PluginTestHarness, GraphPlugin],
 ) -> None:
     """Test that plugin settings reach the frontend and are re-sent when changed."""
     harness, plugin = populated_harness
@@ -352,7 +340,7 @@ def test_graph_plugin_settings_propagation(
         timing_unit="ms",
         auto_fit_on_reload=False,
     )
-    SettingsManager.signals.globalChanged.emit()
+    harness.emit_global_settings_changed()
 
     # Only changed options are sent so view-only HUD state for the others is kept
     assert received_dispatches[PyToJsCommand.SET_OPTIONS] == {
@@ -365,7 +353,7 @@ def test_graph_plugin_settings_propagation(
 
     # A global save that does not touch the graph settings sends nothing
     received_dispatches.clear()
-    SettingsManager.signals.globalChanged.emit()
+    harness.emit_global_settings_changed()
     assert PyToJsCommand.SET_OPTIONS not in received_dispatches
 
     # A reloaded page gets the full set again
@@ -375,7 +363,7 @@ def test_graph_plugin_settings_propagation(
 
 # Graph Inspection Caching & Invariants
 def test_graph_plugin_visibility_and_dirty_deferral(
-    populated_harness: tuple[HarnessPluginController, GraphPlugin],
+    populated_harness: tuple[PluginTestHarness, GraphPlugin],
     qtbot: QtBot,
 ) -> None:
     """When the plugin is hidden, graph updates are deferred until the widget is shown again."""
@@ -400,7 +388,7 @@ def test_graph_plugin_visibility_and_dirty_deferral(
 
 
 def test_graph_plugin_playback_suppression(
-    populated_harness: tuple[HarnessPluginController, GraphPlugin],
+    populated_harness: tuple[PluginTestHarness, GraphPlugin],
     qtbot: QtBot,
 ) -> None:
     """During playback, graph updates are skipped to preserve rendering performance."""
@@ -412,14 +400,14 @@ def test_graph_plugin_playback_suppression(
     qtbot.waitUntil(lambda: PyToJsCommand.SET_DATA in dispatched, timeout=2000)
     dispatched.clear()
 
-    harness.playback_proxy.testing._state.is_playing = True
+    harness.set_playing(True)
     fut = plugin.update_graph(force_layout=True)
     qtbot.waitUntil(fut.done, timeout=2000)
     assert PyToJsCommand.SET_DATA not in dispatched
 
 
 def test_graph_plugin_initial_load_deferred_until_playback_stops(
-    populated_harness: tuple[HarnessPluginController, GraphPlugin],
+    populated_harness: tuple[PluginTestHarness, GraphPlugin],
     qtbot: QtBot,
 ) -> None:
     """A frontend that becomes ready during playback receives the graph once playback stops."""
@@ -427,18 +415,18 @@ def test_graph_plugin_initial_load_deferred_until_playback_stops(
     dispatched = list[str]()
     plugin.view.bridge.dispatchCommandSignal.connect(lambda cmd, _: dispatched.append(cmd))
 
-    harness.playback_proxy.testing._state.is_playing = True
+    harness.set_playing(True)
     plugin.view.bridge.onWebReady()
     qtbot.wait(100)
     assert PyToJsCommand.SET_DATA not in dispatched
 
-    harness.playback_proxy.testing._state.is_playing = False
+    harness.set_playing(False)
     plugin.on_playback_stopped()
     qtbot.waitUntil(lambda: PyToJsCommand.SET_DATA in dispatched, timeout=2000)
 
 
 def test_graph_plugin_reports_extraction_failure_to_frontend(
-    populated_harness: tuple[HarnessPluginController, GraphPlugin],
+    populated_harness: tuple[PluginTestHarness, GraphPlugin],
     mocker: MockerFixture,
     qtbot: QtBot,
 ) -> None:
@@ -458,7 +446,7 @@ def test_graph_plugin_reports_extraction_failure_to_frontend(
 
 
 def test_graph_plugin_discards_graph_extracted_across_reload(
-    populated_harness: tuple[HarnessPluginController, GraphPlugin],
+    populated_harness: tuple[PluginTestHarness, GraphPlugin],
     mocker: MockerFixture,
     qtbot: QtBot,
 ) -> None:
@@ -487,7 +475,7 @@ def test_graph_plugin_discards_graph_extracted_across_reload(
 
 # Node Selection Persistence & Invalidation
 def test_graph_plugin_node_selection_lifecycle(
-    populated_harness: tuple[HarnessPluginController, GraphPlugin],
+    populated_harness: tuple[PluginTestHarness, GraphPlugin],
     qtbot: QtBot,
 ) -> None:
     """Test node selection re-application across layout updates, deselection, and orphan eviction."""
@@ -532,23 +520,19 @@ def test_graph_plugin_node_selection_lifecycle(
 
 # Output Selection & Auto-Follow Mode
 def test_graph_plugin_output_selection_and_follow_mode(
+    vsview_harness: PluginTestHarness,
     qtbot: QtBot,
-    tmp_path: Path,
-    graph_env: ManagedEnvironment,
 ) -> None:
     """Test switching between outputs via bridge command and resuming auto-follow mode."""
-    with graph_env.use():
-        clip0 = graph_env.core.std.BlankClip(width=64, height=64, length=10, format=vs.RGB24)
-        clip1 = graph_env.core.std.BlankClip(width=128, height=128, length=10, format=vs.RGB24)
-        clip1 = graph_env.core.std.Invert(clip1)
-        voutput0 = make_video_output(clip0, index=0)
-        voutput1 = make_video_output(clip1, index=1)
+    with vsview_harness.vs_context():
+        clip0 = vs.core.std.BlankClip(width=64, height=64, length=10, format=vs.RGB24)
+        clip1 = vs.core.std.BlankClip(width=128, height=128, length=10, format=vs.RGB24)
+        clip1 = vs.core.std.Invert(clip1)
+        vsview_harness.set_clip(clip0, index=0, tab_index=0)
+        vsview_harness.set_clip(clip1, index=1, tab_index=1)
+        vsview_harness.switch_output(0)
 
-    harness = HarnessPluginController(qtbot, tmp_path, env=graph_env)
-    harness.set_current_voutput(voutput0)
-    harness.set_current_voutput(voutput1)
-    harness.set_current_voutput(voutput0)
-
+    harness = vsview_harness
     plugin = harness.create_plugin(GraphPlugin)
 
     received_dispatches = dict[str, Any]()
@@ -597,25 +581,19 @@ def test_graph_plugin_output_selection_and_follow_mode(
 
 
 def test_graph_plugin_output_change_during_extraction_resends_data(
+    vsview_harness: PluginTestHarness,
     qtbot: QtBot,
-    tmp_path: Path,
-    graph_env: ManagedEnvironment,
     mocker: MockerFixture,
 ) -> None:
     """The sent key tracks the extracted output, so a switch during extraction is followed by a full resend."""
-    with graph_env.use():
-        clip0 = graph_env.core.std.BlankClip(width=64, height=64, length=10, format=vs.RGB24)
-        clip1 = graph_env.core.std.BlankClip(width=128, height=128, length=10, format=vs.RGB24)
-        clip1 = graph_env.core.std.Invert(clip1)
-        voutput0 = make_video_output(clip0, index=0)
-        voutput1 = make_video_output(clip1, index=1)
+    with vsview_harness.vs_context():
+        clip0 = vs.core.std.BlankClip(width=64, height=64, length=10, format=vs.RGB24)
+        clip1 = vs.core.std.BlankClip(width=128, height=128, length=10, format=vs.RGB24)
+        clip1 = vs.core.std.Invert(clip1)
+        vsview_harness.set_clip(clip1, index=1, tab_index=1)
+        vsview_harness.set_clip(clip0, index=0, tab_index=0)
 
-    harness = HarnessPluginController(qtbot, tmp_path, env=graph_env)
-    harness.set_current_voutput(voutput1)
-    harness.set_current_voutput(voutput0)
-
-    plugin = harness.create_plugin(GraphPlugin)
-    plugin.show()
+    plugin = vsview_harness.create_plugin(GraphPlugin, show=True)
 
     received = dict[str, Any]()
     plugin.view.bridge.dispatchCommandSignal.connect(
@@ -649,7 +627,7 @@ def test_graph_plugin_output_change_during_extraction_resends_data(
 # Export & Image Operations
 @pytest.mark.parametrize("fmt", [ExportFormat.DOT, ExportFormat.MERMAID, ExportFormat.ASCII, ExportFormat.JSON])
 def test_graph_plugin_export_graph_formats(
-    populated_harness: tuple[HarnessPluginController, GraphPlugin],
+    populated_harness: tuple[PluginTestHarness, GraphPlugin],
     mocker: MockerFixture,
     tmp_path: Path,
     qtbot: QtBot,
@@ -703,7 +681,7 @@ def test_graph_plugin_export_graph_formats(
 
 
 def test_graph_context_menu_structure_and_actions(
-    populated_harness: tuple[HarnessPluginController, GraphPlugin],
+    populated_harness: tuple[PluginTestHarness, GraphPlugin],
     mocker: MockerFixture,
     tmp_path: Path,
     qtbot: QtBot,
@@ -773,7 +751,7 @@ def test_graph_context_menu_structure_and_actions(
 
 
 def test_graph_plugin_context_menu_dispatch(
-    populated_harness: tuple[HarnessPluginController, GraphPlugin],
+    populated_harness: tuple[PluginTestHarness, GraphPlugin],
     mocker: MockerFixture,
 ) -> None:
     """Verify contextmenu.request from JS opens the context menu."""
@@ -788,7 +766,7 @@ def test_graph_plugin_context_menu_dispatch(
 
 
 def test_graph_plugin_save_image_uses_path_chosen_in_python(
-    populated_harness: tuple[HarnessPluginController, GraphPlugin],
+    populated_harness: tuple[PluginTestHarness, GraphPlugin],
     mocker: MockerFixture,
     tmp_path: Path,
     qtbot: QtBot,
@@ -828,7 +806,7 @@ def test_graph_plugin_save_image_uses_path_chosen_in_python(
 
 
 def test_graph_plugin_dot_export_follows_displayed_direction(
-    populated_harness: tuple[HarnessPluginController, GraphPlugin],
+    populated_harness: tuple[PluginTestHarness, GraphPlugin],
     mocker: MockerFixture,
     qtbot: QtBot,
 ) -> None:
@@ -849,7 +827,7 @@ def test_graph_plugin_dot_export_follows_displayed_direction(
 
 
 def test_graph_plugin_copy_image_to_clipboard(
-    populated_harness: tuple[HarnessPluginController, GraphPlugin],
+    populated_harness: tuple[PluginTestHarness, GraphPlugin],
     qtbot: QtBot,
 ) -> None:
     """Verify SAVE_IMAGE with destination=clipboard copies the image to clipboard."""
@@ -1278,7 +1256,7 @@ def test_enrich_cytoscape_payload(graph_env: ManagedEnvironment) -> None:
 
 
 def test_graph_plugin_node_copy_command(
-    populated_harness: tuple[HarnessPluginController, GraphPlugin],
+    populated_harness: tuple[PluginTestHarness, GraphPlugin],
     qtbot: QtBot,
 ) -> None:
     """Verify JsToPyCommand.NODE_COPY copies node ID, filter call, and node report to clipboard."""

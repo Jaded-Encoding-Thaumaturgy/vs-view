@@ -1,149 +1,78 @@
 from __future__ import annotations
 
 import faulthandler
-import gc
 import importlib.metadata
 import logging
 import os
 import sys
 import threading
-import warnings
 from collections.abc import Callable, Generator, Mapping, Sequence
 from concurrent.futures import Future
 from contextlib import suppress
 from importlib.metadata import EntryPoint, EntryPoints
 from itertools import count
 from pathlib import Path
-from types import CodeType, MethodType, ModuleType, SimpleNamespace
+from types import ModuleType
 from typing import Any, override
 from unittest.mock import MagicMock
 
 import pytest
 import vapoursynth as vs
-from PySide6.QtCharts import QAbstractAxis, QAbstractSeries
-from PySide6.QtCore import (
-    QAbstractAnimation,
-    QAbstractItemModel,
-    QItemSelectionModel,
-    QObject,
-    QThread,
-    QTimer,
-    qInstallMessageHandler,
-)
-from PySide6.QtGui import QAction, QPixmap, QShortcut, QTextDocument, QWindow
-from PySide6.QtWebEngineCore import QWebEnginePage
-from PySide6.QtWidgets import (
-    QAbstractItemDelegate,
-    QApplication,
-    QButtonGroup,
-    QCompleter,
-    QGraphicsEffect,
-    QGraphicsItem,
-    QGraphicsScene,
-    QLayout,
-    QWidget,
-)
-from pytestqt.qtbot import QtBot
+from PySide6.QtCore import QObject, qInstallMessageHandler
 from shiboken6 import Shiboken
-from vsengine.loops import NO_LOOP, set_loop
-from vsengine.pytest import PolicyFactory
 
-from tests.harness import HarnessPluginController, MockQObject
 from vsview.api import Context
-from vsview.app.main import Application
 from vsview.app.outputs.audio import AudioOutput
 from vsview.app.outputs.video import VideoOutput
 from vsview.app.packing import Packer
 from vsview.app.plugins import specs
 from vsview.app.plugins.manager import PluginManager
-from vsview.app.settings.manager import SettingsManager, SettingsSignals
-from vsview.app.settings.models import GlobalSettings
-from vsview.app.settings.secrets import SecretsManager
-from vsview.app.tools.frameprops.categories import CategoryRegistry
-from vsview.app.tools.frameprops.formatters import FormatterRegistry
-from vsview.app.utils import path_to_hash
-from vsview.types import VPath
-from vsview.vsenv import new_policy
-from vsview.vsenv.loop import QtEventLoop
+from vsview.app.settings.manager import SettingsManager
+from vsview.testing._isolation import isolate_category_registry as _isolate_category_registry
+from vsview.testing._isolation import isolate_formatter_registry as _isolate_formatter_registry
+from vsview.testing._isolation import reset_settings_manager
+from vsview.testing._outputs import _make_blank_clip
+
+pytest_plugins = ["vsview.testing"]
 
 faulthandler_fd_key = pytest.StashKey[int]()
 
 
-class QtThreadAffinityWarning(RuntimeWarning):
-    """Warning emitted when a Qt UI object is accessed from a non-affinity background thread."""
+class MockQObject(QObject):
+    """
+    Dynamic mock adapter satisfying PySide6 C++ QObject pointer checks.
 
+    Delegates non-Qt attribute lookups, assignments, and method invocations
+    to an internal MagicMock while presenting a real QObject identity to PySide6.
+    """
 
-class _KeyringError(Exception):
-    pass
+    def __init__(self, parent: QObject | None = None, **kwargs: Any) -> None:
+        super().__init__(parent)
+        super().__setattr__("_mock", MagicMock(**kwargs))
 
+    def __getattr__(self, name: str) -> Any:
+        if name.startswith("_"):
+            raise AttributeError(name)
+        return getattr(self._mock, name)
 
-class _PasswordDeleteError(_KeyringError):
-    pass
-
-
-class InMemoryKeyring:
-    """In-memory keyring fake that prevents test pollution of the host OS credential store."""
-
-    errors = SimpleNamespace(KeyringError=_KeyringError, PasswordDeleteError=_PasswordDeleteError)
-
-    def __init__(self) -> None:
-        self._storage = dict[tuple[str, str], str]()
-
-    @property
-    def stored(self) -> dict[tuple[str, str], str]:
-        """Snapshot of every stored secret, keyed by (service, username)."""
-        return dict(self._storage)
-
-    def get_password(self, service: str, username: str) -> str | None:
-        return self._storage.get((service, username))
-
-    def set_password(self, service: str, username: str, password: str) -> None:
-        self._storage[service, username] = password
-
-    def delete_password(self, service: str, username: str) -> None:
-        if (service, username) in self._storage:
-            del self._storage[service, username]
+    @override
+    def __setattr__(self, name: str, value: Any) -> None:
+        if name.startswith("_"):
+            super().__setattr__(name, value)
         else:
-            raise self.errors.PasswordDeleteError(f"No password found for {service}:{username}")
+            setattr(self._mock, name, value)
+            super().__setattr__(name, value)
 
-    def get_credential(self, service: str, username: str | None = None) -> Any | None:
-        for (svc, user), pwd in self._storage.items():
-            if svc == service and (username is None or user == username):
-                cred = MagicMock()
-                cred.username = user
-                cred.password = pwd
-                return cred
-        return None
+    def __call__(self, *args: Any, **kwargs: Any) -> Any:
+        return self._mock(*args, **kwargs)
 
 
 def pytest_configure(config: pytest.Config) -> None:
     config.stash[faulthandler_fd_key] = os.dup(sys.stderr.fileno())
-    gc.disable()
 
 
 def pytest_unconfigure(config: pytest.Config) -> None:
-    gc.unfreeze()
-    gc.enable()
     os.close(config.stash[faulthandler_fd_key])
-
-
-def pytest_vpy_policies(config: pytest.Config, item: pytest.Item) -> dict[str, PolicyFactory]:
-    return {"vsview": new_policy}
-
-
-def pytest_collection_finish() -> None:
-    # Objects alive after collection last for the whole session, so the collection after each test skips them.
-    gc.collect()
-    gc.freeze()
-
-
-@pytest.hookimpl(wrapper=True)
-def pytest_runtest_teardown() -> Generator[None]:
-    """Collect cyclic garbage post-teardown on the main thread to avoid QObject races on worker threads."""
-    try:
-        return (yield)
-    finally:
-        gc.collect()
 
 
 # Logging Isolation
@@ -172,58 +101,8 @@ def isolate_logging(request: pytest.FixtureRequest) -> Generator[None]:
         logging.captureWarnings(False)
 
 
-# Secrets Manager Isolation
-@pytest.fixture(autouse=True)
-def isolate_secrets(monkeypatch: pytest.MonkeyPatch) -> InMemoryKeyring:
-    """Isolate SecretsManager to an in-memory storage dictionary for all tests."""
-    fake_keyring = InMemoryKeyring()
-    monkeypatch.setattr(
-        SecretsManager,
-        "_keyring",
-        property(lambda self: fake_keyring),
-    )
-    monkeypatch.setattr(
-        SecretsManager,
-        "_PasswordDeleteError",
-        property(lambda self: fake_keyring.errors.PasswordDeleteError),
-    )
-    return fake_keyring
-
-
-# Global Settings Isolation
-@pytest.fixture(autouse=True)
-def isolate_settings(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Generator[None]:
-    settings_root = VPath(tmp_path_factory.mktemp("settings"))
-    fake_dir = VPath(settings_root / "vsview_config")
-    fake_config = fake_dir / "global_settings.json"
-    monkeypatch.setattr(GlobalSettings, "config_path", fake_dir)
-    monkeypatch.setattr(GlobalSettings, "path", fake_config)
-    monkeypatch.setattr(GlobalSettings, "path_env", fake_config)
-    monkeypatch.setattr(
-        SettingsManager,
-        "local_settings_path",
-        staticmethod(lambda p: settings_root / ".vsjet" / "vsview" / f"{path_to_hash(p)}.json"),
-    )
-
-    # Reset settings on existing instance and clean up accumulated signal connections
-    _reset_settings_manager()
-
-    try:
-        yield
-    finally:
-        _reset_settings_manager()
-
-
-def _reset_settings_manager() -> None:
-    if SettingsManager in type(SettingsManager)._instances:
-        sm = SettingsManager()
-        sm._global_settings = sm.default_global_settings
-        sm._local_settings.clear()
-        sm._signals = SettingsSignals(QApplication.instance())
-
-
 @pytest.fixture
-def fresh_settings_manager() -> Generator[Callable[[], SettingsManager], None, None]:
+def fresh_settings_manager() -> Generator[Callable[[], SettingsManager]]:
     """Factory fixture to safely re-instantiate SettingsManager singleton with guaranteed teardown."""
     original: SettingsManager | None = type(SettingsManager)._instances.get(SettingsManager)
 
@@ -235,161 +114,13 @@ def fresh_settings_manager() -> Generator[Callable[[], SettingsManager], None, N
         yield reinit
     finally:
         # Restore the original singleton so existing signal connections stay valid
-        type(SettingsManager)._instances.pop(SettingsManager, None)
+        current: SettingsManager | None = type(SettingsManager)._instances.pop(SettingsManager, None)
+        if current is not None and current is not original and Shiboken.isValid(current._signals):
+            Shiboken.delete(current._signals)
 
         if original is not None:
             type(SettingsManager)._instances[SettingsManager] = original
-            original._global_settings = original.default_global_settings
-            original._local_settings.clear()
-            original._signals = SettingsSignals(QApplication.instance())
-
-
-# Qt Event Loop & Lifecycle
-@pytest.fixture(autouse=True)
-def delete_harnesses_on_main_thread() -> Generator[None]:
-    yield
-    for harness in list(HarnessPluginController.instances):
-        if Shiboken.isValid(harness):
-            Shiboken.delete(harness)
-
-
-@pytest.fixture(autouse=True)
-def warn_qt_thread_affinity() -> Generator[None]:
-    """
-    Warn whenever a Qt UI method or constructor is called from a background thread.
-
-    - PEP 669: https://peps.python.org/pep-0669/
-    - Python docs: https://docs.python.org/3/library/sys.monitoring.html
-    """
-
-    # Top-level Qt base classes and widgets that must only live on the GUI thread.
-    # Subclasses are covered via issubclass/isinstance.
-    ui_types = (
-        QAbstractAxis,
-        QAbstractSeries,
-        QWebEnginePage,
-        QWidget,
-        QGraphicsItem,
-        QGraphicsScene,
-        QLayout,
-        QAbstractItemModel,
-        QItemSelectionModel,
-        QAction,
-        QShortcut,
-        QTimer,
-        QPixmap,
-        QWindow,
-        QAbstractAnimation,
-        QAbstractItemDelegate,
-        QGraphicsEffect,
-        QTextDocument,
-        QButtonGroup,
-        QCompleter,
-    )
-    repo_root = str(Path(__file__).resolve().parent.parent)
-    loop_file = QtEventLoop.to_thread_scoped.__code__.co_filename
-    main_thread = threading.main_thread()
-
-    # PEP 669 tool ID allocation:
-    # https://docs.python.org/3/library/sys.monitoring.html#sys.monitoring.get_tool
-    # Dynamically select an available slot (3 or 4) to prevent conflicts.
-    tool_id = next(i for i in (3, 4) if sys.monitoring.get_tool(i) is None)
-
-    # Qt C++ methods documented as thread-safe to call from any thread.
-    safe_cross_thread_methods = {"deleteLater"}
-
-    def on_call(code: CodeType, offset: int, call_obj: object, arg0: object) -> object | None:
-        # Exclude .venv, third-party libraries, stdlib, and loop marshal code
-        if (
-            not code.co_filename.startswith(repo_root)
-            or "\\.venv\\" in code.co_filename
-            or "/.venv/" in code.co_filename
-            or code.co_filename == loop_file
-        ):
-            return sys.monitoring.DISABLE
-
-        # Running on main Python thread with an active QApplication.
-        if (app := QApplication.instance()) is None or threading.current_thread() is main_thread:
-            return None
-
-        # Running on Qt's main GUI QThread (handles foreign threads wrapped by Qt).
-        if (current_qt_thread := QThread.currentThread()) == app.thread():
-            return None
-
-        # Ignore known thread-safe Qt methods.
-        if (func_name := getattr(call_obj, "__name__", "")) in safe_cross_thread_methods:
-            return None
-
-        # Bound method call on an existing UI instance.
-        # In PySide6, bound C++ Qt methods have __self__ set to the C++ instance
-        # and their type is builtin_function_or_method (NOT Python MethodType).
-        # By excluding MethodType, pure-Python helper methods on QWidget subclasses (e.g. self.loader())
-        # do not trigger false positives.
-        # Warnings only fire when code actually invokes a C++ Qt method.
-        target = getattr(call_obj, "__self__", None)
-        if isinstance(target, ui_types) and not isinstance(call_obj, MethodType):
-            expected_thread = target.thread() if isinstance(target, QObject) else app.thread()
-            if current_qt_thread != expected_thread:
-                lineno = next(
-                    (line for start, end, line in code.co_lines() if start <= offset < end),
-                    code.co_firstlineno,
-                )
-                name = func_name or repr(call_obj)
-                warnings.warn_explicit(
-                    f"Qt UI thread affinity violation: {type(target).__name__}.{name}() "
-                    f"called from background thread {threading.current_thread().name!r}",
-                    QtThreadAffinityWarning,
-                    code.co_filename,
-                    lineno or -1,
-                )
-        # Instantiation of a UI class (QPixmap() or MyWidget() on a background thread).
-        elif isinstance(call_obj, type) and issubclass(call_obj, ui_types):
-            lineno = next(
-                (line for start, end, line in code.co_lines() if start <= offset < end),
-                code.co_firstlineno,
-            )
-            warnings.warn_explicit(
-                f"Qt UI thread affinity violation: {call_obj.__name__}() instantiated "
-                f"from background thread {threading.current_thread().name!r}",
-                QtThreadAffinityWarning,
-                code.co_filename,
-                lineno or -1,
-            )
-
-        return None
-
-    sys.monitoring.use_tool_id(tool_id, "qt_thread_guard")
-    sys.monitoring.register_callback(tool_id, sys.monitoring.events.CALL, on_call)
-    sys.monitoring.set_events(tool_id, sys.monitoring.events.CALL)
-    try:
-        yield
-    finally:
-        # Guarantee full cleanup so test state never leaks into other runs.
-        sys.monitoring.set_events(tool_id, 0)
-        sys.monitoring.register_callback(tool_id, sys.monitoring.events.CALL, None)
-        sys.monitoring.free_tool_id(tool_id)
-
-
-@pytest.fixture(scope="session")
-def qapp_cls() -> type[QApplication]:
-    """Provide the VSView Application subclass for the session qapp instance."""
-
-    class TestApplication(Application):
-        def __init__(self, arguments: Sequence[str], **kwargs: Any) -> None:
-            super().__init__(arguments, no_settings=True, init_subsystems=False, **kwargs)
-
-    return TestApplication
-
-
-@pytest.fixture
-def qt_event_loop(qapp: QApplication) -> Generator[QtEventLoop, None, None]:
-    """Provide a QtEventLoop bound to qapp and set in vsengine, resetting on teardown."""
-    loop = QtEventLoop(qapp)
-    set_loop(loop)
-    try:
-        yield loop
-    finally:
-        set_loop(NO_LOOP)
+            reset_settings_manager()
 
 
 @pytest.fixture
@@ -538,16 +269,6 @@ def mock_qobject_factory() -> Callable[..., MockQObject]:
 
 
 @pytest.fixture
-def plugin_controller(qtbot: QtBot, tmp_path: Path) -> Generator[HarnessPluginController]:
-    controller = HarnessPluginController(qtbot, tmp_path)
-    try:
-        yield controller
-    finally:
-        controller.destroy()
-        Shiboken.delete(controller)
-
-
-@pytest.fixture
 def vsview_context(monkeypatch: pytest.MonkeyPatch) -> Callable[..., Context]:
     """
     Factory that runs the test inside a fake VSView script.
@@ -574,8 +295,6 @@ def vsview_context(monkeypatch: pytest.MonkeyPatch) -> Callable[..., Context]:
 
 
 # VapourSynth & Environment Fixtures
-
-
 @pytest.fixture
 def sample_video_clip() -> vs.VideoNode:
     """Standard 64x64 10-frame RGB24 BlankClip for video output tests."""
@@ -593,20 +312,7 @@ def create_test_video_output() -> Callable[[int], VideoOutput]:
     """Factory fixture to create a valid packed VideoOutput with bt709 properties."""
 
     def create(num_frames: int = 100) -> VideoOutput:
-        clip = vs.core.std.BlankClip(
-            length=num_frames,
-            width=64,
-            height=64,
-            format=vs.RGB24,
-            fpsnum=24,
-            fpsden=1,
-        )
-        clip = vs.core.std.SetFrameProps(
-            clip,
-            _Matrix=vs.MATRIX_RGB,
-            _Primaries=vs.PRIMARIES_BT709,
-            _Transfer=vs.TRANSFER_BT709,
-        )
+        clip = _make_blank_clip(num_frames=num_frames)
         packer = Packer()
         voutput = VideoOutput(vs.VideoOutputTuple(clip, None, 0), 0, packer)
         voutput.prepared_clip = packer.pack_clip(clip, None)
@@ -636,12 +342,11 @@ class FakeAudioSink:
         self.calls = list[tuple[str, str]]()
         self.written = list[bytes]()
 
-    def _record(self, name: str) -> None:
-        self.calls.append((name, threading.current_thread().name))
-
-    def setup(self, buffer_size: int, volume: float) -> None:
-        self.ready = True
-        self._record("setup")
+    @property
+    def io(self) -> FakeAudioSink:
+        if not self.ready:
+            raise RuntimeError("Device not ready")
+        return self
 
     def setVolume(self, volume: float) -> None:
         return None
@@ -649,11 +354,12 @@ class FakeAudioSink:
     def bytesFree(self) -> int:
         return 1 << 30
 
-    @property
-    def io(self) -> FakeAudioSink:
-        if not self.ready:
-            raise RuntimeError("Device not ready")
-        return self
+    def deleteLater(self) -> None:
+        self._record("deleteLater")
+
+    def setup(self, buffer_size: int, volume: float) -> None:
+        self.ready = True
+        self._record("setup")
 
     def write(self, data: bytes) -> None:
         self.written.append(data)
@@ -666,8 +372,8 @@ class FakeAudioSink:
         self.ready = False
         self._record("reset")
 
-    def deleteLater(self) -> None:
-        self._record("deleteLater")
+    def _record(self, name: str) -> None:
+        self.calls.append((name, threading.current_thread().name))
 
 
 @pytest.fixture
@@ -696,32 +402,13 @@ def fixture_video_file() -> Path:
 @pytest.fixture
 def isolate_formatter_registry() -> Generator[None]:
     """Isolate FormatterRegistry singleton between tests."""
-    registry = FormatterRegistry()
-    orig_formatters = registry._formatters.copy()
-    orig_order = registry._order.copy()
-    orig_next_order = registry._next_order
-    try:
-        registry._formatters.clear()
-        registry._order.clear()
-        registry._next_order = 0
+    with _isolate_formatter_registry():
         yield
-    finally:
-        registry._formatters.clear()
-        registry._formatters.update(orig_formatters)
-        registry._order.clear()
-        registry._order.update(orig_order)
-        registry._next_order = orig_next_order
 
 
 # Category Registry Isolation
 @pytest.fixture
 def isolate_category_registry() -> Generator[None]:
     """Isolate CategoryRegistry singleton between tests."""
-    registry = CategoryRegistry()
-    orig_matchers = registry._matchers.copy()
-    try:
-        registry._matchers.clear()
+    with _isolate_category_registry():
         yield
-    finally:
-        registry._matchers.clear()
-        registry._matchers.extend(orig_matchers)

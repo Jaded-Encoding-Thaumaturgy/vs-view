@@ -122,7 +122,7 @@ class _Owner(QObject):
     [pytest.param(lambda: _Owner().cleanup, id="python-method"), pytest.param(lambda: QTimer().stop, id="qt-method")],
 )
 def test_a_method_of_a_destroyed_qobject_is_removed(
-    qapp: QApplication, qt_event_loop: QtEventLoop, make_callback: Callable[[], QObjectMethod]
+    qapp: QApplication, vsview_event_loop: QtEventLoop, make_callback: Callable[[], QObjectMethod]
 ) -> None:
     registry = CallbackRegistry()
     cb = make_callback()
@@ -138,7 +138,7 @@ def test_a_method_of_a_destroyed_qobject_is_removed(
 @pytest.mark.qt
 @pytest.mark.parametrize("clear_via", ["remove", "take_all"])
 def test_removed_qobject_callback_releases_registry_reference(
-    qapp: QApplication, qt_event_loop: QtEventLoop, clear_via: str
+    qapp: QApplication, vsview_event_loop: QtEventLoop, clear_via: str
 ) -> None:
     owner = _Owner()
     registry = CallbackRegistry()

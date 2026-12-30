@@ -1,17 +1,14 @@
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable
 from datetime import timedelta
 
 import pytest
 from pytestqt.qtbot import QtBot
-from vsengine import ManagedEnvironment
 
-from tests.harness import HarnessPluginController
-from vsview.app.outputs.video import VideoOutput
 from vsview.app.settings import SettingsManager
 from vsview.app.workspace import PythonScriptWorkspace
+from vsview.testing import PluginTestHarness, make_video_output
 from vsview.types import Frame
 from vsview.vsenv.loop import QtEventLoop
 
@@ -19,18 +16,13 @@ pytestmark = [pytest.mark.unit, pytest.mark.qt, pytest.mark.vpy("no-core")]
 
 
 @pytest.fixture
-def harness(
-    plugin_controller: HarnessPluginController,
-    vpy_env_factory: Callable[[], ManagedEnvironment],
-    create_test_video_output: Callable[[int], VideoOutput],
-) -> HarnessPluginController:
-    plugin_controller.env = vpy_env_factory()
-    with plugin_controller.env.use():
-        plugin_controller.set_current_voutput(create_test_video_output(100))
-    return plugin_controller
+def harness(vsview_harness: PluginTestHarness) -> PluginTestHarness:
+    with vsview_harness.vs_context():
+        vsview_harness.set_voutput(make_video_output(num_frames=100))
+    return vsview_harness
 
 
-def test_settings_snapshot_shows_app_settings_without_plugin_settings(harness: HarnessPluginController) -> None:
+def test_settings_snapshot_shows_app_settings_without_plugin_settings(harness: PluginTestHarness) -> None:
     assert harness.file_path is not None
     SettingsManager.global_settings.playback.buffer_size = 42
     SettingsManager.get_local_settings(harness.file_path).last_frame = 7
@@ -44,13 +36,11 @@ def test_settings_snapshot_shows_app_settings_without_plugin_settings(harness: H
 
 
 @pytest.mark.parametrize(("seconds", "expected"), [(0.0, 0), (1.0, 24), (2.5, 60)])
-def test_video_output_proxy_converts_time_to_frame(
-    harness: HarnessPluginController, seconds: float, expected: int
-) -> None:
+def test_video_output_proxy_converts_time_to_frame(harness: PluginTestHarness, seconds: float, expected: int) -> None:
     assert harness.current_voutput.time_to_frame(timedelta(seconds=seconds)) == Frame(expected)
 
 
-def test_plugin_api_task_scopes_nest_under_workspace_scopes(qtbot: QtBot, qt_event_loop: QtEventLoop) -> None:
+def test_plugin_api_task_scopes_nest_under_workspace_scopes(qtbot: QtBot, vsview_event_loop: QtEventLoop) -> None:
     ws = PythonScriptWorkspace()
     qtbot.addWidget(ws)
     api = ws.plugin_controller.api

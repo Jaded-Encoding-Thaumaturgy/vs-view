@@ -42,16 +42,6 @@ def isolate_plugin_manager_singleton() -> Generator[None]:
     type(PluginManager)._instances.pop(PluginManager, None)
 
 
-@pytest.fixture(autouse=True)
-def isolate_shortcut_definitions() -> Generator[None]:
-    orig = ShortcutManager.definitions.copy()
-    try:
-        yield
-    finally:
-        ShortcutManager.definitions.clear()
-        ShortcutManager.definitions.update(orig)
-
-
 @pytest.fixture
 def extra_tools_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[Path]:
     """Add a folder of extra first-party tool modules to `vsview.app.tools`."""
@@ -65,7 +55,7 @@ def extra_tools_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generato
 
 @pytest.fixture
 def load_plugins(
-    qt_event_loop: QtEventLoop, fake_entry_points: Callable[[str, Mapping[str, Any]], None]
+    vsview_event_loop: QtEventLoop, fake_entry_points: Callable[[str, Mapping[str, Any]], None]
 ) -> LoadPlugins:
     """Load the first-party tools plus the given `vsview` entry points through `PluginManager.load`."""
 
@@ -136,7 +126,7 @@ class CallbackHolder:
 
 # Notifier
 def test_notifier_calls_each_callback_once_however_often_it_is_notified(
-    qt_event_loop: QtEventLoop, qtbot: QtBot
+    vsview_event_loop: QtEventLoop, qtbot: QtBot
 ) -> None:
     notifier = Notifier()
     holder = CallbackHolder()
@@ -152,7 +142,7 @@ def test_notifier_calls_each_callback_once_however_often_it_is_notified(
     assert (holder.calls, len(function_calls)) == (1, 1)
 
 
-def test_notifier_calls_a_callback_registered_after_notify(qt_event_loop: QtEventLoop, qtbot: QtBot) -> None:
+def test_notifier_calls_a_callback_registered_after_notify(vsview_event_loop: QtEventLoop, qtbot: QtBot) -> None:
     notifier = Notifier()
     holder = CallbackHolder()
     notifier.notify()
@@ -162,7 +152,7 @@ def test_notifier_calls_a_callback_registered_after_notify(qt_event_loop: QtEven
     qtbot.waitUntil(lambda: holder.calls == 1, timeout=2000)
 
 
-def test_notifier_does_not_keep_bound_method_owners_alive(qt_event_loop: QtEventLoop, qtbot: QtBot) -> None:
+def test_notifier_does_not_keep_bound_method_owners_alive(vsview_event_loop: QtEventLoop, qtbot: QtBot) -> None:
     notifier = Notifier()
     dead, survivor = CallbackHolder(), CallbackHolder()
     dead_ref = weakref.ref(dead)
@@ -318,7 +308,7 @@ def test_load_unregisters_a_plugin_that_fails_while_being_integrated(load_plugin
 
 
 def test_failed_load_is_not_reported_as_loaded(
-    qt_event_loop: QtEventLoop,
+    vsview_event_loop: QtEventLoop,
     qtbot: QtBot,
     fake_entry_points: Callable[[str, Sequence[EntryPoint]], None],
     mocker: MockerFixture,
@@ -341,7 +331,7 @@ def test_failed_load_is_not_reported_as_loaded(
 
 
 def test_plugin_accessors_open_after_a_failed_load(
-    qt_event_loop: QtEventLoop,
+    vsview_event_loop: QtEventLoop,
     fake_entry_points: Callable[[str, Sequence[EntryPoint]], None],
     mocker: MockerFixture,
 ) -> None:
@@ -427,7 +417,7 @@ def test_load_keeps_stored_settings_when_the_model_has_no_defaults(load_plugins:
 
 
 def test_populate_default_settings_loads_plugins_and_fills_local_settings(
-    qt_event_loop: QtEventLoop, fake_entry_points: Callable[[str, Mapping[str, Any]], None], tmp_path: Path
+    vsview_event_loop: QtEventLoop, fake_entry_points: Callable[[str, Mapping[str, Any]], None], tmp_path: Path
 ) -> None:
     fake_entry_points("vsview", {"local_tool": ToolDock(make_tool("local_tool", local_model=OptionsModel))})
     file_path = tmp_path / "test_script.vpy"

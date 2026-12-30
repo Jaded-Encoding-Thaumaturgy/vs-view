@@ -29,8 +29,8 @@ def _view_pos_for_image_point(view: GraphicsView, point: QPointF) -> QPointF:
 
 
 @pytest.fixture(autouse=True)
-def qt_event_loop(qt_event_loop: QtEventLoop) -> QtEventLoop:
-    return qt_event_loop
+def vsview_event_loop(vsview_event_loop: QtEventLoop) -> QtEventLoop:
+    return vsview_event_loop
 
 
 SEL_GROUP = "test_selection"

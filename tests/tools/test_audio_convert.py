@@ -1,17 +1,20 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 import pytest
 import vapoursynth as vs
+from PySide6.QtWidgets import QApplication
 
+from vsview.app.tools import audio_convert
 from vsview.app.tools.audio_convert.plugin import AudioConvert, GlobalSettings
 from vsview.app.views.notifications import Notification
-
-if TYPE_CHECKING:
-    from tests.harness import HarnessPluginController
+from vsview.testing import PluginTestHarness, assert_valid_plugin_module
 
 pytestmark = [pytest.mark.unit, pytest.mark.vpy("initial-core")]
+
+
+@pytest.mark.qt
+def test_audio_convert_module_contract(qapp: QApplication) -> None:
+    assert assert_valid_plugin_module(audio_convert) == [AudioConvert]
 
 
 @pytest.mark.parametrize(
@@ -32,11 +35,10 @@ def test_settings_force_32_bits_for_float(sample_type: vs.SampleType, bits: int,
     assert settings.sample_type == sample_type
 
 
+@pytest.mark.qt
 @pytest.mark.parametrize("bits", [16, 24])
-def test_prepare_converts_float_with_a_stored_integer_bit_depth(
-    plugin_controller: HarnessPluginController, bits: int
-) -> None:
-    plugin = AudioConvert(plugin_controller.api)
+def test_prepare_converts_float_with_a_stored_integer_bit_depth(vsview_harness: PluginTestHarness, bits: int) -> None:
+    plugin = vsview_harness.create_node_processor(AudioConvert)
     plugin.update_global_settings(sample_type=vs.FLOAT, bits=bits)
     audio = vs.core.std.BlankAudio(sampletype=vs.INTEGER, bits=16)
 
@@ -45,17 +47,16 @@ def test_prepare_converts_float_with_a_stored_integer_bit_depth(
     assert (out.sample_type, out.bits_per_sample) == (vs.FLOAT, 32)
 
 
-def test_prepare_failure_returns_the_input_and_reports(plugin_controller: HarnessPluginController) -> None:
-    plugin = AudioConvert(plugin_controller.api)
+@pytest.mark.qt
+def test_prepare_failure_returns_the_input_and_reports(vsview_harness: PluginTestHarness) -> None:
+    plugin = vsview_harness.create_node_processor(AudioConvert)
     plugin.update_global_settings(sample_type=vs.INTEGER, bits=16, dither_type="bogus")
     audio = vs.core.std.BlankAudio(sampletype=vs.FLOAT, bits=32)
-    notifications = list[Notification]()
-    plugin_controller.notificationRequested.connect(notifications.append)
 
     out = plugin.prepare(audio)
 
     assert out is audio
-    assert notifications == [
+    assert vsview_harness.notifications == [
         Notification(
             "Audio Convert failed, playing the audio unconverted: "
             "AudioResample: invalid dither_type, must be none, rectangular or triangular",

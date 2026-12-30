@@ -1,12 +1,11 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Any, cast
+from typing import Any, cast
 
 import pytest
 import vapoursynth as vs
-from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, Qt
-from PySide6.QtGui import QContextMenuEvent, QMouseEvent
+from PySide6.QtCore import QPoint, QRect, Qt
 from PySide6.QtWidgets import QApplication, QBoxLayout, QCheckBox, QFrame, QSpinBox, QToolButton
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
@@ -21,48 +20,37 @@ from vsview.app.tools.frame_strip.constants import MAX_NEIGHBOR_COUNT
 from vsview.app.tools.frame_strip.plugin import FrameStripPlugin
 from vsview.app.tools.frameprops.plugin import FramePropPreviewGraphicsView, FramePropsModel, FramePropsPlugin
 from vsview.app.views.notifications import Notification
-
-if TYPE_CHECKING:
-    from tests.harness import HarnessGraphicsViewProxy, HarnessPluginController
+from vsview.testing import HarnessGraphicsViewProxy, PluginTestHarness
 
 pytestmark = [pytest.mark.unit, pytest.mark.qt, pytest.mark.vpy("no-core")]
 
 
-@pytest.fixture(autouse=True)
-def _use_qt_event_loop(qt_event_loop: Any) -> Any:
-    return qt_event_loop
-
-
 @pytest.fixture
 def plugin_controller(
-    plugin_controller: HarnessPluginController,
-    vpy_env_factory: Callable[[], ManagedEnvironment],
+    vsview_harness: PluginTestHarness,
     create_test_video_output: Callable[[int], VideoOutput],
-) -> HarnessPluginController:
-    env = vpy_env_factory()
-    with env.use():
+) -> PluginTestHarness:
+    with vsview_harness.vs_context():
         voutput = create_test_video_output(100)
-    plugin_controller.env = env
-    plugin_controller.set_current_voutput(voutput)
-    return plugin_controller
+    vsview_harness.set_voutput(voutput)
+    return vsview_harness
 
 
 # RegionSelectorPlugin Tests
 def _set_crop_rect(plugin: RegionSelectorPlugin, rect: QRect, *, finished: bool = False) -> None:
-    # Simulates the user editing the crop rect in the view, so the harness notifies the hook
-    view = cast("HarnessGraphicsViewProxy", plugin.api.current_view)
-    view.add_rect_selection(
-        plugin, rect, rect_id=RegionSelectorPlugin.RECT_SELECTION_ID, finished=finished, from_user=True
+    view = cast(HarnessGraphicsViewProxy, plugin.api.current_view)
+    view.simulate_rect_selection(plugin, rect, rect_id=RegionSelectorPlugin.RECT_SELECTION_ID, finished=finished)
+
+
+def _crop_rect_is_enabled(plugin_controller: PluginTestHarness, plugin: RegionSelectorPlugin) -> bool:
+    return plugin_controller.current_view_proxy.editable_selection == (
+        plugin,
+        "",
+        RegionSelectorPlugin.RECT_SELECTION_ID,
     )
 
 
-def _crop_rect_is_enabled(plugin_controller: HarnessPluginController, plugin: RegionSelectorPlugin) -> bool:
-    # The harness exposes the fake view's raw armed target for assertions
-    armed = plugin_controller.current_view_proxy.testing._editable_selection
-    return armed == (plugin_controller.plugin_keys.key(plugin), RegionSelectorPlugin.RECT_SELECTION_ID)
-
-
-def test_region_selector_selection_update_and_mod_clamping(plugin_controller: HarnessPluginController) -> None:
+def test_region_selector_selection_update_and_mod_clamping(plugin_controller: PluginTestHarness) -> None:
     plugin = plugin_controller.create_plugin(RegionSelectorPlugin)
 
     # 1. Even coordinates on 64x64 video (already mod 2 aligned)
@@ -93,7 +81,7 @@ def test_region_selector_selection_update_and_mod_clamping(plugin_controller: Ha
     assert plugin.bottom_box.value() == 32  # 64 - 32
 
 
-def test_region_selector_aspect_ratio_and_command_labels(plugin_controller: HarnessPluginController) -> None:
+def test_region_selector_aspect_ratio_and_command_labels(plugin_controller: PluginTestHarness) -> None:
     plugin = plugin_controller.create_plugin(RegionSelectorPlugin)
 
     # Before selection, the command labels show a placeholder, not the raw template
@@ -125,7 +113,7 @@ def test_region_selector_aspect_ratio_and_command_labels(plugin_controller: Harn
     assert plugin.command_label.text() == "No selection"
 
 
-def test_region_selector_copy_buttons_follow_the_selection(plugin_controller: HarnessPluginController) -> None:
+def test_region_selector_copy_buttons_follow_the_selection(plugin_controller: PluginTestHarness) -> None:
     plugin = plugin_controller.create_plugin(RegionSelectorPlugin)
     copy_buttons = [row.copy_btn for row in plugin.cmd_rows]
     assert [btn.isEnabled() for btn in copy_buttons] == [False] * 3
@@ -149,7 +137,7 @@ def test_region_selector_copy_buttons_follow_the_selection(plugin_controller: Ha
     ids=["420-mod1", "422-mod1", "411-mod2", "420-mod3", "444-mod1"],
 )
 def test_region_selector_mod_follows_the_clip_subsampling(
-    plugin_controller: HarnessPluginController,
+    plugin_controller: PluginTestHarness,
     fmt: vs.PresetVideoFormat,
     mod: int,
     selection: QRect,
@@ -159,7 +147,7 @@ def test_region_selector_mod_follows_the_clip_subsampling(
     assert plugin_controller.env
 
     voutput = _make_colored_voutput(plugin_controller.env, fmt, [16, 128, 128], _Matrix=vs.MATRIX_BT709)
-    plugin_controller.set_current_voutput(voutput)
+    plugin_controller.set_voutput(voutput)
     plugin = plugin_controller.create_plugin(RegionSelectorPlugin)
     plugin.update_global_settings(mod=mod)
 
@@ -169,7 +157,7 @@ def test_region_selector_mod_follows_the_clip_subsampling(
     assert (plugin.left_spin.singleStep(), plugin.top_spin.singleStep()) == expected_steps
 
 
-def test_region_selector_toggle_action_and_shortcut(plugin_controller: HarnessPluginController) -> None:
+def test_region_selector_toggle_action_and_shortcut(plugin_controller: PluginTestHarness) -> None:
     plugin = plugin_controller.create_plugin(RegionSelectorPlugin)
 
     def is_rect_selection_enabled() -> bool:
@@ -199,7 +187,7 @@ def test_region_selector_toggle_action_and_shortcut(plugin_controller: HarnessPl
     assert is_rect_selection_enabled() is False
 
 
-def test_region_selector_spinbox_edits_update_view(plugin_controller: HarnessPluginController) -> None:
+def test_region_selector_spinbox_edits_update_view(plugin_controller: PluginTestHarness) -> None:
     plugin = plugin_controller.create_plugin(RegionSelectorPlugin)
 
     # Set initial selection
@@ -207,13 +195,13 @@ def test_region_selector_spinbox_edits_update_view(plugin_controller: HarnessPlu
 
     # Edit left_spin: value changed triggers view rect selection update
     plugin.left_spin.setValue(12)
-    stored = plugin_controller.current_view_proxy.testing._rect_selections[plugin_controller.plugin_keys.key(plugin)]
+    stored = plugin_controller.current_view_proxy.rect_selections(plugin)
     assert stored[RegionSelectorPlugin.RECT_SELECTION_ID].x() == 12
     assert plugin.left_box.value() == 12
 
 
 # ColorPickerPlugin Tests
-def test_color_picker_tracking_state_transitions(plugin_controller: HarnessPluginController) -> None:
+def test_color_picker_tracking_state_transitions(plugin_controller: PluginTestHarness) -> None:
     plugin = plugin_controller.create_plugin(ColorPickerPlugin)
 
     # Inactive -> Active via eyedropper button
@@ -221,42 +209,29 @@ def test_color_picker_tracking_state_transitions(plugin_controller: HarnessPlugi
     assert plugin.tracking == TrackingState.ACTIVE
     assert plugin.eyedropper_btn.isChecked() is True
 
-    assert plugin_controller.current_view_proxy.viewport.testing._cursor == Qt.CursorShape.CrossCursor
+    assert plugin_controller.current_view_proxy.viewport.cursor == Qt.CursorShape.CrossCursor
 
     # Active -> Deactivating via Right Mouse Button Press
-    press_event = QMouseEvent(
-        QEvent.Type.MouseButtonPress,
-        QPointF(10, 10),
-        QPointF(10, 10),
-        Qt.MouseButton.RightButton,
-        Qt.MouseButton.RightButton,
-        Qt.KeyboardModifier.NoModifier,
+    press_event = plugin_controller.current_view_proxy.simulate_mouse_press(
+        QPoint(10, 10), button=Qt.MouseButton.RightButton
     )
-    plugin.on_view_mouse_pressed(press_event)
+    assert press_event.isAccepted()
     assert plugin.tracking == TrackingState.DEACTIVATING
-    assert plugin_controller.current_view_proxy.viewport.testing._cursor == Qt.CursorShape.OpenHandCursor
+    assert plugin_controller.current_view_proxy.viewport.cursor == Qt.CursorShape.OpenHandCursor
 
     # Deactivating -> Inactive via Context Menu Event
-    context_event = QContextMenuEvent(QContextMenuEvent.Reason.Mouse, QPoint(10, 10), QPoint(10, 10))
-    plugin.on_view_context_menu(context_event)
+    context_event = plugin_controller.current_view_proxy.simulate_context_menu(QPoint(10, 10))
+    assert not context_event.isAccepted()
     assert plugin.tracking == TrackingState.INACTIVE
     assert plugin.eyedropper_btn.isChecked() is False
 
 
-def test_color_picker_mouse_move_and_position_label(qtbot: QtBot, plugin_controller: HarnessPluginController) -> None:
+def test_color_picker_mouse_move_and_position_label(qtbot: QtBot, plugin_controller: PluginTestHarness) -> None:
     plugin = plugin_controller.create_plugin(ColorPickerPlugin)
     plugin.eyedropper_btn.setChecked(True)
 
     # Simulate mouse movement to (15, 25)
-    move_event = QMouseEvent(
-        QEvent.Type.MouseMove,
-        QPointF(15, 25),
-        QPointF(15, 25),
-        Qt.MouseButton.NoButton,
-        Qt.MouseButton.NoButton,
-        Qt.KeyboardModifier.NoModifier,
-    )
-    plugin.on_view_mouse_moved(move_event)
+    plugin_controller.current_view_proxy.simulate_mouse_move(QPoint(15, 25))
     qtbot.waitUntil(lambda: plugin.position_label.cursor_pos == QPoint(15, 25))
 
     assert plugin.position_label.cursor_pos == QPoint(15, 25)
@@ -274,20 +249,12 @@ def test_color_picker_mouse_move_and_position_label(qtbot: QtBot, plugin_control
     assert plugin.rgb_labels["HSV"][0].text() == "0°"
 
 
-def test_color_picker_decimals_nb_setting_update(qtbot: QtBot, plugin_controller: HarnessPluginController) -> None:
+def test_color_picker_decimals_nb_setting_update(qtbot: QtBot, plugin_controller: PluginTestHarness) -> None:
     plugin = plugin_controller.create_plugin(ColorPickerPlugin)
     plugin.eyedropper_btn.setChecked(True)
 
     # Trigger initial update
-    move_event = QMouseEvent(
-        QEvent.Type.MouseMove,
-        QPointF(10, 10),
-        QPointF(10, 10),
-        Qt.MouseButton.NoButton,
-        Qt.MouseButton.NoButton,
-        Qt.KeyboardModifier.NoModifier,
-    )
-    plugin.on_view_mouse_moved(move_event)
+    plugin_controller.current_view_proxy.simulate_mouse_move(QPoint(10, 10))
     qtbot.waitUntil(lambda: plugin.position_label.cursor_pos == QPoint(10, 10))
 
     # Verify default 5 decimals
@@ -313,19 +280,11 @@ def test_color_picker_decimals_nb_setting_update(qtbot: QtBot, plugin_controller
     assert plugin.rgb_labels["Norm"][0].text() == "0.0000"
 
 
-def test_color_picker_copy_row(qtbot: QtBot, plugin_controller: HarnessPluginController) -> None:
+def test_color_picker_copy_row(qtbot: QtBot, plugin_controller: PluginTestHarness) -> None:
     plugin = plugin_controller.create_plugin(ColorPickerPlugin)
     plugin.eyedropper_btn.setChecked(True)
 
-    move_event = QMouseEvent(
-        QEvent.Type.MouseMove,
-        QPointF(5, 5),
-        QPointF(5, 5),
-        Qt.MouseButton.NoButton,
-        Qt.MouseButton.NoButton,
-        Qt.KeyboardModifier.NoModifier,
-    )
-    plugin.on_view_mouse_moved(move_event)
+    plugin_controller.current_view_proxy.simulate_mouse_move(QPoint(5, 5))
     qtbot.waitUntil(lambda: plugin.position_label.cursor_pos == QPoint(5, 5))
 
     notifications = list[Notification]()
@@ -365,38 +324,29 @@ def _make_colored_voutput(
 )
 def test_color_picker_source_norm_row(
     qtbot: QtBot,
-    plugin_controller: HarnessPluginController,
+    plugin_controller: PluginTestHarness,
     fmt: vs.PresetVideoFormat,
     color: list[int],
     props: dict[str, int],
     expected_norm: list[str],
 ) -> None:
     assert plugin_controller.env is not None
-    plugin_controller.set_current_voutput(_make_colored_voutput(plugin_controller.env, fmt, color, **props))
+    plugin_controller.set_voutput(_make_colored_voutput(plugin_controller.env, fmt, color, **props))
     plugin = plugin_controller.create_plugin(ColorPickerPlugin)
     plugin.eyedropper_btn.setChecked(True)
 
-    plugin.on_view_mouse_moved(
-        QMouseEvent(
-            QEvent.Type.MouseMove,
-            QPointF(5, 5),
-            QPointF(5, 5),
-            Qt.MouseButton.NoButton,
-            Qt.MouseButton.NoButton,
-            Qt.KeyboardModifier.NoModifier,
-        )
-    )
+    plugin_controller.current_view_proxy.simulate_mouse_move(QPoint(5, 5))
     qtbot.waitUntil(lambda: plugin.position_label.cursor_pos == QPoint(5, 5))
 
     assert [label.text() for label in plugin.src_labels["Norm"]] == expected_norm
 
 
 # FramePropsPlugin Tests
-def test_frameprops_load_properties_on_frame_change(plugin_controller: HarnessPluginController) -> None:
+def test_frameprops_load_properties_on_frame_change(plugin_controller: PluginTestHarness) -> None:
     plugin = plugin_controller.create_plugin(FramePropsPlugin)
 
     # Load frame 0 props
-    plugin_controller.set_current_frame(0)
+    plugin_controller.set_frame(0)
 
     assert plugin.history_combo.count() == 1
     assert "Frame 0 (Current)" in plugin.history_combo.currentText()
@@ -420,14 +370,14 @@ def test_frameprops_load_properties_on_frame_change(plugin_controller: HarnessPl
     assert video_props.get("_Transfer") == "BT.709"
 
     # Move to frame 1
-    plugin_controller.set_current_frame(1)
+    plugin_controller.set_frame(1)
     assert plugin.history_combo.count() == 2
     assert "Frame 1 (Current)" in plugin.history_combo.currentText()
 
 
-def test_frameprops_destroy_clears_both_models(plugin_controller: HarnessPluginController) -> None:
+def test_frameprops_destroy_clears_both_models(plugin_controller: PluginTestHarness) -> None:
     plugin = plugin_controller.create_plugin(FramePropsPlugin)
-    plugin_controller.set_current_frame(0)
+    plugin_controller.set_frame(0)
     assert plugin.raw_table.current_model.rowCount() > 0
     assert plugin.categorize_tree.current_model.rowCount() > 0
 
@@ -438,7 +388,7 @@ def test_frameprops_destroy_clears_both_models(plugin_controller: HarnessPluginC
 
 
 def test_frameprops_column_width_is_saved_once_after_a_resize(
-    qtbot: QtBot, plugin_controller: HarnessPluginController, mocker: MockerFixture
+    qtbot: QtBot, plugin_controller: PluginTestHarness, mocker: MockerFixture
 ) -> None:
     plugin = plugin_controller.create_plugin(FramePropsPlugin)
     plugin.categorize_toggle.setChecked(True)
@@ -453,9 +403,9 @@ def test_frameprops_column_width_is_saved_once_after_a_resize(
     assert plugin.settings.local_.tree_column_widths == {0: 140}
 
 
-def test_frameprops_search_filter_box(plugin_controller: HarnessPluginController) -> None:
+def test_frameprops_search_filter_box(plugin_controller: PluginTestHarness) -> None:
     plugin = plugin_controller.create_plugin(FramePropsPlugin)
-    plugin_controller.set_current_frame(0)
+    plugin_controller.set_frame(0)
 
     table = plugin.raw_table
     model = table.model()
@@ -499,9 +449,9 @@ def test_frameprops_search_filter_box(plugin_controller: HarnessPluginController
     assert all(not tree.isRowHidden(r, video_cat_index) for r in range(video_item.rowCount()))
 
 
-def test_frameprops_categorize_and_format_toggles(plugin_controller: HarnessPluginController) -> None:
+def test_frameprops_categorize_and_format_toggles(plugin_controller: PluginTestHarness) -> None:
     plugin = plugin_controller.create_plugin(FramePropsPlugin)
-    plugin_controller.set_current_frame(0)
+    plugin_controller.set_frame(0)
 
     # Categorize toggle
     assert plugin.categorize_toggle.isChecked() is True
@@ -523,13 +473,13 @@ def test_frameprops_categorize_and_format_toggles(plugin_controller: HarnessPlug
     assert plugin.categorize_tree.header().isSectionHidden(FramePropsModel.FORMATTED_COLUMN) is True
 
 
-def test_frameprops_history_navigation_buttons(plugin_controller: HarnessPluginController) -> None:
+def test_frameprops_history_navigation_buttons(plugin_controller: PluginTestHarness) -> None:
     plugin = plugin_controller.create_plugin(FramePropsPlugin)
 
     # Populate frames 0, 1, 2 in history
-    plugin_controller.set_current_frame(0)
-    plugin_controller.set_current_frame(1)
-    plugin_controller.set_current_frame(2)
+    plugin_controller.set_frame(0)
+    plugin_controller.set_frame(1)
+    plugin_controller.set_frame(2)
 
     assert plugin.history_combo.count() == 3
     assert plugin.history_combo.currentIndex() == 2
@@ -552,9 +502,9 @@ def test_frameprops_history_navigation_buttons(plugin_controller: HarnessPluginC
     assert plugin.history_combo.currentIndex() == 1
 
 
-def test_frameprops_videoframe_preview_lifecycle(qtbot: QtBot, plugin_controller: HarnessPluginController) -> None:
+def test_frameprops_videoframe_preview_lifecycle(qtbot: QtBot, plugin_controller: PluginTestHarness) -> None:
     plugin = plugin_controller.create_plugin(FramePropsPlugin)
-    plugin_controller.set_current_frame(0)
+    plugin_controller.set_frame(0)
 
     # Create dummy VideoFrame property
     assert plugin_controller.env is not None
@@ -581,7 +531,7 @@ def test_frameprops_videoframe_preview_lifecycle(qtbot: QtBot, plugin_controller
 @pytest.mark.parametrize("format_id", [vs.RGB24, vs.GRAY8, vs.YUV420P8], ids=lambda fmt: fmt.name)
 def test_frameprop_preview_graphics_view_set_frame_does_not_close_frame(
     qtbot: QtBot,
-    plugin_controller: HarnessPluginController,
+    plugin_controller: PluginTestHarness,
     format_id: vs.ColorFamily | int,
 ) -> None:
     # Arrange: instantiate graphics view with harness api
@@ -618,7 +568,7 @@ def _frame_strip_settings_controls(plugin: FrameStripPlugin) -> tuple[QSpinBox, 
     return count_spin, step_spin, current_check
 
 
-def test_frame_strip_settings_and_slots(qtbot: QtBot, plugin_controller: HarnessPluginController) -> None:
+def test_frame_strip_settings_and_slots(qtbot: QtBot, plugin_controller: PluginTestHarness) -> None:
     plugin = plugin_controller.create_plugin(FrameStripPlugin)
     plugin.show()
 
@@ -642,7 +592,7 @@ def test_frame_strip_settings_and_slots(qtbot: QtBot, plugin_controller: Harness
     assert plugin.separator.isVisible() is False
 
     # Update step stride and verify target frames reflect offset * step
-    plugin_controller.set_current_frame(50)
+    plugin_controller.set_frame(50)
     step_spin.setValue(5)
     qtbot.waitUntil(lambda: not any(s.is_loading for s in plugin.slots.values()))
 
@@ -658,7 +608,7 @@ def test_frame_strip_settings_and_slots(qtbot: QtBot, plugin_controller: Harness
     }
 
 
-def test_frame_strip_settings_apply_without_a_file_path(plugin_controller: HarnessPluginController) -> None:
+def test_frame_strip_settings_apply_without_a_file_path(plugin_controller: PluginTestHarness) -> None:
     plugin_controller.set_file_path(None)
     plugin = plugin_controller.create_plugin(FrameStripPlugin)
     plugin.show()
@@ -671,12 +621,10 @@ def test_frame_strip_settings_apply_without_a_file_path(plugin_controller: Harne
     assert set(plugin.slots.keys()) == {-3, -2, -1, 0, 1, 2, 3}
 
 
-def test_frame_strip_playback_stop_keeps_up_to_date_slots(
-    qtbot: QtBot, plugin_controller: HarnessPluginController
-) -> None:
+def test_frame_strip_playback_stop_keeps_up_to_date_slots(qtbot: QtBot, plugin_controller: PluginTestHarness) -> None:
     plugin = plugin_controller.create_plugin(FrameStripPlugin)
     plugin.show()
-    plugin_controller.set_current_frame(50)
+    plugin_controller.set_frame(50)
     qtbot.waitUntil(lambda: all(s.target_frame is not None and not s.is_loading for s in plugin.slots.values()))
     request_gens = {offset: slot.request_gen for offset, slot in plugin.slots.items()}
 
@@ -687,12 +635,12 @@ def test_frame_strip_playback_stop_keeps_up_to_date_slots(
     assert {offset: slot.target_frame for offset, slot in plugin.slots.items()} == {-2: 48, -1: 49, 1: 51, 2: 52}
 
 
-def test_frame_strip_frame_navigation_and_bounds(qtbot: QtBot, plugin_controller: HarnessPluginController) -> None:
+def test_frame_strip_frame_navigation_and_bounds(qtbot: QtBot, plugin_controller: PluginTestHarness) -> None:
     plugin = plugin_controller.create_plugin(FrameStripPlugin)
     plugin.show()
 
     # Lower boundary (frame 0): negative offsets are out of bounds
-    plugin_controller.set_current_frame(0)
+    plugin_controller.set_frame(0)
     qtbot.waitUntil(lambda: not any(s.is_loading for s in plugin.slots.values()))
 
     assert plugin.slots[-2].target_frame == -2
@@ -708,19 +656,19 @@ def test_frame_strip_frame_navigation_and_bounds(qtbot: QtBot, plugin_controller
     assert plugin.slots[2].is_valid_frame is True
 
     # Middle frame (50): all slots in bounds and rendered
-    plugin_controller.set_current_frame(50)
+    plugin_controller.set_frame(50)
     qtbot.waitUntil(lambda: not any(s.is_loading for s in plugin.slots.values()))
 
     assert {offset: slot.target_frame for offset, slot in plugin.slots.items()} == {-2: 48, -1: 49, 1: 51, 2: 52}
     assert all(slot.is_valid_frame for slot in plugin.slots.values())
 
 
-def test_frame_strip_click_to_seek(qtbot: QtBot, plugin_controller: HarnessPluginController) -> None:
+def test_frame_strip_click_to_seek(qtbot: QtBot, plugin_controller: PluginTestHarness) -> None:
     plugin = plugin_controller.create_plugin(FrameStripPlugin)
     plugin.show()
     _frame_strip_settings_controls(plugin)[2].setChecked(True)
 
-    plugin_controller.set_current_frame(20)
+    plugin_controller.set_frame(20)
     qtbot.waitUntil(lambda: not any(s.is_loading for s in plugin.slots.values()))
 
     # Clicking center slot (offset 0) does not seek
@@ -733,13 +681,13 @@ def test_frame_strip_click_to_seek(qtbot: QtBot, plugin_controller: HarnessPlugi
     assert plugin_controller.api.current_frame == 21
 
     # Clicking out-of-bounds slot (-1 at frame 0) does not seek
-    plugin_controller.set_current_frame(0)
+    plugin_controller.set_frame(0)
     qtbot.waitUntil(lambda: not any(s.is_loading for s in plugin.slots.values()))
     qtbot.mouseClick(plugin.slots[-1].viewport(), Qt.MouseButton.LeftButton)
     assert plugin_controller.api.current_frame == 0
 
 
-def test_frame_strip_responsive_resize(plugin_controller: HarnessPluginController) -> None:
+def test_frame_strip_responsive_resize(plugin_controller: PluginTestHarness) -> None:
     plugin = plugin_controller.create_plugin(FrameStripPlugin)
     plugin.show()
 
@@ -754,32 +702,32 @@ def test_frame_strip_responsive_resize(plugin_controller: HarnessPluginControlle
     assert plugin.separator.frameShape() == QFrame.Shape.HLine
 
 
-def test_frame_strip_playback_guard(qtbot: QtBot, plugin_controller: HarnessPluginController) -> None:
+def test_frame_strip_playback_guard(qtbot: QtBot, plugin_controller: PluginTestHarness) -> None:
     plugin = plugin_controller.create_plugin(FrameStripPlugin)
     plugin.show()
 
-    plugin_controller.set_current_frame(10)
+    plugin_controller.set_frame(10)
     qtbot.waitUntil(lambda: not any(s.is_loading for s in plugin.slots.values()))
     assert plugin.slots[1].target_frame == 11
 
     # Frame changes during active playback are ignored
-    plugin_controller.playback_proxy.testing._state.is_playing = True
-    plugin_controller.set_current_frame(30)
+    plugin_controller.set_playing(True)
+    plugin_controller.set_frame(30)
     assert plugin.slots[1].target_frame == 11
 
     # Stopping playback refreshes slots to current frame
-    plugin_controller.playback_proxy.testing._state.is_playing = False
+    plugin_controller.set_playing(False)
     plugin.on_playback_stopped()
 
     qtbot.waitUntil(lambda: not any(s.is_loading for s in plugin.slots.values()))
     assert plugin.slots[1].target_frame == 31
 
 
-def test_frame_strip_loading_and_error_states(qtbot: QtBot, plugin_controller: HarnessPluginController) -> None:
+def test_frame_strip_loading_and_error_states(qtbot: QtBot, plugin_controller: PluginTestHarness) -> None:
     plugin = plugin_controller.create_plugin(FrameStripPlugin)
     plugin.show()
 
-    plugin_controller.set_current_frame(10)
+    plugin_controller.set_frame(10)
     qtbot.waitUntil(lambda: not any(s.is_loading for s in plugin.slots.values()))
 
     slot = plugin.slots[1]
@@ -818,11 +766,11 @@ def test_frame_strip_loading_and_error_states(qtbot: QtBot, plugin_controller: H
     assert is_valid_frame() is False
 
 
-def test_frame_strip_teardown_cleans_resources(qtbot: QtBot, plugin_controller: HarnessPluginController) -> None:
+def test_frame_strip_teardown_cleans_resources(qtbot: QtBot, plugin_controller: PluginTestHarness) -> None:
     plugin = plugin_controller.create_plugin(FrameStripPlugin)
     plugin.show()
 
-    plugin_controller.set_current_frame(10)
+    plugin_controller.set_frame(10)
     qtbot.waitUntil(lambda: not any(s.is_loading for s in plugin.slots.values()))
 
     assert plugin.active_voutput is not None
@@ -838,13 +786,11 @@ def test_frame_strip_teardown_cleans_resources(qtbot: QtBot, plugin_controller: 
     assert all(not slot.pixmap_item.pixmap().isNull() for slot in plugin.slots.values())
 
 
-def test_frame_strip_neighbor_count_cache_invalidation(
-    qtbot: QtBot, plugin_controller: HarnessPluginController
-) -> None:
+def test_frame_strip_neighbor_count_cache_invalidation(qtbot: QtBot, plugin_controller: PluginTestHarness) -> None:
     plugin = plugin_controller.create_plugin(FrameStripPlugin)
     plugin.show()
 
-    plugin_controller.set_current_frame(10)
+    plugin_controller.set_frame(10)
     qtbot.waitUntil(lambda: not any(s.is_loading for s in plugin.slots.values()))
 
     vo = plugin_controller.api.current_voutput
@@ -863,7 +809,7 @@ def test_frame_strip_neighbor_count_cache_invalidation(
 
 
 def test_frame_strip_conversion_exception_clears_loading(
-    qtbot: QtBot, plugin_controller: HarnessPluginController, monkeypatch: pytest.MonkeyPatch
+    qtbot: QtBot, plugin_controller: PluginTestHarness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     plugin = plugin_controller.create_plugin(FrameStripPlugin)
     plugin.show()
@@ -883,7 +829,7 @@ def test_frame_strip_conversion_exception_clears_loading(
 
     monkeypatch.setattr(vo.packer_sdr, "frame_to_qimage", fail_neighbor_conversion)
 
-    plugin_controller.set_current_frame(20)
+    plugin_controller.set_frame(20)
     # Must cleanly complete and clear loading state instead of freezing in spinner
     qtbot.waitUntil(lambda: not any(s.is_loading for s in plugin.slots.values()))
     assert any(slot.pixmap_item.pixmap().isNull() for slot in plugin.slots.values())

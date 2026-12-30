@@ -10,13 +10,13 @@ from pydantic import BaseModel, Field, ValidationError
 from PySide6.QtWidgets import QWidget
 from pytestqt.qtbot import QtBot
 
-from tests.harness import HarnessPluginController
 from vsview.app.plugins._controller import PluginWorkspaceController
 from vsview.app.plugins._interface import _diff_snapshots, _PluginSettingsStore, _SettingsProxy, _snapshot_model
 from vsview.app.plugins.api import PluginAPI, WidgetPluginBase
 from vsview.app.plugins.api_wk import PluginWorkspace
 from vsview.app.plugins.contracts import LocalSettingsModel
 from vsview.app.settings import SettingsManager
+from vsview.testing import PluginTestHarness
 from vsview.vsenv.loop import QtEventLoop
 
 pytestmark = [pytest.mark.unit]
@@ -444,10 +444,10 @@ class _OtherPlugin(WidgetPluginBase[_OtherGlobalSettings]):
 
 @pytest.mark.qt
 def test_global_settings_hook_fires_only_for_changed_plugin_and_fields(
-    plugin_controller: HarnessPluginController,
+    vsview_harness: PluginTestHarness,
 ) -> None:
-    tracked = plugin_controller.create_plugin(_TrackedPlugin)
-    other = plugin_controller.create_plugin(_OtherPlugin)
+    tracked = vsview_harness.create_plugin(_TrackedPlugin)
+    other = vsview_harness.create_plugin(_OtherPlugin)
 
     # Unrelated core save fires neither plugin
     SettingsManager.global_settings.notification_timeout = 1234
@@ -471,13 +471,13 @@ def test_global_settings_hook_fires_only_for_changed_plugin_and_fields(
 
 @pytest.mark.qt
 def test_local_settings_hook_scopes_to_active_script_only(
-    plugin_controller: HarnessPluginController,
+    vsview_harness: PluginTestHarness,
     tmp_path: Path,
 ) -> None:
     active_script = tmp_path / "active.vpy"
     other_script = tmp_path / "other.vpy"
-    plugin_controller.set_file_path(active_script)
-    tracked = plugin_controller.create_plugin(_TrackedPlugin)
+    vsview_harness.set_file_path(active_script)
+    tracked = vsview_harness.create_plugin(_TrackedPlugin)
 
     # Saving local settings for another script does not notify this workspace
     SettingsManager.get_local_settings(other_script).plugins["tracked_plugin"] = {"step": 99}
@@ -496,11 +496,11 @@ def test_local_settings_hook_scopes_to_active_script_only(
 
 @pytest.mark.qt
 def test_local_settings_hook_ignores_saves_when_workspace_has_no_file_path(
-    plugin_controller: HarnessPluginController,
+    vsview_harness: PluginTestHarness,
     tmp_path: Path,
 ) -> None:
-    plugin_controller.set_file_path(None)
-    tracked = plugin_controller.create_plugin(_TrackedPlugin)
+    vsview_harness.set_file_path(None)
+    tracked = vsview_harness.create_plugin(_TrackedPlugin)
 
     other_script = tmp_path / "other.vpy"
     SettingsManager.get_local_settings(other_script).plugins["tracked_plugin"] = {"step": 7}
@@ -512,7 +512,7 @@ def test_local_settings_hook_ignores_saves_when_workspace_has_no_file_path(
 @pytest.mark.qt
 def test_controller_isolates_failing_settings_hook_and_notifies_hidden_plugins(
     qtbot: QtBot,
-    qt_event_loop: QtEventLoop,
+    vsview_event_loop: QtEventLoop,
 ) -> None:
     class _BrokenPlugin(WidgetPluginBase[_TrackedGlobalSettings]):
         identifier = "broken_plugin"
@@ -550,7 +550,7 @@ def test_controller_isolates_failing_settings_hook_and_notifies_hidden_plugins(
 
 
 @pytest.mark.qt
-def test_plugin_workspace_receives_scoped_global_settings_hook(qtbot: QtBot, qt_event_loop: QtEventLoop) -> None:
+def test_plugin_workspace_receives_scoped_global_settings_hook(qtbot: QtBot, vsview_event_loop: QtEventLoop) -> None:
     class _TrackedWorkspace(PluginWorkspace[_TrackedGlobalSettings, _TrackedLocalSettings]):
         identifier = "tracked_workspace"
         display_name = "Tracked Workspace"

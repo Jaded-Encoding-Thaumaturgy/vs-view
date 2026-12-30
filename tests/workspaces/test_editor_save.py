@@ -28,7 +28,7 @@ UNTITLED_URI = "file:///workspace/untitled_ab12.py"
 @pytest.fixture
 def editor_workspace(
     qtbot: QtBot,
-    qt_event_loop: QtEventLoop,
+    vsview_event_loop: QtEventLoop,
     init_plugin_manager: PluginManager,
     mocker: MockerFixture,
 ) -> Generator[EditorWorkspace]:

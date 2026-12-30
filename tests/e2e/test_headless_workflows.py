@@ -25,7 +25,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.qt, pytest.mark.vpy("no-polic
 
 @pytest.fixture
 def plugin_manager(
-    qt_event_loop: QtEventLoop,
+    vsview_event_loop: QtEventLoop,
     fake_entry_points: Callable[[str, Sequence[Any]], None],
 ) -> PluginManager:
     """Initialize PluginManager and register all first-party tool docks and panels."""
@@ -40,7 +40,7 @@ def plugin_manager(
 def main_window(
     qapp: QApplication,
     qtbot: QtBot,
-    qt_event_loop: QtEventLoop,
+    vsview_event_loop: QtEventLoop,
     plugin_manager: PluginManager,
 ) -> MainWindow:
     window = MainWindow()

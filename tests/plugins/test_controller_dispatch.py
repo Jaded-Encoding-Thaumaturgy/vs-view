@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QSplitter, QTabWidget, QVBoxLayout, QWidget
 from pytestqt.qtbot import QtBot
 from vsengine import ManagedEnvironment
 
-from tests.harness import MockQObject
+from tests.conftest import MockQObject
 from vsview.app.outputs.buffer import FrameBuffer
 from vsview.app.outputs.video import VideoOutput
 from vsview.app.plugins._controller import PluginWorkspaceController
@@ -141,7 +141,7 @@ def workspace(mock_qobject: MockQObject) -> MockQObject:
 
 
 @pytest.fixture
-def controller(qt_event_loop: QtEventLoop, workspace: MockQObject) -> PluginWorkspaceController:
+def controller(vsview_event_loop: QtEventLoop, workspace: MockQObject) -> PluginWorkspaceController:
     # pyrefly: ignore[bad-argument-type]
     return PluginWorkspaceController(workspace)
 

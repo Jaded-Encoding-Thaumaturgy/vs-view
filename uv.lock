@@ -3,9 +3,9 @@ revision = 5
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.15' and ((platform_machine == 'AMD64' and platform_python_implementation != 'PyPy') or (platform_machine == 'x86_64' and platform_python_implementation != 'PyPy'))",
+    "python_full_version >= '3.15' and platform_machine != 'AMD64' and platform_machine != 'x86_64' and platform_python_implementation != 'PyPy'",
     "python_full_version >= '3.13' and python_full_version < '3.15' and ((platform_machine == 'AMD64' and platform_python_implementation != 'PyPy') or (platform_machine == 'x86_64' and platform_python_implementation != 'PyPy'))",
     "python_full_version >= '3.13' and ((platform_machine == 'AMD64' and platform_python_implementation == 'PyPy') or (platform_machine == 'x86_64' and platform_python_implementation == 'PyPy'))",
-    "python_full_version >= '3.15' and platform_machine != 'AMD64' and platform_machine != 'x86_64' and platform_python_implementation != 'PyPy'",
     "python_full_version >= '3.13' and python_full_version < '3.15' and platform_machine != 'AMD64' and platform_machine != 'x86_64' and platform_python_implementation != 'PyPy'",
     "python_full_version >= '3.13' and platform_machine != 'AMD64' and platform_machine != 'x86_64' and platform_python_implementation == 'PyPy'",
     "python_full_version < '3.13' and (platform_machine == 'AMD64' or platform_machine == 'x86_64')",
@@ -1175,9 +1175,9 @@ version = "0.5.1"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.15' and ((platform_machine == 'AMD64' and platform_python_implementation != 'PyPy') or (platform_machine == 'x86_64' and platform_python_implementation != 'PyPy'))",
+    "python_full_version >= '3.15' and platform_machine != 'AMD64' and platform_machine != 'x86_64' and platform_python_implementation != 'PyPy'",
     "python_full_version >= '3.13' and python_full_version < '3.15' and ((platform_machine == 'AMD64' and platform_python_implementation != 'PyPy') or (platform_machine == 'x86_64' and platform_python_implementation != 'PyPy'))",
     "python_full_version >= '3.13' and ((platform_machine == 'AMD64' and platform_python_implementation == 'PyPy') or (platform_machine == 'x86_64' and platform_python_implementation == 'PyPy'))",
-    "python_full_version >= '3.15' and platform_machine != 'AMD64' and platform_machine != 'x86_64' and platform_python_implementation != 'PyPy'",
     "python_full_version >= '3.13' and python_full_version < '3.15' and platform_machine != 'AMD64' and platform_machine != 'x86_64' and platform_python_implementation != 'PyPy'",
     "python_full_version >= '3.13' and platform_machine != 'AMD64' and platform_machine != 'x86_64' and platform_python_implementation == 'PyPy'",
 ]
@@ -2915,9 +2915,9 @@ version = "11"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.15' and ((platform_machine == 'AMD64' and platform_python_implementation != 'PyPy') or (platform_machine == 'x86_64' and platform_python_implementation != 'PyPy'))",
+    "python_full_version >= '3.15' and platform_machine != 'AMD64' and platform_machine != 'x86_64' and platform_python_implementation != 'PyPy'",
     "python_full_version >= '3.13' and python_full_version < '3.15' and ((platform_machine == 'AMD64' and platform_python_implementation != 'PyPy') or (platform_machine == 'x86_64' and platform_python_implementation != 'PyPy'))",
     "python_full_version >= '3.13' and ((platform_machine == 'AMD64' and platform_python_implementation == 'PyPy') or (platform_machine == 'x86_64' and platform_python_implementation == 'PyPy'))",
-    "python_full_version >= '3.15' and platform_machine != 'AMD64' and platform_machine != 'x86_64' and platform_python_implementation != 'PyPy'",
     "python_full_version >= '3.13' and python_full_version < '3.15' and platform_machine != 'AMD64' and platform_machine != 'x86_64' and platform_python_implementation != 'PyPy'",
     "python_full_version >= '3.13' and platform_machine != 'AMD64' and platform_machine != 'x86_64' and platform_python_implementation == 'PyPy'",
 ]
@@ -3206,9 +3206,9 @@ version = "3.0.0"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.15' and ((platform_machine == 'AMD64' and platform_python_implementation != 'PyPy') or (platform_machine == 'x86_64' and platform_python_implementation != 'PyPy'))",
+    "python_full_version >= '3.15' and platform_machine != 'AMD64' and platform_machine != 'x86_64' and platform_python_implementation != 'PyPy'",
     "python_full_version >= '3.13' and python_full_version < '3.15' and ((platform_machine == 'AMD64' and platform_python_implementation != 'PyPy') or (platform_machine == 'x86_64' and platform_python_implementation != 'PyPy'))",
     "python_full_version >= '3.13' and ((platform_machine == 'AMD64' and platform_python_implementation == 'PyPy') or (platform_machine == 'x86_64' and platform_python_implementation == 'PyPy'))",
-    "python_full_version >= '3.15' and platform_machine != 'AMD64' and platform_machine != 'x86_64' and platform_python_implementation != 'PyPy'",
     "python_full_version >= '3.13' and python_full_version < '3.15' and platform_machine != 'AMD64' and platform_machine != 'x86_64' and platform_python_implementation != 'PyPy'",
     "python_full_version >= '3.13' and platform_machine != 'AMD64' and platform_machine != 'x86_64' and platform_python_implementation == 'PyPy'",
 ]
@@ -3451,6 +3451,10 @@ recommended = [
 secrets = [
     { name = "keyring" },
 ]
+testing = [
+    { name = "pytest" },
+    { name = "pytest-qt" },
+]
 
 [package.dev-dependencies]
 dev = [
@@ -3533,6 +3537,8 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.0.0" },
     { name = "pygments", specifier = ">=2.20.0" },
     { name = "pyside6", specifier = ">=6.11.0" },
+    { name = "pytest", marker = "extra == 'testing'", specifier = ">=9.0.0" },
+    { name = "pytest-qt", marker = "extra == 'testing'", specifier = ">=4.5.0" },
     { name = "rich", specifier = ">=15.0.0" },
     { name = "typing-extensions", marker = "python_full_version < '3.13'", specifier = ">=4.15.0" },
     { name = "vapoursynth", specifier = ">=80" },
@@ -3553,7 +3559,7 @@ requires-dist = [
     { name = "vsview-split-planes", marker = "extra == 'full'", editable = "src/plugins/split-planes" },
     { name = "vsview-split-planes", marker = "extra == 'recommended'", editable = "src/plugins/split-planes" },
 ]
-provides-extras = ["full", "recommended", "secrets"]
+provides-extras = ["full", "recommended", "secrets", "testing"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -3756,9 +3762,9 @@ version = "0.5.3"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.15' and ((platform_machine == 'AMD64' and platform_python_implementation != 'PyPy') or (platform_machine == 'x86_64' and platform_python_implementation != 'PyPy'))",
+    "python_full_version >= '3.15' and platform_machine != 'AMD64' and platform_machine != 'x86_64' and platform_python_implementation != 'PyPy'",
     "python_full_version >= '3.13' and python_full_version < '3.15' and ((platform_machine == 'AMD64' and platform_python_implementation != 'PyPy') or (platform_machine == 'x86_64' and platform_python_implementation != 'PyPy'))",
     "python_full_version >= '3.13' and ((platform_machine == 'AMD64' and platform_python_implementation == 'PyPy') or (platform_machine == 'x86_64' and platform_python_implementation == 'PyPy'))",
-    "python_full_version >= '3.15' and platform_machine != 'AMD64' and platform_machine != 'x86_64' and platform_python_implementation != 'PyPy'",
     "python_full_version >= '3.13' and python_full_version < '3.15' and platform_machine != 'AMD64' and platform_machine != 'x86_64' and platform_python_implementation != 'PyPy'",
     "python_full_version >= '3.13' and platform_machine != 'AMD64' and platform_machine != 'x86_64' and platform_python_implementation == 'PyPy'",
 ]

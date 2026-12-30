@@ -17,7 +17,6 @@ from vsengine.loops import Cancelled
 from vsengine.policy import ManagedEnvironment
 
 from tests.conftest import FakeAudioSink
-from tests.harness import HarnessPluginController
 from vsview.app.outputs import AudioBuffer, FrameBuffer
 from vsview.app.outputs.audio import AudioOutput
 from vsview.app.outputs.video import VideoMetadata, VideoOutput
@@ -27,6 +26,7 @@ from vsview.app.plugins.manager import PluginManager
 from vsview.app.settings.models import ZoneSettings
 from vsview.app.views.timeline import TimelineControlBar
 from vsview.app.workspace.playback import PlaybackManager, PlaybackState
+from vsview.testing import PluginTestHarness
 from vsview.types import Frame
 from vsview.vsenv.loop import QtEventLoop
 
@@ -36,7 +36,7 @@ pytestmark = [pytest.mark.unit, pytest.mark.qt, pytest.mark.vpy("unique-core")]
 # PlaybackState Tests
 def test_playback_state_reset(
     qapp: QApplication,
-    qt_event_loop: QtEventLoop,
+    vsview_event_loop: QtEventLoop,
     create_test_video_output: Callable[[int], VideoOutput],
     create_test_audio_output: Callable[[int], AudioOutput],
 ) -> None:
@@ -84,7 +84,7 @@ def test_playback_state_reset(
 
 def test_playback_state_reset_audio(
     qapp: QApplication,
-    qt_event_loop: QtEventLoop,
+    vsview_event_loop: QtEventLoop,
     create_test_audio_output: Callable[[int], AudioOutput],
 ) -> None:
     state = PlaybackState(qapp)
@@ -110,7 +110,7 @@ def test_playback_state_reset_audio(
 
 def test_playback_state_wait_for_cleanup(
     qapp: QApplication,
-    qt_event_loop: QtEventLoop,
+    vsview_event_loop: QtEventLoop,
     create_test_video_output: Callable[[int], VideoOutput],
     mocker: MockerFixture,
 ) -> None:
@@ -164,7 +164,7 @@ def test_playback_state_wait_for_cleanup(
 class PlaybackManagerSetup(NamedTuple):
     playback_manager: PlaybackManager
     env: ManagedEnvironment
-    plugin_controller: HarnessPluginController
+    plugin_controller: PluginTestHarness
     mock_outputs: MagicMock
     mock_tabs: MagicMock
     tbar: TimelineControlBar
@@ -172,9 +172,9 @@ class PlaybackManagerSetup(NamedTuple):
 
 @pytest.fixture
 def playback_manager_setup(
-    qt_event_loop: QtEventLoop,
+    vsview_event_loop: QtEventLoop,
     vpy_env: ManagedEnvironment,
-    plugin_controller: HarnessPluginController,
+    vsview_harness: PluginTestHarness,
     qtbot: QtBot,
 ) -> Generator[PlaybackManagerSetup, None, None]:
 
@@ -190,16 +190,16 @@ def playback_manager_setup(
     qtbot.addWidget(tbar)
 
     manager = PlaybackManager(
-        loop=qt_event_loop,
+        loop=vsview_event_loop,
         get_env=lambda: vpy_env,
-        controller=plugin_controller,  # pyrefly: ignore[bad-argument-type]
+        controller=vsview_harness,  # pyrefly: ignore[bad-argument-type]
         outputs_manager=mock_outputs,
         tab_manager=mock_tabs,
         tbar=tbar,
     )
 
     try:
-        yield PlaybackManagerSetup(manager, vpy_env, plugin_controller, mock_outputs, mock_tabs, tbar)
+        yield PlaybackManagerSetup(manager, vpy_env, vsview_harness, mock_outputs, mock_tabs, tbar)
     finally:
         manager.stop()
 
@@ -418,7 +418,7 @@ def test_playback_manager_does_not_refuse_a_seek_queued_behind_a_render(
 )
 def test_playback_manager_treats_a_non_positive_sar_as_square_pixels(
     playback_manager_setup: PlaybackManagerSetup,
-    plugin_controller: HarnessPluginController,
+    vsview_harness: PluginTestHarness,
     init_plugin_manager: PluginManager,
     qtbot: QtBot,
     sar_num: int,
@@ -437,7 +437,7 @@ def test_playback_manager_treats_a_non_positive_sar_as_square_pixels(
         _SARDen=sar_den,
     )
     voutput = VideoOutput(vs.VideoOutputTuple(clip, None, 0), 0, Packer())
-    voutput.prepare_video(plugin_controller.api)
+    voutput.prepare_video(vsview_harness.api)
     mock_outputs.current_voutput = voutput
 
     try:

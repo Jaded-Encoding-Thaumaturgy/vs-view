@@ -3,7 +3,6 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Generator
 from typing import TYPE_CHECKING, Literal
-from unittest.mock import MagicMock
 
 import pytest
 import vapoursynth as vs
@@ -17,13 +16,12 @@ from vsview.app.outputs.video import VideoOutput
 from vsview.app.packing import Packer
 from vsview.app.settings import ActionID, SettingsManager, ShortcutManager
 from vsview.app.workspace.tab_manager import PlayHeadToolButton, TabManager
+from vsview.testing import PluginTestHarness
 
 if TYPE_CHECKING:
     from vsengine.policy import ManagedEnvironment
 
-    from tests.harness import HarnessPluginController
-
-pytestmark = [pytest.mark.unit, pytest.mark.qt, pytest.mark.usefixtures("qt_event_loop")]
+pytestmark = [pytest.mark.unit, pytest.mark.qt, pytest.mark.usefixtures("vsview_event_loop")]
 
 
 @pytest.fixture
@@ -40,25 +38,12 @@ def playhead_btn(qtbot: QtBot) -> Generator[PlayHeadToolButton, None, None]:
 
 
 @pytest.fixture
-def tab_manager(qtbot: QtBot, plugin_controller: HarnessPluginController) -> Generator[TabManager, None, None]:
-    """Provide a TabManager wired to HarnessPluginController with Qt lifecycle managed by qtbot."""
+def tab_manager(qtbot: QtBot, vsview_harness: PluginTestHarness) -> Generator[TabManager, None, None]:
+    """Provide a TabManager wired to PluginTestHarness with Qt lifecycle managed by qtbot."""
     parent = QWidget()
     qtbot.addWidget(parent)
 
-    # Attach internal workspace view routing methods expected by TabManager
-    for name in (
-        "on_view_context_menu",
-        "on_view_mouse_moved",
-        "on_view_mouse_pressed",
-        "on_view_mouse_released",
-        "on_view_rect_selection_changed",
-        "on_view_rect_selection_finished",
-        "on_view_key_press",
-        "on_view_key_release",
-    ):
-        setattr(plugin_controller, name, MagicMock())
-
-    mgr = TabManager(parent, plugin_controller)  # pyrefly: ignore[bad-argument-type]
+    mgr = TabManager(parent, vsview_harness)  # pyrefly: ignore[bad-argument-type]
     qtbot.addWidget(mgr)
     try:
         yield mgr
@@ -270,11 +255,20 @@ def test_create_tabs_multiple_outputs_enables_sync(
 @pytest.mark.vpy("no-core")
 def test_create_tabs_signal_forwarding(
     qtbot: QtBot,
+    mocker: MockerFixture,
     tab_manager: TabManager,
-    plugin_controller: HarnessPluginController,
+    vsview_harness: PluginTestHarness,
     make_video_output: Callable[..., VideoOutput],
 ) -> None:
     mgr = tab_manager
+    spy_context = mocker.spy(vsview_harness, "on_view_context_menu")
+    spy_moved = mocker.spy(vsview_harness, "on_view_mouse_moved")
+    spy_pressed = mocker.spy(vsview_harness, "on_view_mouse_pressed")
+    spy_released = mocker.spy(vsview_harness, "on_view_mouse_released")
+    spy_key_press = mocker.spy(vsview_harness, "on_view_key_press")
+    spy_key_release = mocker.spy(vsview_harness, "on_view_key_release")
+    spy_rect_changed = mocker.spy(vsview_harness, "on_view_rect_selection_changed")
+    spy_rect_finished = mocker.spy(vsview_harness, "on_view_rect_selection_finished")
 
     out0 = make_video_output("Clip", 0)
     tabs = mgr.create_tabs([out0])
@@ -283,7 +277,7 @@ def test_create_tabs_signal_forwarding(
     # API mouse/keyboard/context signals
     context_event = QContextMenuEvent(QContextMenuEvent.Reason.Mouse, QPoint(10, 10), QPoint(10, 10))
     view.contextMenuRequested.emit(context_event)
-    plugin_controller.on_view_context_menu.assert_called_once_with(context_event)  # pyrefly: ignore[missing-attribute]
+    spy_context.assert_called_once_with(context_event)
 
     mouse_move_event = QMouseEvent(
         QEvent.Type.MouseMove,
@@ -294,7 +288,7 @@ def test_create_tabs_signal_forwarding(
         Qt.KeyboardModifier.NoModifier,
     )
     view.mouseMoved.emit(mouse_move_event)
-    plugin_controller.on_view_mouse_moved.assert_called_once_with(mouse_move_event)  # pyrefly: ignore[missing-attribute]
+    spy_moved.assert_called_once_with(mouse_move_event)
 
     mouse_press_event = QMouseEvent(
         QEvent.Type.MouseButtonPress,
@@ -305,7 +299,7 @@ def test_create_tabs_signal_forwarding(
         Qt.KeyboardModifier.NoModifier,
     )
     view.mousePressed.emit(mouse_press_event)
-    plugin_controller.on_view_mouse_pressed.assert_called_once_with(mouse_press_event)  # pyrefly: ignore[missing-attribute]
+    spy_pressed.assert_called_once_with(mouse_press_event)
 
     mouse_release_event = QMouseEvent(
         QEvent.Type.MouseButtonRelease,
@@ -316,23 +310,23 @@ def test_create_tabs_signal_forwarding(
         Qt.KeyboardModifier.NoModifier,
     )
     view.mouseReleased.emit(mouse_release_event)
-    plugin_controller.on_view_mouse_released.assert_called_once_with(mouse_release_event)  # pyrefly: ignore[missing-attribute]
+    spy_released.assert_called_once_with(mouse_release_event)
 
     key_press_event = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Space, Qt.KeyboardModifier.NoModifier)
     view.keyPressed.emit(key_press_event)
-    plugin_controller.on_view_key_press.assert_called_once_with(key_press_event)  # pyrefly: ignore[missing-attribute]
+    spy_key_press.assert_called_once_with(key_press_event)
 
     key_release_event = QKeyEvent(QEvent.Type.KeyRelease, Qt.Key.Key_Space, Qt.KeyboardModifier.NoModifier)
     view.keyReleased.emit(key_release_event)
-    plugin_controller.on_view_key_release.assert_called_once_with(key_release_event)  # pyrefly: ignore[missing-attribute]
+    spy_key_release.assert_called_once_with(key_release_event)
 
     sel_rect = QRect(0, 0, 20, 20)
     sel_group = "some_plugin"
     view.rectSelectionChanged.emit(sel_group, sel_rect, True)
-    plugin_controller.on_view_rect_selection_changed.assert_called_once_with(sel_group, sel_rect, True)  # pyrefly: ignore[missing-attribute]
+    spy_rect_changed.assert_called_once_with(sel_group, sel_rect, True)
 
     view.rectSelectionFinished.emit(sel_group, sel_rect)
-    plugin_controller.on_view_rect_selection_finished.assert_called_once_with(sel_group, sel_rect)  # pyrefly: ignore[missing-attribute]
+    spy_rect_finished.assert_called_once_with(sel_group, sel_rect)
 
     # Status loading signals
     with qtbot.waitSignal(mgr.statusLoadingStarted) as blocker:
@@ -421,7 +415,7 @@ def test_switch_tab_enabled(
 @pytest.mark.vpy("no-core")
 def test_switch_tab_busy_guard_reverts(
     tab_manager: TabManager,
-    plugin_controller: HarnessPluginController,
+    vsview_harness: PluginTestHarness,
     make_video_output: Callable[..., VideoOutput],
 ) -> None:
     mgr = tab_manager
@@ -431,13 +425,13 @@ def test_switch_tab_busy_guard_reverts(
     mgr.swap_tabs(tabs, 0)
 
     # Switch to tab 1 while not busy
-    assert not plugin_controller.busy
+    assert not vsview_harness.busy
     mgr.switch_tab(1)
     assert mgr.tabs.currentIndex() == 1
     assert mgr.tabs.previous_tab_index == 0
 
     # When api.busy is True, switching to tab 2 must be rejected and reverted
-    with plugin_controller.create_blocker(plugin_controller.api):
+    with vsview_harness.create_blocker(vsview_harness.api):
         mgr.switch_tab(2)
 
     # Reverted to previous_tab_index (which was 1, the tab active prior to the rejected switch)
@@ -613,11 +607,13 @@ def test_pan_sync_skipped_when_disabled_or_autofit(
 @pytest.mark.vpy("no-core")
 def test_pan_continues_on_the_new_tab(
     qtbot: QtBot,
+    mocker: MockerFixture,
     tab_manager: TabManager,
-    plugin_controller: HarnessPluginController,
+    vsview_harness: PluginTestHarness,
     make_video_output: Callable[..., VideoOutput],
 ) -> None:
     mgr = tab_manager
+    press_spy = mocker.spy(vsview_harness, "on_view_mouse_pressed")
     mgr.sync_scroll_btn.setChecked(False)
     tabs = mgr.create_tabs([make_video_output("A", 0), make_video_output("B", 1)])
     mgr.swap_tabs(tabs, 0)
@@ -651,7 +647,7 @@ def test_pan_continues_on_the_new_tab(
     assert new_view.horizontalScrollBar().value() == h_before + 30
     assert new_view.verticalScrollBar().value() == v_before + 20
     assert old_view.is_panning is False
-    assert getattr(plugin_controller, "on_view_mouse_pressed").call_count == 1
+    assert press_spy.call_count == 1
 
     qtbot.mouseRelease(window, Qt.MouseButton.LeftButton, pos=start + QPoint(-40, -30))
 

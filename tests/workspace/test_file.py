@@ -33,7 +33,7 @@ pytestmark = [pytest.mark.unit, pytest.mark.qt, pytest.mark.vpy("no-core")]
 
 @pytest.fixture
 def video_workspace(
-    qt_event_loop: QtEventLoop,
+    vsview_event_loop: QtEventLoop,
     qtbot: QtBot,
     init_plugin_manager: PluginManager,
     monkeypatch: pytest.MonkeyPatch,
@@ -58,7 +58,7 @@ def video_workspace(
 
 @pytest.fixture
 def python_workspace(
-    qt_event_loop: QtEventLoop,
+    vsview_event_loop: QtEventLoop,
     qtbot: QtBot,
     init_plugin_manager: PluginManager,
 ) -> PythonScriptWorkspace:
@@ -69,7 +69,7 @@ def python_workspace(
 
 @pytest.fixture
 def quick_script_workspace(
-    qt_event_loop: QtEventLoop,
+    vsview_event_loop: QtEventLoop,
     qtbot: QtBot,
     init_plugin_manager: PluginManager,
 ) -> QuickScriptWorkspace:
@@ -529,14 +529,14 @@ def test_quick_script_save_writes_the_editor_text(
     quick_script_workspace: QuickScriptWorkspace,
     mocker: MockerFixture,
     tmp_path: Path,
-    qt_event_loop: QtEventLoop,
+    vsview_event_loop: QtEventLoop,
 ) -> None:
     ws = quick_script_workspace
     ws.code_dock.editor.setPlainText("clip = 1\n")
     target = tmp_path / "script.vpy"
     target.write_bytes(b"old content\n")
 
-    finished = _click_quick_script_save(qtbot, ws, mocker, target, qt_event_loop)
+    finished = _click_quick_script_save(qtbot, ws, mocker, target, vsview_event_loop)
 
     assert finished == ["Saved"]
     assert target.read_text(encoding="utf-8") == "clip = 1\n"
@@ -548,7 +548,7 @@ def test_quick_script_failed_save_keeps_the_old_file(
     quick_script_workspace: QuickScriptWorkspace,
     mocker: MockerFixture,
     tmp_path: Path,
-    qt_event_loop: QtEventLoop,
+    vsview_event_loop: QtEventLoop,
 ) -> None:
     ws = quick_script_workspace
     ws.code_dock.editor.setPlainText("clip = 1\n")
@@ -556,7 +556,7 @@ def test_quick_script_failed_save_keeps_the_old_file(
     target.write_bytes(b"old content\n")
     mocker.patch.object(os, "replace", side_effect=OSError("disk full"))
 
-    finished = _click_quick_script_save(qtbot, ws, mocker, target, qt_event_loop)
+    finished = _click_quick_script_save(qtbot, ws, mocker, target, vsview_event_loop)
 
     assert finished == []
     assert target.read_bytes() == b"old content\n"

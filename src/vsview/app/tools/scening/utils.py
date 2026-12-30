@@ -20,9 +20,14 @@ def color_from_name(name: str) -> QColor:
 
 @contextmanager
 def monkey_patch_parser(parser: Parser, color_gen: ColorGenerator) -> Generator[None]:
+    had_own = "get_color" in vars(parser)
+    prev = vars(parser).get("get_color")
     setattr(parser, "get_color", MethodType(lambda _: color_gen.next_color(), parser))
 
     try:
         yield
     finally:
-        del parser.get_color
+        if had_own:
+            setattr(parser, "get_color", prev)
+        else:
+            del parser.get_color

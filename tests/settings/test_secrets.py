@@ -14,7 +14,7 @@ from vsview.api import Login, PluginSecrets, SecretLineEdit
 from vsview.app.settings.secrets import SecretsError, SecretsManager
 
 if TYPE_CHECKING:
-    from tests.conftest import InMemoryKeyring
+    from vsview.testing import InMemoryKeyring
 
 pytestmark = [pytest.mark.unit, pytest.mark.qt]
 
@@ -157,7 +157,7 @@ def test_login_metadata_get_value_updates_and_deletes_old_username(qtbot: QtBot)
     ],
 )
 def test_secrets_manager_set_rollback_on_write_failure(
-    isolate_secrets: InMemoryKeyring,
+    vsview_secrets: InMemoryKeyring,
     monkeypatch: pytest.MonkeyPatch,
     make_error: Callable[[InMemoryKeyring], Exception],
 ) -> None:
@@ -167,24 +167,24 @@ def test_secrets_manager_set_rollback_on_write_failure(
     new_secret = "failing_secret_456"
 
     SecretsManager.set("test_ns", "auth", username, old_secret)
-    assert isolate_secrets.get_password(service, username) == old_secret
+    assert vsview_secrets.get_password(service, username) == old_secret
     assert SecretsManager.get("test_ns", "auth", username) == old_secret
 
-    real_set_password = isolate_secrets.set_password
-    expected_error = make_error(isolate_secrets)
+    real_set_password = vsview_secrets.set_password
+    expected_error = make_error(vsview_secrets)
 
     def fail_on_new_secret(svc: str, user: str, pwd: str) -> None:
         if pwd == new_secret:
             raise expected_error
         real_set_password(svc, user, pwd)
 
-    monkeypatch.setattr(isolate_secrets, "set_password", fail_on_new_secret)
+    monkeypatch.setattr(vsview_secrets, "set_password", fail_on_new_secret)
 
     with pytest.raises(SecretsError, match=r"Failed to store secret in keyring backend\.") as exc_info:
         SecretsManager.set("test_ns", "auth", username, new_secret)
 
     assert exc_info.value.__cause__ is expected_error
-    assert isolate_secrets.get_password(service, username) == old_secret
+    assert vsview_secrets.get_password(service, username) == old_secret
     assert SecretsManager.get("test_ns", "auth", username) == old_secret
 
 
@@ -206,7 +206,7 @@ def test_plugin_secrets_namespaces_calls_to_plugin_identifier() -> None:
     ],
 )
 def test_secrets_manager_maps_non_keyring_errors(
-    isolate_secrets: InMemoryKeyring,
+    vsview_secrets: InMemoryKeyring,
     monkeypatch: pytest.MonkeyPatch,
     backend_method: str,
     operation: Callable[[], object],
@@ -215,7 +215,7 @@ def test_secrets_manager_maps_non_keyring_errors(
     def fail(*args: object) -> None:
         raise OSError("backend exploded")
 
-    monkeypatch.setattr(isolate_secrets, backend_method, fail)
+    monkeypatch.setattr(vsview_secrets, backend_method, fail)
 
     with pytest.raises(SecretsError, match=message) as exc_info:
         operation()
@@ -241,7 +241,7 @@ def test_secret_line_edit_unchanged_value_does_not_touch_keyring(qtbot: QtBot, m
 
 
 def test_secret_line_edit_failed_load_keeps_stored_secret(
-    isolate_secrets: InMemoryKeyring, qtbot: QtBot, monkeypatch: pytest.MonkeyPatch
+    vsview_secrets: InMemoryKeyring, qtbot: QtBot, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     SecretsManager.set("test_ns", "auth", "token", "stored_secret")
     meta = SecretLineEdit(label="Token", namespace="test_ns", context="auth", key="token")
@@ -250,7 +250,7 @@ def test_secret_line_edit_failed_load_keeps_stored_secret(
     _use_backend(monkeypatch, FailKeyring())
     with pytest.raises(SecretsError, match=r"Failed to read secret from keyring backend\."):
         meta.load_value(widget, None)
-    _use_backend(monkeypatch, isolate_secrets)
+    _use_backend(monkeypatch, vsview_secrets)
 
     meta.get_value(widget)
 

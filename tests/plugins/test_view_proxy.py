@@ -31,7 +31,7 @@ class ScriptWorkspace(VSEngineWorkspace[Path]):
 @pytest.fixture
 def workspace(
     qtbot: QtBot,
-    qt_event_loop: QtEventLoop,
+    vsview_event_loop: QtEventLoop,
     init_plugin_manager: PluginManager,
     tmp_path: Path,
 ) -> ScriptWorkspace:

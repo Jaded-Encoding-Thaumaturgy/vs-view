@@ -1,15 +1,13 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Generator
+from collections.abc import Generator
 from typing import override
 
 import pytest
 import vapoursynth as vs
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
-from vsengine import ManagedEnvironment
 
-from tests.harness import HarnessPluginController
 from vsview.app.outputs.audio import AudioMetadata, AudioOutput
 from vsview.app.outputs.manager import OutputsManager
 from vsview.app.outputs.video import VideoMetadata, VideoOutput
@@ -18,6 +16,7 @@ from vsview.app.plugins import PluginAPI, specs
 from vsview.app.plugins.api import NodeProcessor
 from vsview.app.plugins.manager import PluginManager
 from vsview.app.views.notifications import Notification
+from vsview.testing import PluginTestHarness
 
 pytestmark = [pytest.mark.integration, pytest.mark.qt, pytest.mark.vpy("no-core")]
 
@@ -29,13 +28,8 @@ def use_plugin_manager(init_plugin_manager: PluginManager) -> None: ...
 
 
 @pytest.fixture
-def manager(
-    plugin_controller: HarnessPluginController,
-    vpy_env_factory: Callable[[], ManagedEnvironment],
-) -> Generator[OutputsManager]:
-    plugin_controller.env = vpy_env_factory()
-
-    with plugin_controller.env.use():
+def manager(vsview_harness: PluginTestHarness) -> Generator[OutputsManager]:
+    with vsview_harness.vs_context():
         yield OutputsManager()
 
 
@@ -52,7 +46,7 @@ INDEX_CASES = [
 
 @pytest.mark.parametrize(("count", "index", "expected"), INDEX_CASES)
 def test_current_voutput_follows_the_index_and_is_none_out_of_range(
-    plugin_controller: HarnessPluginController,
+    vsview_harness: PluginTestHarness,
     manager: OutputsManager,
     sample_video_clip: vs.VideoNode,
     count: int,
@@ -60,7 +54,7 @@ def test_current_voutput_follows_the_index_and_is_none_out_of_range(
     expected: int | None,
 ) -> None:
     nodes = {i: vs.VideoOutputTuple(sample_video_clip, None, 0) for i in range(count)}
-    vouts = manager.create_voutputs("test", nodes, {}, plugin_controller.api) if nodes else []
+    vouts = manager.create_voutputs("test", nodes, {}, vsview_harness.api) if nodes else []
 
     manager.current_video_index = index
 
@@ -69,7 +63,7 @@ def test_current_voutput_follows_the_index_and_is_none_out_of_range(
 
 @pytest.mark.parametrize(("count", "index", "expected"), INDEX_CASES)
 def test_current_aoutput_follows_the_index_and_is_none_out_of_range(
-    plugin_controller: HarnessPluginController,
+    vsview_harness: PluginTestHarness,
     manager: OutputsManager,
     sample_audio_node: vs.AudioNode,
     count: int,
@@ -77,7 +71,7 @@ def test_current_aoutput_follows_the_index_and_is_none_out_of_range(
     expected: int | None,
 ) -> None:
     nodes = dict.fromkeys(range(count), sample_audio_node)
-    aouts = manager.create_aoutputs("test", nodes, {}, plugin_controller.api) if nodes else []
+    aouts = manager.create_aoutputs("test", nodes, {}, vsview_harness.api) if nodes else []
 
     manager.current_audio_index = index
 
@@ -85,15 +79,15 @@ def test_current_aoutput_follows_the_index_and_is_none_out_of_range(
 
 
 # create_voutputs Tests
-def test_create_voutputs_empty_dict(plugin_controller: HarnessPluginController, manager: OutputsManager) -> None:
-    result = manager.create_voutputs("empty_script", {}, {}, plugin_controller.api)
+def test_create_voutputs_empty_dict(vsview_harness: PluginTestHarness, manager: OutputsManager) -> None:
+    result = manager.create_voutputs("empty_script", {}, {}, vsview_harness.api)
 
     assert result == []
     assert manager.voutputs == []
 
 
 def test_create_voutputs_valid(
-    plugin_controller: HarnessPluginController,
+    vsview_harness: PluginTestHarness,
     manager: OutputsManager,
     sample_video_clip: vs.VideoNode,
 ) -> None:
@@ -101,7 +95,7 @@ def test_create_voutputs_valid(
     tup1 = vs.VideoOutputTuple(sample_video_clip, None, 0)
     meta = {0: VideoMetadata(name="Custom Clip 0"), 1: VideoMetadata(name="Custom Clip 1")}
 
-    vouts = manager.create_voutputs("script_ok", {0: tup0, 1: tup1}, meta, plugin_controller.api, last_frame=4)
+    vouts = manager.create_voutputs("script_ok", {0: tup0, 1: tup1}, meta, vsview_harness.api, last_frame=4)
 
     assert len(vouts) == 2
     assert manager.voutputs == vouts
@@ -116,7 +110,7 @@ def test_create_voutputs_valid(
 
 
 def test_create_voutputs_respects_hdr_env(
-    plugin_controller: HarnessPluginController,
+    vsview_harness: PluginTestHarness,
     manager: OutputsManager,
     sample_video_clip: vs.VideoNode,
     monkeypatch: pytest.MonkeyPatch,
@@ -125,23 +119,21 @@ def test_create_voutputs_respects_hdr_env(
 
     # VSVIEW_HDR not set (SDR default: 8-bit integer)
     monkeypatch.delenv("VSVIEW_HDR", raising=False)
-    vouts_sdr = manager.create_voutputs("sdr", {0: tup}, {}, plugin_controller.api)
+    vouts_sdr = manager.create_voutputs("sdr", {0: tup}, {}, vsview_harness.api)
     assert len(vouts_sdr) == 1
     assert vouts_sdr[0].packer.format.bitdepth == 8
     assert vouts_sdr[0].packer.format.sample_type == vs.INTEGER
 
     # VSVIEW_HDR=1 with default metadata / hdr=True -> HDR packer (16-bit float)
     monkeypatch.setenv("VSVIEW_HDR", "1")
-    vouts_hdr = manager.create_voutputs(
-        "hdr", {0: tup}, {0: VideoMetadata(name="HDR", hdr=True)}, plugin_controller.api
-    )
+    vouts_hdr = manager.create_voutputs("hdr", {0: tup}, {0: VideoMetadata(name="HDR", hdr=True)}, vsview_harness.api)
     assert len(vouts_hdr) == 1
     assert vouts_hdr[0].packer.format.bitdepth == 16
     assert vouts_hdr[0].packer.format.sample_type == vs.FLOAT
 
     # VSVIEW_HDR=1 with hdr=None in metadata -> HDR packer (16-bit float)
     vouts_hdr_none = manager.create_voutputs(
-        "hdr_none", {0: tup}, {0: VideoMetadata(name="HDRNone", hdr=None)}, plugin_controller.api
+        "hdr_none", {0: tup}, {0: VideoMetadata(name="HDRNone", hdr=None)}, vsview_harness.api
     )
     assert len(vouts_hdr_none) == 1
     assert vouts_hdr_none[0].packer.format.bitdepth == 16
@@ -149,7 +141,7 @@ def test_create_voutputs_respects_hdr_env(
 
     # VSVIEW_HDR=1 with explicit hdr=False in metadata -> Fallback to SDR packer (8-bit integer)
     vouts_hdr_false = manager.create_voutputs(
-        "hdr_false", {0: tup}, {0: VideoMetadata(name="SDR", hdr=False)}, plugin_controller.api
+        "hdr_false", {0: tup}, {0: VideoMetadata(name="SDR", hdr=False)}, vsview_harness.api
     )
     assert len(vouts_hdr_false) == 1
     assert vouts_hdr_false[0].packer.format.bitdepth == 8
@@ -157,7 +149,7 @@ def test_create_voutputs_respects_hdr_env(
 
 
 def test_create_voutputs_exception_during_prepare(
-    plugin_controller: HarnessPluginController,
+    vsview_harness: PluginTestHarness,
     manager: OutputsManager,
     sample_video_clip: vs.VideoNode,
     monkeypatch: pytest.MonkeyPatch,
@@ -179,7 +171,7 @@ def test_create_voutputs_exception_during_prepare(
     spy_clear = mocker.spy(VideoOutput, "clear")
 
     monkeypatch.setattr(VideoOutput, "prepare_video", failing_prepare)
-    result = manager.create_voutputs("bad_script", {0: tup0, 1: tup1}, {}, plugin_controller.api)
+    result = manager.create_voutputs("bad_script", {0: tup0, 1: tup1}, {}, vsview_harness.api)
 
     assert result == []
     assert manager.voutputs == []
@@ -187,7 +179,7 @@ def test_create_voutputs_exception_during_prepare(
     assert spy_clear.call_count == 1
 
 
-def test_create_voutputs_auto_gpu_download(plugin_controller: HarnessPluginController, manager: OutputsManager) -> None:
+def test_create_voutputs_auto_gpu_download(vsview_harness: PluginTestHarness, manager: OutputsManager) -> None:
     if vs.__version__.release_major < 80:
         pytest.skip("VapourSynth < 80")
 
@@ -201,29 +193,29 @@ def test_create_voutputs_auto_gpu_download(plugin_controller: HarnessPluginContr
     clip = core.std.BlankClip(gpu=True)
     assert clip.gpu_resident is True
     tup0 = vs.VideoOutputTuple(core.std.BlankClip(gpu=True), None, 0)
-    vouts = manager.create_voutputs("test", {0: tup0}, {}, plugin_controller.api)
+    vouts = manager.create_voutputs("test", {0: tup0}, {}, vsview_harness.api)
     assert len(vouts) == 1
     vout = vouts[0]
     assert vout.prepared_clip.gpu_resident is False
 
 
 # create_aoutputs Tests
-def test_create_aoutputs_empty_dict(plugin_controller: HarnessPluginController, manager: OutputsManager) -> None:
-    result = manager.create_aoutputs("empty_audio", {}, {}, plugin_controller.api)
+def test_create_aoutputs_empty_dict(vsview_harness: PluginTestHarness, manager: OutputsManager) -> None:
+    result = manager.create_aoutputs("empty_audio", {}, {}, vsview_harness.api)
 
     assert result == []
     assert manager.aoutputs == []
 
 
 def test_create_aoutputs_valid(
-    plugin_controller: HarnessPluginController,
+    vsview_harness: PluginTestHarness,
     manager: OutputsManager,
     sample_audio_node: vs.AudioNode,
 ) -> None:
     meta = {0: AudioMetadata(name="Custom Audio 0", downmix=False), 1: AudioMetadata(name="Custom Audio 1")}
 
     aouts = manager.create_aoutputs(
-        "audio_script", {0: sample_audio_node, 1: sample_audio_node}, meta, plugin_controller.api, delay_s=0.25
+        "audio_script", {0: sample_audio_node, 1: sample_audio_node}, meta, vsview_harness.api, delay_s=0.25
     )
 
     assert len(aouts) == 2
@@ -239,21 +231,21 @@ def test_create_aoutputs_valid(
 
 @pytest.mark.parametrize("stale_index", [-1, 1, 5])
 def test_create_aoutputs_clamps_an_audio_index_that_is_out_of_range(
-    plugin_controller: HarnessPluginController,
+    vsview_harness: PluginTestHarness,
     manager: OutputsManager,
     sample_audio_node: vs.AudioNode,
     stale_index: int,
 ) -> None:
     manager.current_audio_index = stale_index
 
-    aouts = manager.create_aoutputs("one_track", {0: sample_audio_node}, {}, plugin_controller.api)
+    aouts = manager.create_aoutputs("one_track", {0: sample_audio_node}, {}, vsview_harness.api)
 
     assert manager.current_audio_index == 0
     assert manager.current_aoutput is aouts[0]
 
 
 def test_create_aoutputs_keeps_an_audio_index_that_is_in_range(
-    plugin_controller: HarnessPluginController,
+    vsview_harness: PluginTestHarness,
     manager: OutputsManager,
     sample_audio_node: vs.AudioNode,
 ) -> None:
@@ -263,7 +255,7 @@ def test_create_aoutputs_keeps_an_audio_index_that_is_in_range(
         "two_tracks",
         {0: sample_audio_node, 1: sample_audio_node},
         {},
-        plugin_controller.api,
+        vsview_harness.api,
     )
 
     assert manager.current_audio_index == 1
@@ -271,7 +263,7 @@ def test_create_aoutputs_keeps_an_audio_index_that_is_in_range(
 
 
 def test_create_aoutputs_exception_during_prepare(
-    plugin_controller: HarnessPluginController,
+    vsview_harness: PluginTestHarness,
     manager: OutputsManager,
     sample_audio_node: vs.AudioNode,
     monkeypatch: pytest.MonkeyPatch,
@@ -291,7 +283,7 @@ def test_create_aoutputs_exception_during_prepare(
 
     monkeypatch.setattr(AudioOutput, "prepare_audio", failing_prepare)
     result = manager.create_aoutputs(
-        "bad_audio_script", {0: sample_audio_node, 1: sample_audio_node}, {}, plugin_controller.api
+        "bad_audio_script", {0: sample_audio_node, 1: sample_audio_node}, {}, vsview_harness.api
     )
 
     assert result == []
@@ -330,16 +322,16 @@ def stereo_only_audio_processor(init_plugin_manager: PluginManager) -> Generator
 
 @pytest.mark.usefixtures("stereo_only_audio_processor")
 def test_create_aoutputs_plays_the_raw_audio_of_an_output_whose_processor_fails(
-    plugin_controller: HarnessPluginController,
+    vsview_harness: PluginTestHarness,
     manager: OutputsManager,
     qtbot: QtBot,
 ) -> None:
     stereo = core.std.BlankAudio(length=10000)
     mono = core.std.BlankAudio(channels=[vs.AudioChannels.FRONT_LEFT], length=10000)
 
-    with qtbot.waitSignal(plugin_controller.notificationRequested, timeout=1000) as blocker:
+    with qtbot.waitSignal(vsview_harness.notificationRequested, timeout=1000) as blocker:
         aouts = manager.create_aoutputs(
-            "mixed_audio", {0: stereo, 1: mono}, {1: AudioMetadata(name="Mono")}, plugin_controller.api
+            "mixed_audio", {0: stereo, 1: mono}, {1: AudioMetadata(name="Mono")}, vsview_harness.api
         )
 
     assert manager.aoutputs == aouts
@@ -358,11 +350,11 @@ def test_create_aoutputs_plays_the_raw_audio_of_an_output_whose_processor_fails(
 
 @pytest.mark.usefixtures("stereo_only_audio_processor")
 def test_create_aoutputs_keeps_the_delay_when_the_processor_fails(
-    plugin_controller: HarnessPluginController,
+    vsview_harness: PluginTestHarness,
     manager: OutputsManager,
 ) -> None:
     mono = core.std.BlankAudio(channels=[vs.AudioChannels.FRONT_LEFT], length=10000)
-    aouts = manager.create_aoutputs("delayed_mono", {0: mono}, {}, plugin_controller.api, delay_s=0.25)
+    aouts = manager.create_aoutputs("delayed_mono", {0: mono}, {}, vsview_harness.api, delay_s=0.25)
 
     assert len(aouts) == 1
     assert aouts[0].prepared_audio is not mono
@@ -372,15 +364,15 @@ def test_create_aoutputs_keeps_the_delay_when_the_processor_fails(
 
 # clear Tests
 def test_outputs_manager_clear(
-    plugin_controller: HarnessPluginController,
+    vsview_harness: PluginTestHarness,
     manager: OutputsManager,
     sample_video_clip: vs.VideoNode,
     sample_audio_node: vs.AudioNode,
     mocker: MockerFixture,
 ) -> None:
     tup = vs.VideoOutputTuple(sample_video_clip, None, 0)
-    vouts = manager.create_voutputs("content", {0: tup}, {}, plugin_controller.api)
-    aouts = manager.create_aoutputs("content", {0: sample_audio_node}, {}, plugin_controller.api)
+    vouts = manager.create_voutputs("content", {0: tup}, {}, vsview_harness.api)
+    aouts = manager.create_aoutputs("content", {0: sample_audio_node}, {}, vsview_harness.api)
 
     assert len(manager.voutputs) == 1
     assert len(manager.aoutputs) == 1
@@ -404,13 +396,11 @@ def test_outputs_manager_clear(
     ids=["zero_den", "zero_num", "negative_num", "negative_den", "valid"],
 )
 def test_video_output_info_treats_an_invalid_sar_as_square_pixels(
-    plugin_controller: HarnessPluginController,
-    vpy_env: ManagedEnvironment,
+    vsview_harness: PluginTestHarness,
     sar_num: int,
     sar_den: int,
     expected: float,
 ) -> None:
-    plugin_controller.env = vpy_env
     clip = core.std.BlankClip(format=vs.RGB24, width=64, height=64, length=10, fpsnum=24, fpsden=1)
     clip = core.std.SetFrameProps(
         clip,
@@ -422,7 +412,7 @@ def test_video_output_info_treats_an_invalid_sar_as_square_pixels(
     )
     packer = Packer()
     voutput = VideoOutput(vs.VideoOutputTuple(clip, None, 0), 0, packer)
-    voutput.prepare_video(plugin_controller.api)
+    voutput.prepare_video(vsview_harness.api)
     try:
         voutput.prepared_clip.get_frame(0).close()
         assert voutput.info.sar == expected
@@ -471,24 +461,24 @@ def test_video_output_midpoints_cfr_and_vfr() -> None:
     ids=["inside", "at_the_end", "past_the_end"],
 )
 def test_audio_output_playback_window_starting_at_or_past_the_audio_end_has_no_audio(
-    plugin_controller: HarnessPluginController,
+    vsview_harness: PluginTestHarness,
     manager: OutputsManager,
     start_s: float,
     stop_s: float,
     expected: bool,
 ) -> None:
     one_second = core.std.BlankAudio(length=48000, samplerate=48000)
-    [aout] = manager.create_aoutputs("short_audio", {0: one_second}, {}, plugin_controller.api)
+    [aout] = manager.create_aoutputs("short_audio", {0: one_second}, {}, vsview_harness.api)
 
     assert aout.prepare_playback_audio(start_s, stop_s) is expected
 
 
 def test_audio_output_playback_window_inside_the_audio_is_trimmed_to_the_audio_end(
-    plugin_controller: HarnessPluginController,
+    vsview_harness: PluginTestHarness,
     manager: OutputsManager,
 ) -> None:
     one_second = core.std.BlankAudio(length=48000, samplerate=48000)
-    [aout] = manager.create_aoutputs("short_audio", {0: one_second}, {}, plugin_controller.api)
+    [aout] = manager.create_aoutputs("short_audio", {0: one_second}, {}, vsview_harness.api)
 
     aout.prepare_playback_audio(0.5, 2.0)
 
@@ -497,14 +487,14 @@ def test_audio_output_playback_window_inside_the_audio_is_trimmed_to_the_audio_e
 
 @pytest.mark.parametrize("delay_s", [-0.5, -1.0, -1.5], ids=["shorter", "equal", "longer"])
 def test_negative_audio_delay_keeps_the_track_length(
-    plugin_controller: HarnessPluginController,
+    vsview_harness: PluginTestHarness,
     manager: OutputsManager,
     delay_s: float,
 ) -> None:
     one_second = core.std.BlankAudio(length=48000, samplerate=48000)
-    [aout] = manager.create_aoutputs("short_audio", {0: one_second}, {}, plugin_controller.api)
+    [aout] = manager.create_aoutputs("short_audio", {0: one_second}, {}, vsview_harness.api)
 
-    aout.prepare_audio(delay_s, plugin_controller.api)
+    aout.prepare_audio(delay_s, vsview_harness.api)
 
     assert aout.prepared_audio.num_samples == 48000
     assert aout.prepared_audio.sample_rate == 48000

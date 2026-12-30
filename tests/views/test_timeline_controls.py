@@ -434,7 +434,7 @@ def test_timeline_range_and_custom_notches(timeline_control_bar: TimelineControl
 
 
 def test_timeline_display_scale_follows_the_global_setting(
-    timeline_control_bar: TimelineControlBar, qt_event_loop: QtEventLoop
+    timeline_control_bar: TimelineControlBar, vsview_event_loop: QtEventLoop
 ) -> None:
     timeline = timeline_control_bar.timeline
 
@@ -450,7 +450,7 @@ def test_timeline_display_scale_follows_the_global_setting(
 )
 def test_timeline_global_save_keeps_the_open_mode(
     timeline_control_bar: TimelineControlBar,
-    qt_event_loop: QtEventLoop,
+    vsview_event_loop: QtEventLoop,
     open_mode: Literal["frame", "time"],
     global_mode: Literal["frame", "time"],
 ) -> None:
@@ -591,7 +591,7 @@ def test_hover_popup_is_deleted_with_the_timeline_parent(qtbot: QtBot) -> None:
     assert popup_ref() is None
 
 
-def test_timeline_and_popup_handle_partial_deletion_safely(qtbot: QtBot, qt_event_loop: QtEventLoop) -> None:
+def test_timeline_and_popup_handle_partial_deletion_safely(qtbot: QtBot, vsview_event_loop: QtEventLoop) -> None:
     bar = TimelineControlBar()
     qtbot.addWidget(bar)
     bar.set_data(100)
@@ -777,7 +777,7 @@ def test_hover_popup_repaints_with_the_timeline(
     mocker: MockerFixture,
     change: Any,
     popup_visible: bool,
-    qt_event_loop: QtEventLoop,
+    vsview_event_loop: QtEventLoop,
 ) -> None:
     timeline_control_bar.show()
     qtbot.waitExposed(timeline_control_bar)
@@ -984,7 +984,7 @@ def test_playback_container_audio_delay_settings(qtbot: QtBot) -> None:
     assert 0.125 in delay_signals
 
 
-def test_playback_container_set_audio_outputs(qtbot: QtBot, qt_event_loop: QtEventLoop) -> None:
+def test_playback_container_set_audio_outputs(qtbot: QtBot, vsview_event_loop: QtEventLoop) -> None:
     container = PlaybackContainer()
     qtbot.addWidget(container)
 
@@ -1100,7 +1100,7 @@ def test_timeline_control_bar_set_data_synchronization(timeline_control_bar: Tim
 
 
 def test_timeline_control_bar_playback_controls_enabled(
-    timeline_control_bar: TimelineControlBar, qt_event_loop: QtEventLoop
+    timeline_control_bar: TimelineControlBar, vsview_event_loop: QtEventLoop
 ) -> None:
     bar = timeline_control_bar
     pc = bar.playback_container
@@ -1122,7 +1122,7 @@ def test_timeline_control_bar_playback_controls_enabled(
 
 
 def test_timeline_control_bar_disabled_context_manager(
-    timeline_control_bar: TimelineControlBar, qt_event_loop: QtEventLoop
+    timeline_control_bar: TimelineControlBar, vsview_event_loop: QtEventLoop
 ) -> None:
     bar = timeline_control_bar
 

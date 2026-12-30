@@ -110,7 +110,7 @@ def test_full_collection_runs_once_deferred_for_too_long(
     assert generation == 2
 
 
-@pytest.mark.usefixtures("qt_event_loop")
+@pytest.mark.usefixtures("vsview_event_loop")
 def test_collect_garbage_from_worker_collects_on_main_thread(qtbot: QtBot) -> None:
     collecting_threads = list[threading.Thread]()
 

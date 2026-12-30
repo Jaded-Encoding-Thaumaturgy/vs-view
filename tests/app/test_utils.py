@@ -19,7 +19,7 @@ from vsview.vsenv import QtEventLoop
 pytestmark = [pytest.mark.unit, pytest.mark.qt]
 
 
-def test_qobject_set_basic_operations(qt_event_loop: QtEventLoop) -> None:
+def test_qobject_set_basic_operations(vsview_event_loop: QtEventLoop) -> None:
     qset = QObjectSet[QObject]()
     obj1 = QObject()
     obj2 = QObject()
@@ -52,7 +52,7 @@ def test_qobject_set_basic_operations(qt_event_loop: QtEventLoop) -> None:
     assert list(qset) == []
 
 
-def test_qobject_set_removes_on_cpp_destruction_with_live_python_wrapper(qt_event_loop: QtEventLoop) -> None:
+def test_qobject_set_removes_on_cpp_destruction_with_live_python_wrapper(vsview_event_loop: QtEventLoop) -> None:
     qset = QObjectSet[QObject]()
     parent = QObject()
     child = QObject(parent)
@@ -71,7 +71,7 @@ def test_qobject_set_removes_on_cpp_destruction_with_live_python_wrapper(qt_even
     assert list(qset) == []
 
 
-def test_qobject_set_does_not_leak_strong_reference_on_python_gc(qt_event_loop: QtEventLoop) -> None:
+def test_qobject_set_does_not_leak_strong_reference_on_python_gc(vsview_event_loop: QtEventLoop) -> None:
     qset = QObjectSet[QObject]()
     obj: QObject | None = QObject()
     assert obj is not None
@@ -89,7 +89,7 @@ def test_qobject_set_does_not_leak_strong_reference_on_python_gc(qt_event_loop: 
     assert bool(qset) is False
 
 
-def test_qobject_set_safe_mutation_during_iteration_and_concurrent_access(qt_event_loop: QtEventLoop) -> None:
+def test_qobject_set_safe_mutation_during_iteration_and_concurrent_access(vsview_event_loop: QtEventLoop) -> None:
     qset = QObjectSet[QObject]()
     objects = [QObject() for _ in range(20)]
     for obj in objects:
@@ -138,7 +138,7 @@ def test_qobject_set_safe_mutation_during_iteration_and_concurrent_access(qt_eve
     assert len(qset) == 0
 
 
-def test_qobject_counter_refcounting_and_cleanup(qt_event_loop: QtEventLoop) -> None:
+def test_qobject_counter_refcounting_and_cleanup(vsview_event_loop: QtEventLoop) -> None:
     counter = QObjectCounter[QObject]()
     parent = QObject()
     child = QObject(parent)

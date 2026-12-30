@@ -48,7 +48,7 @@ class ConcreteLoaderWorkspace(LoaderWorkspace[str]):
 
 
 @pytest.fixture
-def loader_workspace(qt_event_loop: QtEventLoop, qtbot: QtBot) -> ConcreteLoaderWorkspace:
+def loader_workspace(vsview_event_loop: QtEventLoop, qtbot: QtBot) -> ConcreteLoaderWorkspace:
     ws = ConcreteLoaderWorkspace()
     qtbot.addWidget(ws)
     return ws
@@ -60,8 +60,8 @@ def setup_plugin_manager(init_plugin_manager: PluginManager) -> PluginManager:
 
 
 @pytest.fixture(autouse=True)
-def setup_qt_event_loop(qt_event_loop: QtEventLoop) -> QtEventLoop:
-    return qt_event_loop
+def setup_vsview_event_loop(vsview_event_loop: QtEventLoop) -> QtEventLoop:
+    return vsview_event_loop
 
 
 # Cursor Calculation Tests
@@ -240,7 +240,7 @@ def test_script_loading_name_error(
     assert ws.reload_btn.isEnabled()
 
 
-def test_concrete_loader_workspace_loader_error(qt_event_loop: QtEventLoop, qtbot: QtBot) -> None:
+def test_concrete_loader_workspace_loader_error(vsview_event_loop: QtEventLoop, qtbot: QtBot) -> None:
     class FailingLoaderWorkspace(ConcreteLoaderWorkspace):
         @override
         def loader(self) -> None:

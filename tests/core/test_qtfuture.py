@@ -18,12 +18,12 @@ pytestmark = [pytest.mark.unit, pytest.mark.qt]
 
 
 def test_qtfuture_then_runs_on_main_thread_for_valid_owner(
-    qt_event_loop: QtEventLoop, qapp: QApplication, qtbot: QtBot
+    vsview_event_loop: QtEventLoop, qapp: QApplication, qtbot: QtBot
 ) -> None:
     owner = QObject()
     seen: list[tuple[int, QThread | None]] = []
 
-    fut = qt_event_loop.to_thread(lambda: 21)
+    fut = vsview_event_loop.to_thread(lambda: 21)
     assert isinstance(fut, QtFuture)
 
     chained = fut.then(lambda v: seen.append((v * 2, QThread.currentThread())), on_loop=True, owner=owner)
@@ -33,7 +33,9 @@ def test_qtfuture_then_runs_on_main_thread_for_valid_owner(
     assert seen == [(42, qapp.thread())]
 
 
-def test_qtfuture_then_skips_when_owner_deleted_and_raises_cancelled(qt_event_loop: QtEventLoop, qtbot: QtBot) -> None:
+def test_qtfuture_then_skips_when_owner_deleted_and_raises_cancelled(
+    vsview_event_loop: QtEventLoop, qtbot: QtBot
+) -> None:
     owner = QObject()
     called: list[int] = []
     downstream_called: list[object] = []
@@ -55,7 +57,7 @@ def test_qtfuture_then_skips_when_owner_deleted_and_raises_cancelled(qt_event_lo
     assert isinstance(done_exceptions[0], Cancelled)
 
 
-def test_qtfuture_then_tuple_owner_checks_all_targets(qt_event_loop: QtEventLoop, qtbot: QtBot) -> None:
+def test_qtfuture_then_tuple_owner_checks_all_targets(vsview_event_loop: QtEventLoop, qtbot: QtBot) -> None:
     parent = QObject()
     child = QObject()
     called: list[str] = []
@@ -71,7 +73,9 @@ def test_qtfuture_then_tuple_owner_checks_all_targets(qt_event_loop: QtEventLoop
     assert isinstance(chained.exception(), Cancelled)
 
 
-def test_qtfuture_then_when_predicate_and_downstream_done_callback(qt_event_loop: QtEventLoop, qtbot: QtBot) -> None:
+def test_qtfuture_then_when_predicate_and_downstream_done_callback(
+    vsview_event_loop: QtEventLoop, qtbot: QtBot
+) -> None:
     owner = QObject()
     active = False
     success_calls: list[int] = []
@@ -103,7 +107,7 @@ def test_qtfuture_then_when_predicate_and_downstream_done_callback(qt_event_loop
     ],
 )
 def test_qtfuture_then_ignore_cancelled(
-    qt_event_loop: QtEventLoop,
+    vsview_event_loop: QtEventLoop,
     qtbot: QtBot,
     exc: BaseException,
     ignore_cancelled: bool,
@@ -122,7 +126,7 @@ def test_qtfuture_then_ignore_cancelled(
         assert chained.exception() is exc
 
 
-def test_qtfuture_then_guards_cancel_cb(qt_event_loop: QtEventLoop, qtbot: QtBot) -> None:
+def test_qtfuture_then_guards_cancel_cb(vsview_event_loop: QtEventLoop, qtbot: QtBot) -> None:
     owner = QObject()
     cancelled: list[bool] = []
 
@@ -136,7 +140,7 @@ def test_qtfuture_then_guards_cancel_cb(qt_event_loop: QtEventLoop, qtbot: QtBot
     assert cancelled == []
 
 
-def test_qtfuture_add_loop_callback_guards_owner_and_when(qt_event_loop: QtEventLoop, qtbot: QtBot) -> None:
+def test_qtfuture_add_loop_callback_guards_owner_and_when(vsview_event_loop: QtEventLoop, qtbot: QtBot) -> None:
     owner = QObject()
     seen: list[int] = []
 
@@ -151,7 +155,7 @@ def test_qtfuture_add_loop_callback_guards_owner_and_when(qt_event_loop: QtEvent
     assert done_fut.result() == 123
 
 
-def test_qtfuture_from_future_wraps_unified_future(qt_event_loop: QtEventLoop, qtbot: QtBot) -> None:
+def test_qtfuture_from_future_wraps_unified_future(vsview_event_loop: QtEventLoop, qtbot: QtBot) -> None:
     owner = QObject()
     seen: list[str] = []
 
@@ -166,7 +170,7 @@ def test_qtfuture_from_future_wraps_unified_future(qt_event_loop: QtEventLoop, q
     assert seen == ["ok"]
 
 
-def test_qtfuture_map_and_catch_preserve_type_and_guards(qt_event_loop: QtEventLoop, qtbot: QtBot) -> None:
+def test_qtfuture_map_and_catch_preserve_type_and_guards(vsview_event_loop: QtEventLoop, qtbot: QtBot) -> None:
     owner = QObject()
     seen: list[int] = []
 

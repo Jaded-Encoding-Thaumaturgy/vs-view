@@ -11,10 +11,11 @@ from unittest.mock import MagicMock
 
 import pytest
 import shiboken6
+import vsview_editor
 from jetpytools import CustomValueError
 from PySide6.QtCore import QByteArray, QCoreApplication, QEvent, QMimeData, QObject, QPointF, QProcess, Qt, QUrl
 from PySide6.QtGui import QDragEnterEvent, QDragMoveEvent, QDropEvent
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QApplication, QWidget
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
 from vsview_editor.console import IN_LOGGING, ConsoleStreamRedirector, GlobalConsoleHub
@@ -30,9 +31,14 @@ from vsview_editor.web import (
 )
 from vsview_editor.workspace import EditorShortcut, EditorWorkspace, MonacoEditorDock
 
+from vsview.testing import assert_valid_plugin_module
 from vsview.vsenv import QtEventLoop
 
 pytestmark = [pytest.mark.integration, pytest.mark.qt]
+
+
+def test_editor_module_contract(qapp: QApplication) -> None:
+    assert assert_valid_plugin_module(vsview_editor) == [EditorWorkspace]
 
 
 class TestWorkspaceUri:
@@ -165,7 +171,7 @@ class TestLSPConfigAndServer:
         assert b"file:///workspace_custom" in written_data[-1]
 
     def test_process_finished_closes_clients(
-        self, mocker: MockerFixture, mock_api: MagicMock, qt_event_loop: QtEventLoop
+        self, mocker: MockerFixture, mock_api: MagicMock, vsview_event_loop: QtEventLoop
     ) -> None:
         config = LSPConfig(
             id="test_lsp",
@@ -227,7 +233,7 @@ class TestEditorShortcuts:
 
 
 class TestGlobalConsoleHub:
-    def test_register_and_unregister_bridge(self, mocker: MockerFixture, qt_event_loop: QtEventLoop) -> None:
+    def test_register_and_unregister_bridge(self, mocker: MockerFixture, vsview_event_loop: QtEventLoop) -> None:
         bridge = MonacoBridge()
         spy_dispatch = mocker.spy(bridge, "dispatch")
 
@@ -274,7 +280,7 @@ class TestGlobalConsoleHub:
         assert redirector.isatty() is False
         redirector.flush()  # should not throw
 
-    def test_off_thread_dispatch_ignores_destroyed_bridge(self, qtbot: QtBot, qt_event_loop: QtEventLoop) -> None:
+    def test_off_thread_dispatch_ignores_destroyed_bridge(self, qtbot: QtBot, vsview_event_loop: QtEventLoop) -> None:
         bridge = MonacoBridge()
         GlobalConsoleHub.register(bridge)
 
@@ -287,7 +293,7 @@ class TestGlobalConsoleHub:
         worker.join(timeout=2.0)
 
         shiboken6.delete(bridge)
-        cycle = qt_event_loop.next_cycle()
+        cycle = vsview_event_loop.next_cycle()
         qtbot.waitUntil(cycle.done, timeout=2000)
 
 

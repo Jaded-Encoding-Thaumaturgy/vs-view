@@ -6,7 +6,7 @@ from collections.abc import Callable
 import pytest
 from PySide6.QtCore import QObject
 
-from tests.harness import MockQObject
+from tests.conftest import MockQObject
 from vsview.app.plugins._controller import PluginWorkspaceController
 from vsview.app.plugins.api import PluginAPI
 from vsview.app.plugins.exceptions import BlockerRefusedError
@@ -22,8 +22,8 @@ def lifecycle() -> WorkspaceLifecycle:
 
 
 @pytest.fixture(autouse=True)
-def qt_event_loop(qt_event_loop: QtEventLoop) -> QtEventLoop:
-    return qt_event_loop
+def vsview_event_loop(vsview_event_loop: QtEventLoop) -> QtEventLoop:
+    return vsview_event_loop
 
 
 @pytest.fixture

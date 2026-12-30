@@ -10,21 +10,25 @@ from typing import Any, Self
 import niquests
 import niquests.cookies
 import pytest
+import vsview_comp
 from PySide6.QtCore import QPoint, QPointF, Qt
-from PySide6.QtWidgets import QLabel, QLineEdit, QWidget
+from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QWidget
 from pytestqt.qtbot import QtBot
 from vsview_comp.models import ComparisonImage, ComparisonSource, SlowPicsSources, TMDBTitle, TMDBTitleData
 from vsview_comp.plugin import CompPlugin
 from vsview_comp.ui import ProbabilityCurveWidget, TMDBListPopup
 from vsview_comp.utils import UploadError
 
-from tests.harness import HarnessPluginController
-from vsview.vsenv.loop import QtEventLoop
+from vsview.testing import PluginTestHarness, assert_valid_plugin_module
 
 type Route = Callable[[str, str], FakeResponse]
 
 
 pytestmark = [pytest.mark.unit, pytest.mark.qt]
+
+
+def test_comp_module_contract(qapp: QApplication) -> None:
+    assert assert_valid_plugin_module(vsview_comp) == [CompPlugin]
 
 
 class FakeAsyncSession:
@@ -79,8 +83,8 @@ class FakeResponse:
 
 
 @pytest.fixture
-def comp_plugin(qt_event_loop: QtEventLoop, plugin_controller: HarnessPluginController) -> CompPlugin:
-    return plugin_controller.create_plugin(CompPlugin)
+def comp_plugin(vsview_harness: PluginTestHarness) -> CompPlugin:
+    return vsview_harness.create_plugin(CompPlugin)
 
 
 def slowpics_route(image_status: int) -> Route:

@@ -3,16 +3,14 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
 
 import pytest
 from PySide6.QtCore import QItemSelectionModel, QPoint, Qt, QTimer
 from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QStyleOptionViewItem
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
-from vsengine.policy import ManagedEnvironment
 
-from vsview.api import ScriptRange, ScriptScene
+from vsview.api import Frame, ScriptRange, ScriptScene
 from vsview.app.outputs.video import VideoOutput
 from vsview.app.tools.scening.api import Serializer
 from vsview.app.tools.scening.models import RangeFrame, RangeTime
@@ -22,40 +20,28 @@ from vsview.app.tools.scening.serializer import PythonListFramesSerializer, Pyth
 from vsview.app.tools.scening.ui import ROLE_CHECK_STATE, Col, RangeCol
 from vsview.app.views.components import FrameEdit
 from vsview.app.views.notifications import Notification
-
-if TYPE_CHECKING:
-    from tests.harness import HarnessPluginController
+from vsview.testing import PluginTestHarness, TimelineNotch
 
 pytestmark = [pytest.mark.unit, pytest.mark.qt, pytest.mark.vpy("no-core")]
 
 
-@pytest.fixture(autouse=True)
-def _use_qt_event_loop(qt_event_loop: Any) -> Any:
-    return qt_event_loop
-
-
 @pytest.fixture
 def plugin_controller(
-    plugin_controller: HarnessPluginController,
-    vpy_env_factory: Callable[[], ManagedEnvironment],
+    vsview_harness: PluginTestHarness,
     create_test_video_output: Callable[[int], VideoOutput],
-) -> HarnessPluginController:
-    with (env := vpy_env_factory()).use():
+) -> PluginTestHarness:
+    with vsview_harness.vs_context():
         voutput = create_test_video_output(100)
-    plugin_controller.env = env
-    plugin_controller.set_current_voutput(voutput)
-    return plugin_controller
+    vsview_harness.set_voutput(voutput)
+    return vsview_harness
 
 
-def _scene_notches(
-    plugin_controller: HarnessPluginController, plugin: SceningPlugin, notch_id: str
-) -> list[tuple[Any, ...]]:
+def _scene_notches(plugin_controller: PluginTestHarness, plugin: SceningPlugin, notch_id: str) -> list[TimelineNotch]:
     """Return the plugin's stored notches for a scene sub-group (keys are plugin-namespaced)."""
-    key = plugin_controller.plugin_keys.key(plugin, notch_id)
-    return plugin_controller.timeline_proxy.testing._notches.get(key, [])
+    return plugin_controller.timeline_proxy.notches(plugin, notch_id)
 
 
-def test_scening_instantiation_and_new_scene(plugin_controller: HarnessPluginController) -> None:
+def test_scening_instantiation_and_new_scene(plugin_controller: PluginTestHarness) -> None:
     plugin = plugin_controller.create_plugin(SceningPlugin)
     plugin_controller.on_workspace_loaded()
 
@@ -76,16 +62,16 @@ def test_scening_instantiation_and_new_scene(plugin_controller: HarnessPluginCon
     assert plugin.settings.local_.scenes[0].name == "New Scene 01"
 
 
-def test_scening_mark_in_out_and_range_creation(plugin_controller: HarnessPluginController) -> None:
+def test_scening_mark_in_out_and_range_creation(plugin_controller: PluginTestHarness) -> None:
     plugin = plugin_controller.create_plugin(SceningPlugin)
     plugin_controller.on_workspace_loaded()
     plugin.on_new_scene()
 
-    plugin_controller.set_current_frame(10)
+    plugin_controller.set_frame(10)
     plugin.range_start_action.setChecked(True)
     assert plugin.add_range_action.isEnabled() is False
 
-    plugin_controller.set_current_frame(30)
+    plugin_controller.set_frame(30)
     plugin.range_end_action.setChecked(True)
     assert plugin.add_range_action.isEnabled() is True
 
@@ -101,19 +87,19 @@ def test_scening_mark_in_out_and_range_creation(plugin_controller: HarnessPlugin
     # Verify timeline notch was added
     notches = _scene_notches(plugin_controller, plugin, scene.notch_id)
     assert len(notches) == 1
-    assert notches[0][0] == [(10, 30)]
-    assert notches[0][1] == scene.color
+    assert (notches[0].data, notches[0].end_data) == (Frame(10), Frame(30))
+    assert notches[0].color == scene.color
 
 
-def test_scening_inverted_and_single_frame_ranges(plugin_controller: HarnessPluginController) -> None:
+def test_scening_inverted_and_single_frame_ranges(plugin_controller: PluginTestHarness) -> None:
     plugin = plugin_controller.create_plugin(SceningPlugin)
     plugin_controller.on_workspace_loaded()
     plugin.on_new_scene()
 
     # Inverted selection (start 80, end 40) automatically sorted
-    plugin_controller.set_current_frame(80)
+    plugin_controller.set_frame(80)
     plugin.range_start_action.setChecked(True)
-    plugin_controller.set_current_frame(40)
+    plugin_controller.set_frame(40)
     plugin.range_end_action.setChecked(True)
     plugin.on_add_range_triggered()
 
@@ -121,7 +107,7 @@ def test_scening_inverted_and_single_frame_ranges(plugin_controller: HarnessPlug
     assert range_item.as_frames(plugin_controller.current_voutput) == (40, 80)
 
     # Single frame bookmark at frame 55
-    plugin_controller.set_current_frame(55)
+    plugin_controller.set_frame(55)
     plugin.on_add_frame_triggered()
 
     assert plugin.ranges_model.rowCount() == 2
@@ -129,7 +115,7 @@ def test_scening_inverted_and_single_frame_ranges(plugin_controller: HarnessPlug
     assert single_item.as_frames(plugin_controller.current_voutput) == (55, 55)
 
 
-def test_scening_exclusive_bounds_and_shortcut_toggles(plugin_controller: HarnessPluginController) -> None:
+def test_scening_exclusive_bounds_and_shortcut_toggles(plugin_controller: PluginTestHarness) -> None:
     plugin = plugin_controller.create_plugin(SceningPlugin)
     plugin_controller.on_workspace_loaded()
     plugin.on_new_scene()
@@ -159,16 +145,16 @@ def test_scening_exclusive_bounds_and_shortcut_toggles(plugin_controller: Harnes
     [pytest.param(False, (10, 20), id="inclusive"), pytest.param(True, (10, 20), id="exclusive")],
 )
 def test_scening_mark_out_stores_the_marked_frame_as_the_last_frame(
-    plugin_controller: HarnessPluginController, exclusive: bool, expected: tuple[int, int]
+    plugin_controller: PluginTestHarness, exclusive: bool, expected: tuple[int, int]
 ) -> None:
     plugin = plugin_controller.create_plugin(SceningPlugin)
     plugin_controller.on_workspace_loaded()
     plugin.settings.global_.exclusive = exclusive
     plugin.on_new_scene()
 
-    plugin_controller.set_current_frame(10)
+    plugin_controller.set_frame(10)
     plugin.range_start_action.setChecked(True)
-    plugin_controller.set_current_frame(20)
+    plugin_controller.set_frame(20)
     plugin.range_end_action.setChecked(True)
     plugin.on_add_range_triggered()
 
@@ -195,7 +181,7 @@ def copy_from_range_menu(plugin: SceningPlugin, text: str) -> str:
 
 
 def _single_range_plugin(
-    plugin_controller: HarnessPluginController, exclusive: bool, r: RangeFrame | RangeTime
+    plugin_controller: PluginTestHarness, exclusive: bool, r: RangeFrame | RangeTime
 ) -> SceningPlugin:
     plugin = plugin_controller.create_plugin(SceningPlugin)
     plugin_controller.on_workspace_loaded()
@@ -210,7 +196,7 @@ def _single_range_plugin(
     [pytest.param(False, 20, id="inclusive"), pytest.param(True, 21, id="exclusive")],
 )
 def test_scening_range_table_shows_the_end_frame_in_the_chosen_convention(
-    plugin_controller: HarnessPluginController, exclusive: bool, end_frame: int
+    plugin_controller: PluginTestHarness, exclusive: bool, end_frame: int
 ) -> None:
     plugin = _single_range_plugin(plugin_controller, exclusive, RangeFrame(start=10, end=20))
     model = plugin.ranges_model
@@ -227,7 +213,7 @@ def test_scening_range_table_shows_the_end_frame_in_the_chosen_convention(
     [pytest.param(False, 30, 30, id="inclusive"), pytest.param(True, 30, 29, id="exclusive")],
 )
 def test_scening_range_table_stores_a_typed_end_frame_as_the_last_frame(
-    plugin_controller: HarnessPluginController, exclusive: bool, typed: int, stored: int
+    plugin_controller: PluginTestHarness, exclusive: bool, typed: int, stored: int
 ) -> None:
     plugin = _single_range_plugin(plugin_controller, exclusive, RangeFrame(start=10, end=20))
 
@@ -246,7 +232,7 @@ def test_scening_range_table_stores_a_typed_end_frame_as_the_last_frame(
     ],
 )
 def test_scening_end_frame_editor_does_not_change_an_untouched_end(
-    plugin_controller: HarnessPluginController, exclusive: bool, end: int, maximum: int
+    plugin_controller: PluginTestHarness, exclusive: bool, end: int, maximum: int
 ) -> None:
     plugin = _single_range_plugin(plugin_controller, exclusive, RangeFrame(start=50, end=end))
     index = plugin.ranges_model.index(0, RangeCol.END_FRAME)
@@ -263,7 +249,7 @@ def test_scening_end_frame_editor_does_not_change_an_untouched_end(
     assert modified == []
 
 
-def test_scening_end_frame_editor_writes_a_changed_end(plugin_controller: HarnessPluginController) -> None:
+def test_scening_end_frame_editor_writes_a_changed_end(plugin_controller: PluginTestHarness) -> None:
     plugin = _single_range_plugin(plugin_controller, True, RangeFrame(start=50, end=60))
     index = plugin.ranges_model.index(0, RangeCol.END_FRAME)
     editor = plugin.ranges_delegate.createEditor(plugin.ranges_view.viewport(), QStyleOptionViewItem(), index)
@@ -277,7 +263,7 @@ def test_scening_end_frame_editor_writes_a_changed_end(plugin_controller: Harnes
 
 
 def test_scening_range_table_refreshes_when_the_settings_change(
-    qtbot: QtBot, plugin_controller: HarnessPluginController
+    qtbot: QtBot, plugin_controller: PluginTestHarness
 ) -> None:
     plugin = _single_range_plugin(plugin_controller, False, RangeFrame(start=10, end=20))
 
@@ -297,7 +283,7 @@ def test_scening_range_table_refreshes_when_the_settings_change(
     ],
 )
 def test_scening_copy_uses_the_chosen_end_convention(
-    plugin_controller: HarnessPluginController, exclusive: bool, frames: str, end_frames: str
+    plugin_controller: PluginTestHarness, exclusive: bool, frames: str, end_frames: str
 ) -> None:
     plugin = _single_range_plugin(plugin_controller, exclusive, RangeFrame(start=0, end=24))
     plugin.ranges_model.add_range(RangeFrame(start=48), plugin.scenes_model.scenes[0])
@@ -313,14 +299,14 @@ def test_scening_copy_uses_the_chosen_end_convention(
     assert copied_timestamps == '[("00:00:00.000", "00:00:01.000"), ("00:00:02.000", "00:00:02.000")]'
 
 
-def test_scening_timeline_synchronization_and_filtering(plugin_controller: HarnessPluginController) -> None:
+def test_scening_timeline_synchronization_and_filtering(plugin_controller: PluginTestHarness) -> None:
     plugin = plugin_controller.create_plugin(SceningPlugin)
     plugin_controller.on_workspace_loaded()
     plugin.on_new_scene()
 
-    plugin_controller.set_current_frame(15)
+    plugin_controller.set_frame(15)
     plugin.range_start_action.setChecked(True)
-    plugin_controller.set_current_frame(35)
+    plugin_controller.set_frame(35)
     plugin.range_end_action.setChecked(True)
     plugin.on_add_range_triggered()
 
@@ -352,16 +338,16 @@ def test_scening_timeline_synchronization_and_filtering(plugin_controller: Harne
     assert len(_scene_notches(plugin_controller, plugin, scene.notch_id)) == 0
 
 
-def test_scening_multi_row_deletion_and_model_sync(plugin_controller: HarnessPluginController) -> None:
+def test_scening_multi_row_deletion_and_model_sync(plugin_controller: PluginTestHarness) -> None:
     plugin = plugin_controller.create_plugin(SceningPlugin)
     plugin_controller.on_workspace_loaded()
     plugin.on_new_scene()
 
     # Add 3 ranges
     for start, end in [(10, 20), (30, 40), (50, 60)]:
-        plugin_controller.set_current_frame(start)
+        plugin_controller.set_frame(start)
         plugin.range_start_action.setChecked(True)
-        plugin_controller.set_current_frame(end)
+        plugin_controller.set_frame(end)
         plugin.range_end_action.setChecked(True)
         plugin.on_add_range_triggered()
 
@@ -393,10 +379,10 @@ def test_scening_multi_row_deletion_and_model_sync(plugin_controller: HarnessPlu
     scene = plugin.scenes_model.scenes[0]
     notches = _scene_notches(plugin_controller, plugin, scene.notch_id)
     assert len(notches) == 1
-    assert notches[0][0] == [(25, 40)]
+    assert (notches[0].data, notches[0].end_data) == (Frame(25), Frame(40))
 
 
-def test_scening_deleting_ranges_of_several_scenes_saves_once(plugin_controller: HarnessPluginController) -> None:
+def test_scening_deleting_ranges_of_several_scenes_saves_once(plugin_controller: PluginTestHarness) -> None:
     plugin = plugin_controller.create_plugin(SceningPlugin)
     plugin_controller.on_workspace_loaded()
     plugin.on_new_scene()
@@ -420,7 +406,7 @@ def test_scening_deleting_ranges_of_several_scenes_saves_once(plugin_controller:
     assert [r.to_tuple() for r, _ in plugin.ranges_model.ranges] == [(50, 60)]
 
 
-def test_scening_toolbar_style_cycle(plugin_controller: HarnessPluginController) -> None:
+def test_scening_toolbar_style_cycle(plugin_controller: PluginTestHarness) -> None:
     plugin = plugin_controller.create_plugin(SceningPlugin)
     plugin_controller.on_workspace_loaded()
 
@@ -433,7 +419,7 @@ def test_scening_toolbar_style_cycle(plugin_controller: HarnessPluginController)
 
 # Import & export
 def test_parse_imported_files_sorts_files_into_scenes_failures_and_empty_files(
-    plugin_controller: HarnessPluginController, tmp_path: Path
+    plugin_controller: PluginTestHarness, tmp_path: Path
 ) -> None:
     plugin = plugin_controller.create_plugin(SceningPlugin)
     good, empty, missing = tmp_path / "good.qp", tmp_path / "empty.qp", tmp_path / "missing.qp"
@@ -451,7 +437,7 @@ def test_parse_imported_files_sorts_files_into_scenes_failures_and_empty_files(
 
 @pytest.mark.parametrize(("end_offset", "expected"), [(0, (10, 21)), (1, (10, 20))], ids=["inclusive", "exclusive"])
 def test_parse_imported_frame_lists_convert_exclusive_ends(
-    plugin_controller: HarnessPluginController, tmp_path: Path, end_offset: int, expected: tuple[int, int]
+    plugin_controller: PluginTestHarness, tmp_path: Path, end_offset: int, expected: tuple[int, int]
 ) -> None:
     plugin = plugin_controller.create_plugin(SceningPlugin)
     frames = tmp_path / "frames.txt"
@@ -465,7 +451,7 @@ def test_parse_imported_frame_lists_convert_exclusive_ends(
 
 
 def test_import_scene_adds_the_parsed_scenes(
-    plugin_controller: HarnessPluginController, qtbot: QtBot, mocker: MockerFixture, tmp_path: Path
+    plugin_controller: PluginTestHarness, qtbot: QtBot, mocker: MockerFixture, tmp_path: Path
 ) -> None:
     plugin = plugin_controller.create_plugin(SceningPlugin)
     plugin_controller.on_workspace_loaded()
@@ -492,7 +478,7 @@ def test_import_scene_adds_the_parsed_scenes(
     ids=["frames_inclusive", "frames_exclusive", "timestamps_ignore_the_offset"],
 )
 def test_serialize_exported_scene_writes_the_selected_scene(
-    plugin_controller: HarnessPluginController,
+    plugin_controller: PluginTestHarness,
     qtbot: QtBot,
     tmp_path: Path,
     serializer: Serializer,
@@ -512,7 +498,7 @@ def test_serialize_exported_scene_writes_the_selected_scene(
 _OP = ScriptScene("OP", (ScriptRange(0, 10, "intro"),))
 
 
-def _script_scening_plugin(plugin_controller: HarnessPluginController, *scenes: ScriptScene) -> SceningPlugin:
+def _script_scening_plugin(plugin_controller: PluginTestHarness, *scenes: ScriptScene) -> SceningPlugin:
     plugin = plugin_controller.create_plugin(SceningPlugin)
     plugin_controller.script_scenes = scenes
     plugin_controller.on_workspace_loaded()
@@ -547,7 +533,7 @@ def _open_scenes_menu(plugin: SceningPlugin, pick: str | None = None) -> dict[st
     return states
 
 
-def test_scening_script_scenes_come_first_and_are_never_saved(plugin_controller: HarnessPluginController) -> None:
+def test_scening_script_scenes_come_first_and_are_never_saved(plugin_controller: PluginTestHarness) -> None:
     plugin = _script_scening_plugin(plugin_controller, _OP)
 
     plugin.on_new_scene()
@@ -586,7 +572,7 @@ def test_scening_script_scenes_come_first_and_are_never_saved(plugin_controller:
     ],
 )
 def test_scening_script_scenes_refuse_edits(
-    plugin_controller: HarnessPluginController, edit: Callable[[SceningPlugin], object]
+    plugin_controller: PluginTestHarness, edit: Callable[[SceningPlugin], object]
 ) -> None:
     plugin = _script_scening_plugin(plugin_controller, _OP)
     plugin.scenes_view.selectRow(0)
@@ -596,7 +582,7 @@ def test_scening_script_scenes_refuse_edits(
     assert _scene_contents(plugin) == [("OP", [(0, 10, "intro")])]
 
 
-def test_scening_range_actions_follow_the_target_scene(plugin_controller: HarnessPluginController) -> None:
+def test_scening_range_actions_follow_the_target_scene(plugin_controller: PluginTestHarness) -> None:
     plugin = _script_scening_plugin(plugin_controller, _OP)
     plugin.on_new_scene()
     plugin.range_start_action.setChecked(True)
@@ -612,7 +598,7 @@ def test_scening_range_actions_follow_the_target_scene(plugin_controller: Harnes
 
 
 def test_scening_reload_replaces_script_scenes_and_keeps_user_toggles(
-    plugin_controller: HarnessPluginController,
+    plugin_controller: PluginTestHarness,
 ) -> None:
     plugin = _script_scening_plugin(
         plugin_controller, _OP, ScriptScene("ED", (ScriptRange(90, 90),), outputs=frozenset({0}))
@@ -637,7 +623,7 @@ def test_scening_reload_replaces_script_scenes_and_keeps_user_toggles(
 
 
 def test_scening_reload_drops_removed_script_scenes_and_their_notches(
-    plugin_controller: HarnessPluginController,
+    plugin_controller: PluginTestHarness,
 ) -> None:
     plugin = _script_scening_plugin(plugin_controller, _OP)
     plugin.scenes_view.selectRow(0)
@@ -653,7 +639,7 @@ def test_scening_reload_drops_removed_script_scenes_and_their_notches(
 
 
 def test_scening_lock_click_duplicates_a_script_scene_into_a_saved_editable_copy(
-    plugin_controller: HarnessPluginController, qtbot: QtBot
+    plugin_controller: PluginTestHarness, qtbot: QtBot
 ) -> None:
     plugin = _script_scening_plugin(plugin_controller, _OP)
     plugin.resize(600, 400)
@@ -671,7 +657,7 @@ def test_scening_lock_click_duplicates_a_script_scene_into_a_saved_editable_copy
     assert _selected_scene_names(plugin) == ["OP (copy)"]
 
 
-def test_scening_scene_menu_duplicates_and_only_deletes_user_scenes(plugin_controller: HarnessPluginController) -> None:
+def test_scening_scene_menu_duplicates_and_only_deletes_user_scenes(plugin_controller: PluginTestHarness) -> None:
     plugin = _script_scening_plugin(plugin_controller, _OP)
     plugin.scenes_view.selectRow(0)
 

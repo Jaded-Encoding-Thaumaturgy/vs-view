@@ -1,104 +1,56 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Generator
+from collections.abc import Generator
 
 import numpy as np
 import pytest
 import vapoursynth as vs
+import vsview_histogram
 from PySide6.QtCore import QEvent, QPoint, QPointF
 from PySide6.QtGui import QImage
+from PySide6.QtWidgets import QApplication
 from pytestqt.qtbot import QtBot
-from vsengine.policy import ManagedEnvironment
 from vsview_histogram.plugin import HistogramPlugin
 from vsview_histogram.settings import CieMode, RenderMode
 from vsview_histogram.utils import CustomQImage
 
-from tests.harness import HarnessPluginController
-from vsview.app.outputs.video import VideoOutput
-from vsview.app.packing import Packer
-from vsview.vsenv.loop import QtEventLoop
+from vsview.testing import PluginTestHarness, assert_valid_plugin_module, make_video_output
 
 pytestmark = [pytest.mark.unit, pytest.mark.qt, pytest.mark.vpy("no-core")]
 
 
-@pytest.fixture(autouse=True)
-def qt_event_loop(qt_event_loop: QtEventLoop) -> QtEventLoop:
-    return qt_event_loop
-
-
-def make_video_output(
-    fmt: vs.PresetVideoFormat = vs.RGB24,
-    *,
-    matrix: int | None = None,
-    primaries: int = vs.PRIMARIES_BT709,
-    transfer: int = vs.TRANSFER_BT709,
-    width: int = 64,
-    height: int = 64,
-    num_frames: int = 10,
-) -> VideoOutput:
-    """Helper to construct a fully prepared VideoOutput with specific format and frame properties."""
-    if matrix is None:
-        matrix = vs.MATRIX_RGB if fmt in (vs.RGB24, vs.RGB27, vs.RGB30, vs.RGB48, vs.RGBS, vs.RGBH) else vs.MATRIX_BT709
-
-    clip = vs.core.std.BlankClip(
-        length=num_frames,
-        width=width,
-        height=height,
-        format=fmt,
-        fpsnum=24,
-        fpsden=1,
-    )
-    clip = vs.core.std.SetFrameProps(clip, _Matrix=matrix, _Primaries=primaries, _Transfer=transfer)
-    packer = Packer()
-    voutput = VideoOutput(vs.VideoOutputTuple(clip, None, 0), 0, packer)
-    if primaries == vs.PRIMARIES_UNSPECIFIED or transfer == vs.TRANSFER_UNSPECIFIED:
-        dummy = vs.core.std.BlankClip(format=vs.RGB24, length=num_frames, width=width, height=height)
-        dummy = vs.core.std.SetFrameProps(
-            dummy, _Matrix=vs.MATRIX_RGB, _Primaries=vs.PRIMARIES_BT709, _Transfer=vs.TRANSFER_BT709
-        )
-        voutput.prepared_clip = packer.pack_clip(dummy, None)
-    else:
-        voutput.prepared_clip = packer.pack_clip(clip, None)
-    return voutput
+def test_histogram_module_contract(qapp: QApplication) -> None:
+    assert assert_valid_plugin_module(vsview_histogram) == [HistogramPlugin]
 
 
 @pytest.fixture
-def populated_controller(
-    plugin_controller: HarnessPluginController, vpy_env_factory: Callable[[], ManagedEnvironment]
-) -> Generator[HarnessPluginController]:
-    """Fixture providing a HarnessPluginController loaded with a valid RGB24 test VideoOutput."""
-    plugin_controller.env = vpy_env_factory()
-
-    with plugin_controller.env.use():
-        voutput = make_video_output(vs.RGB24)
-        plugin_controller.set_current_voutput(voutput)
-        yield plugin_controller
+def populated_harness(vsview_harness: PluginTestHarness) -> Generator[PluginTestHarness]:
+    """Fixture providing a PluginTestHarness loaded with a valid RGB24 test output."""
+    with vsview_harness.vs_context():
+        vsview_harness.set_voutput(make_video_output(format=vs.RGB24))
+        yield vsview_harness
 
 
 # Levels Tab
-def test_levels_float_to_int16_transition(populated_controller: HarnessPluginController, qtbot: QtBot) -> None:
-    populated_controller.set_current_voutput(make_video_output(vs.RGBS))
+def test_levels_float_to_int16_transition(populated_harness: PluginTestHarness, qtbot: QtBot) -> None:
+    populated_harness.set_voutput(make_video_output(format=vs.RGBS))
 
-    plugin = populated_controller.create_plugin(HistogramPlugin)
-    qtbot.addWidget(plugin)
-    plugin.show()
+    plugin = populated_harness.create_plugin(HistogramPlugin, show=True)
 
     plugin.tab_widget.setCurrentIndex(0)
     qtbot.waitUntil(plugin.update_histogram(0).done, timeout=5000)
 
-    populated_controller.set_current_voutput(make_video_output(vs.RGB48))
+    populated_harness.set_voutput(make_video_output(format=vs.RGB48))
     qtbot.waitUntil(plugin.update_histogram(0).done, timeout=5000)
 
     chart = plugin.levels_container.charts[0]
     assert chart.axis_x.max() == pytest.approx(65535.0)
 
 
-def test_levels_crosshair(populated_controller: HarnessPluginController, qtbot: QtBot) -> None:
-    populated_controller.set_current_voutput(make_video_output(vs.YUV420P8))
+def test_levels_crosshair(populated_harness: PluginTestHarness, qtbot: QtBot) -> None:
+    populated_harness.set_voutput(make_video_output(format=vs.YUV420P8))
 
-    plugin = populated_controller.create_plugin(HistogramPlugin)
-    qtbot.addWidget(plugin)
-    plugin.show()
+    plugin = populated_harness.create_plugin(HistogramPlugin, show=True)
 
     plugin.tab_widget.setCurrentIndex(0)
     qtbot.waitUntil(plugin.update_histogram(0).done, timeout=5000)
@@ -135,11 +87,9 @@ def test_levels_crosshair(populated_controller: HarnessPluginController, qtbot: 
 
 
 # CIE Chromaticity Tab & Error State Handling
-def test_cie_tab_valid_rgb(populated_controller: HarnessPluginController, qtbot: QtBot) -> None:
-    # Arrange: Populated controller contains valid RGB24 with BT.709 primaries and transfer
-    plugin = populated_controller.create_plugin(HistogramPlugin)
-    qtbot.addWidget(plugin)
-    plugin.show()
+def test_cie_tab_valid_rgb(populated_harness: PluginTestHarness, qtbot: QtBot) -> None:
+    # Arrange: Populated harness contains valid RGB24 with BT.709 primaries and transfer
+    plugin = populated_harness.create_plugin(HistogramPlugin, show=True)
 
     # Act
     plugin.tab_widget.setCurrentIndex(4)
@@ -182,14 +132,12 @@ def test_cie_tab_valid_rgb(populated_controller: HarnessPluginController, qtbot:
     assert plugin.settings.global_.cie.show_dcip3 is False
 
 
-def test_cie_tab_rejects_non_rgb(populated_controller: HarnessPluginController, qtbot: QtBot) -> None:
+def test_cie_tab_rejects_non_rgb(populated_harness: PluginTestHarness, qtbot: QtBot) -> None:
     # Arrange: YUV clip provided
-    voutput = make_video_output(vs.YUV420P8)
-    populated_controller.set_current_voutput(voutput)
+    voutput = make_video_output(format=vs.YUV420P8)
+    populated_harness.set_voutput(voutput)
 
-    plugin = populated_controller.create_plugin(HistogramPlugin)
-    qtbot.addWidget(plugin)
-    plugin.show()
+    plugin = populated_harness.create_plugin(HistogramPlugin, show=True)
 
     # Act
     plugin.tab_widget.setCurrentIndex(4)
@@ -208,15 +156,13 @@ def test_cie_tab_rejects_non_rgb(populated_controller: HarnessPluginController, 
     ],
 )
 def test_cie_tab_rejects_unspecified_primaries_or_transfer(
-    populated_controller: HarnessPluginController, qtbot: QtBot, primaries: int, transfer: int
+    populated_harness: PluginTestHarness, qtbot: QtBot, primaries: int, transfer: int
 ) -> None:
     # Arrange: RGB clip with invalid / unspecified color properties
-    voutput = make_video_output(vs.RGB24, matrix=vs.MATRIX_RGB, primaries=primaries, transfer=transfer)
-    populated_controller.set_current_voutput(voutput)
+    voutput = make_video_output(format=vs.RGB24, matrix=vs.MATRIX_RGB, primaries=primaries, transfer=transfer)
+    populated_harness.set_voutput(voutput)
 
-    plugin = populated_controller.create_plugin(HistogramPlugin)
-    qtbot.addWidget(plugin)
-    plugin.show()
+    plugin = populated_harness.create_plugin(HistogramPlugin, show=True)
 
     # Act
     plugin.tab_widget.setCurrentIndex(4)

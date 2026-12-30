@@ -28,7 +28,7 @@ def ensure_no_policy() -> Generator[None]:
 def test_new_remote_workspace_without_a_keyring_backend(
     qapp: QApplication,
     qtbot: QtBot,
-    qt_event_loop: QtEventLoop,
+    vsview_event_loop: QtEventLoop,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     window = MainWindow()

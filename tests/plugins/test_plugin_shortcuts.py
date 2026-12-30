@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from collections.abc import Generator
 from typing import override
 
 import pytest
@@ -10,22 +9,11 @@ from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import QWidget
 from pytestqt.qtbot import QtBot
 
-from tests.harness import HarnessPluginController
 from vsview.api import ActionDefinition, NodeProcessor, PluginAPI, ShortcutEnum, WidgetPluginBase, action, shortcut
 from vsview.app.settings.shortcuts import ShortcutManager
-from vsview.vsenv.loop import QtEventLoop
+from vsview.testing import PluginTestHarness
 
 pytestmark = [pytest.mark.unit, pytest.mark.qt]
-
-
-@pytest.fixture(autouse=True)
-def isolate_shortcut_definitions() -> Generator[None]:
-    orig = ShortcutManager.definitions.copy()
-    try:
-        yield
-    finally:
-        ShortcutManager.definitions.clear()
-        ShortcutManager.definitions.update(orig)
 
 
 def test_shortcut_enum_namespaces_members_as_action_definitions() -> None:
@@ -57,9 +45,7 @@ def test_widget_plugin_accepts_shortcut_enum_class_directly() -> None:
     assert EnumPlugin.shortcuts == (DemoShortcut.RUN,)
 
 
-def test_action_and_shortcut_decorators_auto_register_and_wire(
-    qtbot: QtBot, qt_event_loop: QtEventLoop, plugin_controller: HarnessPluginController
-) -> None:
+def test_action_and_shortcut_decorators_auto_register_and_wire(qtbot: QtBot, vsview_harness: PluginTestHarness) -> None:
     calls = list[tuple[str, bool | None]]()
 
     class DecoratedPlugin(WidgetPluginBase):
@@ -78,7 +64,7 @@ def test_action_and_shortcut_decorators_auto_register_and_wire(
 
     parent = QWidget()
     qtbot.addWidget(parent)
-    plugin = DecoratedPlugin(parent, plugin_controller.api)
+    plugin = DecoratedPlugin(parent, vsview_harness.api)
     qtbot.addWidget(plugin)
 
     assert [str(d) for d in DecoratedPlugin.shortcuts] == ["dec_plugin.reload", "dec_plugin.clear"]
@@ -119,9 +105,7 @@ def test_manual_shortcuts_and_decorators_merge() -> None:
     assert [str(d) for d in MixedPlugin.shortcuts] == ["mixed_plugin.export", "mixed_plugin.reload"]
 
 
-def test_decorator_inheritance_override_and_re_namespacing(
-    qtbot: QtBot, qt_event_loop: QtEventLoop, plugin_controller: HarnessPluginController
-) -> None:
+def test_decorator_inheritance_override_and_re_namespacing(qtbot: QtBot, vsview_harness: PluginTestHarness) -> None:
     calls = list[str]()
 
     class BasePlugin(WidgetPluginBase):
@@ -157,7 +141,7 @@ def test_decorator_inheritance_override_and_re_namespacing(
 
     parent = QWidget()
     qtbot.addWidget(parent)
-    plugin = SubPlugin(parent, plugin_controller.api)
+    plugin = SubPlugin(parent, vsview_harness.api)
     qtbot.addWidget(plugin)
 
     plugin.registered_actions["reload"].trigger()
@@ -228,9 +212,7 @@ def test_metaclass_validates_identifier_prefix_and_duplicates() -> None:
                 return None
 
 
-def test_plugin_api_binds_decorated_plugin(
-    qtbot: QtBot, qt_event_loop: QtEventLoop, plugin_controller: HarnessPluginController
-) -> None:
+def test_plugin_api_binds_decorated_plugin(qtbot: QtBot, vsview_harness: PluginTestHarness) -> None:
     class ApiCheckPlugin(WidgetPluginBase):
         identifier = "api_check"
         display_name = "API Check"
@@ -245,7 +227,7 @@ def test_plugin_api_binds_decorated_plugin(
     ShortcutManager.register_definitions(ApiCheckPlugin.shortcuts)
     parent = QWidget()
     qtbot.addWidget(parent)
-    plugin = ApiCheckPlugin(parent, plugin_controller.api)
+    plugin = ApiCheckPlugin(parent, vsview_harness.api)
     qtbot.addWidget(plugin)
 
     assert plugin.api.get_shortcut_key_sequence("api_check.go") == QKeySequence("G")

@@ -152,7 +152,7 @@ def test_on_workspace_destroy_inside_preview(vsview_context: Callable[..., Conte
     assert is_called() is True
 
 
-def test_vsengine_workspace_state_available_during_destroy(qtbot: QtBot, qt_event_loop: QtEventLoop) -> None:
+def test_vsengine_workspace_state_available_during_destroy(qtbot: QtBot, vsview_event_loop: QtEventLoop) -> None:
     class DummyWorkspace(VSEngineWorkspace[str]):
         title = "Dummy"
         icon = IconName.CODE
@@ -178,7 +178,7 @@ def test_vsengine_workspace_state_available_during_destroy(qtbot: QtBot, qt_even
 
 def test_quick_script_workspace_delete_later_cleans_caches(
     qtbot: QtBot,
-    qt_event_loop: QtEventLoop,
+    vsview_event_loop: QtEventLoop,
 ) -> None:
     workspace = QuickScriptWorkspace()
     qtbot.addWidget(workspace)
@@ -199,7 +199,7 @@ def test_quick_script_workspace_delete_later_cleans_caches(
 @pytest.mark.vpy("no-core")
 def test_quick_script_workspace_loader_registers_source_length(
     qtbot: QtBot,
-    qt_event_loop: QtEventLoop,
+    vsview_event_loop: QtEventLoop,
 ) -> None:
     workspace = QuickScriptWorkspace()
     qtbot.addWidget(workspace)

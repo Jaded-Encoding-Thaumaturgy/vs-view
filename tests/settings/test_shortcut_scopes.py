@@ -59,8 +59,8 @@ def tree(make_widget: Callable[[QWidget | None], QWidget]) -> dict[str, QWidget]
 
 
 @pytest.fixture(autouse=True)
-def qt_event_loop(qt_event_loop: QtEventLoop) -> QtEventLoop:
-    return qt_event_loop
+def vsview_event_loop(vsview_event_loop: QtEventLoop) -> QtEventLoop:
+    return vsview_event_loop
 
 
 WIDGET = Qt.ShortcutContext.WidgetShortcut
