@@ -64,7 +64,7 @@ from PySide6.QtWidgets import (
 )
 from shiboken6 import Shiboken
 
-from ...vsenv import run_in_background, run_in_loop
+from ...vsenv import run_in_background
 from ..settings import ActionID, SettingsManager, ShortcutManager
 from ..themes import AppearanceManager
 from ..whats_this import format_whats_this
@@ -87,7 +87,6 @@ class ViewState(NamedTuple):
     sar: float = 1.0
     sar_applied: bool = False
 
-    @run_in_loop(return_future=False)
     def apply_pixmap(self, view: GraphicsView, target_size: tuple[int, int] | None = None) -> None:
         pixmap = self.pixmap
 
@@ -100,7 +99,6 @@ class ViewState(NamedTuple):
 
         view.set_pixmap(pixmap)
 
-    @run_in_loop(return_future=False)
     def apply_frozen_state(self, view: GraphicsView) -> None:
         if self.autofit:
             view.set_autofit(True)
