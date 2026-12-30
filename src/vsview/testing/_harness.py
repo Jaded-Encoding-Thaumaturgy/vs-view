@@ -350,7 +350,7 @@ class PluginTestHarness(QObject):
         parent: QWidget | None = None,
     ) -> T:
         """
-        Instantiate a `WidgetPluginBase` subclass wired to this harness and managed by `qtbot`.
+        Instantiate a `WidgetPluginBase` subclass wired to and owned by this harness.
 
         Registers `plugin_cls.shortcuts` before instantiation and enters `vs_context` when an
         active VapourSynth environment is available. When `show=True`, displays the widget
@@ -364,7 +364,6 @@ class PluginTestHarness(QObject):
         if owns_container:
             container = _PluginHostContainer()
             self._plugin_containers.append(container)
-            self._qtbot.addWidget(container, before_close_func=lambda _: self._wait_for_background_tasks())
             host = container
         else:
             host = parent
@@ -998,7 +997,6 @@ class _PluginHostContainer(QWidget):
 
     def __init__(self) -> None:
         super().__init__()
-        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
 

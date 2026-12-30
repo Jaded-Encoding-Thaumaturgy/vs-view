@@ -188,6 +188,8 @@ def vsview_delete_harnesses() -> Generator[None]:
                         harness.destroy()
                     for container in harness._plugin_containers:
                         if Shiboken.isValid(container):
+                            container.close()
+                        if Shiboken.isValid(container):
                             Shiboken.delete(container)
                     harness._plugin_containers.clear()
                     unregister_controller(harness.api)
@@ -258,8 +260,8 @@ def vsview_harness(
     try:
         yield harness
     finally:
-        # Leave C++ deletion to `vsview_delete_harnesses` so `harness.api` remains valid until
-        # `vsview_event_loop` stops worker threads and `qtbot` closes managed plugin widgets.
+        # Leave container close/deletion and harness deletion to `vsview_delete_harnesses`
+        # so `harness.destroy()` and `vsview_event_loop` teardown run while plugin widgets are still alive.
         harness.destroy()
 
 
