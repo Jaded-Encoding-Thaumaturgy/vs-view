@@ -388,10 +388,39 @@ class _PluginBaseMeta(ObjectType):
         if namespace.get("__plugin_base__"):
             return cls
 
-        # WidgetPluginBase and NodeProcessor are now defined so it's safe to import them
+        from vsview.app.icon import IconName
+
+        # Deferred until WidgetPluginBase, PluginBaseWorkspace, and NodeProcessor are defined
         from .api import NodeProcessor, WidgetPluginBase
         from .api_wk import PluginBaseWorkspace
 
+        # Inspect `namespace` directly so only the class declaring/overriding an attribute is validated
+        if "identifier" in namespace:
+            identifier_val = namespace["identifier"]
+            if not isinstance(identifier_val, str) or not identifier_val.strip():
+                raise ValueError(f"Plugin {cls.__name__!r} must define a non-empty string 'identifier'.")
+            # Dots are reserved as the separator in `<identifier>.<action_name>` IDs
+            if "." in identifier_val:
+                raise ValueError(f"Plugin {cls.__name__!r} identifier {identifier_val!r} must not contain '.'.")
+
+        if "display_name" in namespace:
+            display_name_val = namespace["display_name"]
+            if not isinstance(display_name_val, str) or not display_name_val.strip():
+                raise ValueError(f"Plugin {cls.__name__!r} must define a non-empty string 'display_name'.")
+
+        if issubclass(cls, PluginBaseWorkspace):
+            if "title" in namespace:
+                title_val = namespace["title"]
+                if not isinstance(title_val, str) or not title_val.strip():
+                    raise ValueError(f"Workspace plugin {cls.__name__!r} must define a non-empty string 'title'.")
+            if "icon" in namespace:
+                icon_val = namespace["icon"]
+                if not isinstance(icon_val, IconName):
+                    raise TypeError(
+                        f"Workspace plugin {cls.__name__!r} must define an IconName 'icon', got {icon_val!r}."
+                    )
+
+        # Use `get_original_bases` because runtime `__bases__` drops generic type arguments
         for base in get_original_bases(cls):
             if not (origin := get_origin(base)):
                 continue
@@ -401,6 +430,7 @@ class _PluginBaseMeta(ObjectType):
             if issubclass(origin, (WidgetPluginBase, PluginBaseWorkspace)):
                 scope = ["global", "local"]
             elif issubclass(origin, NodeProcessor):
+                # Skip NodeProcessor's leading NodeT type parameter
                 scope = [None, "global", "local"]
             else:
                 continue
@@ -412,6 +442,7 @@ class _PluginBaseMeta(ObjectType):
                     setattr(cls, f"{n}_settings_model", None)
                     continue
 
+                # Also accept parameterized generic subclasses of BaseModel
                 origin = get_origin(arg)
                 is_basemodel = (origin is None and issubclass(arg, BaseModel)) or (
                     origin is not None and issubclass(origin, BaseModel)
@@ -419,12 +450,15 @@ class _PluginBaseMeta(ObjectType):
                 setattr(cls, f"{n}_settings_model", arg if is_basemodel else None)
             break
         else:
+            # No parameterized plugin base on this class; preserve inherited models (or default to None)
             cls.global_settings_model = getattr(cls, "global_settings_model", None)
             cls.local_settings_model = getattr(cls, "local_settings_model", None)
 
         if (action_specs := _collect_action_specs(cls)) and issubclass(cls, NodeProcessor):
             raise TypeError(f"NodeProcessor {cls.__name__!r} cannot use @action or @shortcut decorators.")
 
+        # Track manually declared shortcuts separately from the merged `cls.shortcuts`
+        # so subclasses don't treat inherited decorated definitions as manual ones
         manual_shortcuts: tuple[ShortcutEnum, ...]
         if "shortcuts" in namespace:
             manual_shortcuts = tuple(namespace["shortcuts"])
@@ -455,6 +489,7 @@ class _PluginBaseMeta(ObjectType):
             for spec in action_specs.values()
         )
 
+        # Merge manual and decorated definitions into `cls.shortcuts`, rejecting duplicates
         seen = set[str]()
         merged = list[ActionDefinition]()
         for definition in (*manual_shortcuts, *decorated_definitions):
