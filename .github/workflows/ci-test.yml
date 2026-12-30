@@ -176,9 +176,10 @@ jobs:
           present = [m for m in forbidden if importlib.util.find_spec(m) is not None]
           assert not present, f'Unexpected optional/dev packages in isolated vsview[testing] env: {present}'
           "
-          uv run pytest tests/testing/test_testing_plugin.py \
+          uv run python -m pytest tests/testing/test_testing_plugin.py \
             --noconftest \
             -c /dev/null \
+            --rootdir=. \
             -p vsview.testing \
             -o $'markers=unit\nintegration\nqt' \
             -v
