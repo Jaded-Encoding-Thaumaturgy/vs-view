@@ -9,7 +9,7 @@ from functools import partial
 from logging import getLogger
 from pathlib import Path
 from threading import Lock
-from typing import TYPE_CHECKING, Any, NamedTuple, final, override
+from typing import TYPE_CHECKING, Any, final, override
 from weakref import WeakKeyDictionary
 
 import vapoursynth as vs
@@ -28,13 +28,19 @@ from vsview.types import Frame, Time
 from vsview.vsenv.loop import TaskScope, assert_main_thread, run_in_loop
 
 from ._interface import (
+    _find_plugin_for_widget,
+    _playback_node_key,
+    _plugin_local_storage,
     _PluginKeyRegistry,
     _PluginLike,
     _PluginSettingsStore,
     _PluginSettingsTracker,
     _SettingsProxy,
+    _view_frame_key,
     _ViewportCursorReset,
 )
+from ._interface import _PluginFrameTarget as _PluginFrameTarget
+from ._interface import _ViewFrameTarget as _ViewFrameTarget
 from .contracts import AudioOutputProxy, VideoOutputProxy
 from .exceptions import BlockerRefusedError, NoCurrentVideoOutputError, NoCurrentViewError
 
@@ -44,6 +50,7 @@ if TYPE_CHECKING:
     from vsview.app.workspace import LoaderWorkspace
     from vsview.app.workspace.callbacks import CallbackHandle
 
+    from ._types import _PluginControllerProtocol
     from .api import (
         GraphicsViewProxy,
         PlaybackProxy,
@@ -57,18 +64,6 @@ if TYPE_CHECKING:
 
 
 logger = getLogger(__name__)
-
-
-class _ViewFrameTarget(NamedTuple):
-    view_key: str
-    view: PluginGraphicsView
-    node: vs.VideoNode
-
-
-class _PluginFrameTarget(NamedTuple):
-    plugin: WidgetPluginBase[Any, Any]
-    playback_key_map: dict[str, str] | None
-    views: tuple[_ViewFrameTarget, ...]
 
 
 @final
@@ -235,13 +230,7 @@ class PluginWorkspaceController(QObject):
         return WorkspaceBlocker(partial(lifecycle.try_hold, target), partial(lifecycle.release_hold, target))
 
     def get_local_storage(self, plugin: _PluginBase[Any, Any]) -> Path | None:
-        if not self.file_path:
-            return None
-
-        settings_path = SettingsManager.local_settings_path(self.file_path)
-        local_storage = settings_path.with_suffix("").with_stem(settings_path.stem.upper()) / plugin.identifier
-        local_storage.mkdir(parents=True, exist_ok=True)
-        return local_storage
+        return _plugin_local_storage(self.file_path, plugin)
 
     def register_on_destroy(self, cb: Callable[[], Future[Any] | Iterable[Future[Any]] | Any]) -> CallbackHandle:
         return self.__workspace.register_on_release(cb)
@@ -282,10 +271,10 @@ class PluginWorkspaceController(QObject):
 
             for view in self._visible_views(plugin):
                 if view.current_tab in view.outputs:
-                    buffer.register_plugin_node(f"{plugin.identifier}:{id(view)}", view.outputs[view.current_tab])
+                    buffer.register_plugin_node(_view_frame_key(plugin, view), view.outputs[view.current_tab])
 
             if nodes := self._collect_playback_nodes(plugin):
-                key_map = {key: f"{plugin.identifier}:{id(plugin)}:{key}" for key in nodes}
+                key_map = {key: _playback_node_key(plugin, key) for key in nodes}
                 self.__playback_node_keys[id(plugin)] = key_map
                 for key, node in nodes.items():
                     buffer.register_plugin_node(key_map[key], node, allow_shorter=True)
@@ -427,7 +416,7 @@ class PluginWorkspaceController(QObject):
             views = list[_ViewFrameTarget]()
             for view in self._visible_views(plugin):
                 if view.current_tab != -1 and (node := view.outputs.get(view.current_tab)) is not None:
-                    views.append(_ViewFrameTarget(f"{plugin.identifier}:{id(view)}", view, node))
+                    views.append(_ViewFrameTarget(_view_frame_key(plugin, view), view, node))
 
             key_map = self.__playback_node_keys.get(id(plugin))
             targets.append(
@@ -622,16 +611,9 @@ class PluginWorkspaceController(QObject):
 
     @run_in_loop(return_future=False)
     def _find_plugin_for_widget(self, widget: QWidget) -> WidgetPluginBase[Any, Any] | None:
-        from .api import WidgetPluginBase
-
-        current: QObject | None = widget.parent()
-
-        while current is not None:
-            if isinstance(current, WidgetPluginBase):
-                return current
-            current = current.parent()
-        logger.warning("Could not find plugin for widget %r", widget)
-        return None
+        if (plugin := _find_plugin_for_widget(widget)) is None:
+            logger.warning("Could not find plugin for widget %r", widget)
+        return plugin
 
     def _get_file_path(self) -> Path | None:
         from vsview.app.workspace import BaseGenericFileWorkspace
@@ -719,12 +701,12 @@ class WorkspaceBlocker:
 
 def _controller_factory() -> tuple[
     Callable[[PluginAPI], PluginWorkspaceController],
-    Callable[[PluginAPI, PluginWorkspaceController], None],
+    Callable[[PluginAPI, _PluginControllerProtocol], None],
     Callable[[PluginAPI], None],
 ]:
-    # In-process private mapping: PluginAPI -> PluginWorkspaceController
+    # In-process private mapping: PluginAPI -> controller
     lock = Lock()
-    controllers: WeakKeyDictionary[PluginAPI, weakref.ReferenceType[PluginWorkspaceController]] = WeakKeyDictionary()
+    controllers: WeakKeyDictionary[PluginAPI, weakref.ReferenceType[Any]] = WeakKeyDictionary()
 
     def get_controller(api: PluginAPI) -> PluginWorkspaceController:
         with lock:
@@ -733,7 +715,7 @@ def _controller_factory() -> tuple[
             return ctrl
         raise RuntimeError("Workspace controller is no longer alive or API is unassociated.")
 
-    def register_controller(api: PluginAPI, controller: PluginWorkspaceController) -> None:
+    def register_controller(api: PluginAPI, controller: _PluginControllerProtocol) -> None:
         with lock:
             controllers[api] = weakref.ref(controller)
 
@@ -744,4 +726,4 @@ def _controller_factory() -> tuple[
     return get_controller, register_controller, unregister_controller
 
 
-get_controller, register_controller, _ = _controller_factory()
+get_controller, register_controller, unregister_controller = _controller_factory()

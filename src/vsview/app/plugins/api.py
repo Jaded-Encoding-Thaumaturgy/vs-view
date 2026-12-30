@@ -199,12 +199,7 @@ class GraphicsViewProxy(_GraphicsViewProxy):
             group: Clear only this sub-group, or all of the plugin's sub-groups when None.
         """
         registry = _get_controller(plugin.api).plugin_keys
-        if group is not None:
-            self.__view.clear_rect_selections(registry.key(plugin, group))
-        else:
-            prefix = registry.prefix(plugin)
-            keys = [k for k in self.__view.rect_selections if k == prefix or k.startswith(f"{prefix}.")]
-            self.__view.clear_rect_selections(keys)
+        self.__view.clear_rect_selections(registry.matching_keys(plugin, self.__view.rect_selections, group))
 
     def set_overlay_layer(
         self,
@@ -264,12 +259,7 @@ class GraphicsViewProxy(_GraphicsViewProxy):
             group: Clear only this sub-group, or all of the plugin's sub-groups when None.
         """
         registry = _get_controller(plugin.api).plugin_keys
-        if group is not None:
-            self.__view.clear_overlay_layers(registry.key(plugin, group))
-        else:
-            prefix = registry.prefix(plugin)
-            keys = [k for k in self.__view.overlay_layers if k == prefix or k.startswith(f"{prefix}.")]
-            self.__view.clear_overlay_layers(keys)
+        self.__view.clear_overlay_layers(registry.matching_keys(plugin, self.__view.overlay_layers, group))
 
     class ViewportProxy(_ViewportProxy):
         """Proxy for a viewport."""
@@ -434,13 +424,7 @@ class TimelineProxy(_TimelineProxy):
             update: If True (default), triggers a visual update of the timeline.
         """
         registry = _get_controller(plugin.api).plugin_keys
-        if group is not None:
-            keys = [registry.key(plugin, group)]
-        else:
-            prefix = registry.prefix(plugin)
-            keys = [k for k in self.__timeline.custom_notches if k == prefix or k.startswith(f"{prefix}.")]
-
-        for k in keys:
+        for k in registry.matching_keys(plugin, self.__timeline.custom_notches, group):
             self.__timeline.custom_notches.pop(k, None)
 
         if update:

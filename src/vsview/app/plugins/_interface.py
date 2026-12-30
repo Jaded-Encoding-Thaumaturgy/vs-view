@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 import weakref
 from collections import Counter
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from copy import Error as CopyError
 from copy import deepcopy
 from itertools import zip_longest
@@ -12,6 +12,7 @@ from pathlib import Path
 from types import MappingProxyType, get_original_bases
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, NamedTuple, Protocol, get_args, get_origin, override
 
+import vapoursynth as vs
 from jetpytools import MISSING
 from pydantic import BaseModel
 from PySide6.QtCore import QObject, Qt
@@ -32,7 +33,7 @@ if TYPE_CHECKING:
     from vsview.app.views.video import GraphicsView
     from vsview.app.workspace.playback import PlaybackManager
 
-    from .api import PluginAPI, WidgetPluginBase
+    from .api import PluginAPI, PluginGraphicsView, WidgetPluginBase
     from .api_wk import PluginWorkspace
 
     type _SettingsSubscriber = WidgetPluginBase[Any, Any] | PluginWorkspace[Any, Any]
@@ -65,6 +66,13 @@ class _PluginKeyRegistry:
         """Return the storage key for the plugin instance's sub-group."""
         prefix = self.prefix(plugin)
         return f"{prefix}.{group}" if group else prefix
+
+    def matching_keys(self, plugin: _PluginLike, keys: Iterable[str], group: str | None = None) -> list[str]:
+        """Return keys belonging to `plugin` in `group`, or across all groups when `group` is `None`."""
+        if group is not None:
+            return [self.key(plugin, group)]
+        prefix = self.prefix(plugin)
+        return [k for k in keys if k == prefix or k.startswith(f"{prefix}.")]
 
     def resolve(self, key: str) -> tuple[_PluginLike | None, str]:
         """Map a storage key back to its owning plugin instance and the plugin-relative sub-group."""
@@ -551,6 +559,47 @@ class _ViewportCursorReset:
         for viewport in viewports:
             if Shiboken.isValid(viewport):
                 viewport.setCursor(Qt.CursorShape.OpenHandCursor)
+
+
+class _ViewFrameTarget(NamedTuple):
+    view_key: str
+    view: PluginGraphicsView
+    node: vs.VideoNode
+
+
+class _PluginFrameTarget(NamedTuple):
+    plugin: WidgetPluginBase[Any, Any]
+    playback_key_map: dict[str, str] | None
+    views: tuple[_ViewFrameTarget, ...]
+
+
+def _view_frame_key(plugin: _PluginLike, view: PluginGraphicsView) -> str:
+    return f"{plugin.identifier}:{id(view)}"
+
+
+def _playback_node_key(plugin: _PluginLike, key: str) -> str:
+    return f"{plugin.identifier}:{id(plugin)}:{key}"
+
+
+def _plugin_local_storage(file_path: Path | None, plugin: _PluginLike) -> Path | None:
+    if file_path is None:
+        return None
+
+    settings_path = SettingsManager.local_settings_path(file_path)
+    local_storage = settings_path.with_suffix("").with_stem(settings_path.stem.upper()) / plugin.identifier
+    local_storage.mkdir(parents=True, exist_ok=True)
+    return local_storage
+
+
+def _find_plugin_for_widget(widget: QWidget) -> WidgetPluginBase[Any, Any] | None:
+    from .api import WidgetPluginBase
+
+    current: QObject | None = widget.parent()
+    while current is not None:
+        if isinstance(current, WidgetPluginBase):
+            return current
+        current = current.parent()
+    return None
 
 
 class _PluginSecrets:
