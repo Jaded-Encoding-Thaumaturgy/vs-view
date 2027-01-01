@@ -485,12 +485,12 @@ class TMDBWorker(QObject):
         super().__init__(parent, objectName=self.__class__.__name__)
         self._movie_genres = dict[int, str]()
         self._tv_genres = dict[int, str]()
+        inspect.markcoroutinefunction(self)
 
     @cachedproperty
     def api_key(self) -> str:
         return self.API_KEY_PATH.read_text().strip()
 
-    @inspect.markcoroutinefunction
     async def __call__(self, query: str) -> list[TMDBTitle]:
         titles = list[TMDBTitle]()
 
