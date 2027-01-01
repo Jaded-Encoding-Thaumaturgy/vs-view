@@ -215,9 +215,7 @@ class LoaderWorkspace[T](BaseWorkspace):
 
         # Video Area (Tabs)
         self.tab_manager = TabManager(self.plugin_splitter, self.plugin_controller)
-        self.tab_manager.switch_allowed = lambda: (
-            self.lifecycle.phase is Phase.LOADED and not self.playback.is_rendering
-        )
+        self.tab_manager.switch_allowed = lambda: self.lifecycle.phase is Phase.LOADED
         self.tab_manager.tabChanged.connect(self._on_tab_changed)
         self.tab_manager.sarTransformed.connect(lambda _: self._emit_output_info())
         self.plugin_splitter.insert_main_widget(self.tab_manager)
