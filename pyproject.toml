@@ -134,7 +134,7 @@ plugins = [
 # Extra packages bundled in the offline PyApp distribution.
 pyapp = ["vsjetpack[full]"]
 # Specify thosee to they're properly resolved for vs-wheels.
-index-nonsense = ["vapoursynth-ffms2", "vapoursynth-fmtconv"]
+index-nonsense = ["vapoursynth-fmtconv"]
 
 [project.urls]
 Documentation = "https://jaded-encoding-thaumaturgy.github.io/vs-view/"
