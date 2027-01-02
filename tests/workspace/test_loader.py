@@ -1434,3 +1434,15 @@ def test_a_step_right_after_a_tab_switch_starts_at_the_frame_of_the_new_tab(qtbo
     wait_until_settled(qtbot, ws)
 
     assert ws.playback.state.current_frame == 1
+
+
+def test_a_tab_is_rendered_again_if_its_first_render_was_dropped(qtbot: QtBot, tmp_path: Path) -> None:
+    ws = load_dual_output(qtbot, tmp_path)
+
+    ws.tab_manager.switch_tab(1)
+    ws.tab_manager.switch_tab(0)
+    wait_until_settled(qtbot, ws)
+    ws.tab_manager.switch_tab(1)
+    wait_until_settled(qtbot, ws)
+
+    assert ws.tab_manager.current_view.pixmap_item.pixmap().toImage().pixelColor(5, 5).name() == "#00ff00"

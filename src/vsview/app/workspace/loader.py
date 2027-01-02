@@ -1252,7 +1252,6 @@ class LoaderWorkspace[T](BaseWorkspace):
             not (previous_voutput.last_frame == current_voutput.last_frame == target_frame)
             or not current_voutput.loaded_once
         ):
-            current_voutput.loaded_once = True
             if not seamless:
                 if (prev_pixmap := self.tab_manager.previous_view.pixmap_item.pixmap()).isNull():
                     self.set_loading_page()
@@ -1287,6 +1286,8 @@ class LoaderWorkspace[T](BaseWorkspace):
                     self.set_loaded_page()
 
                     if f.result() == 0:
+                        # Not before, because another switch can drop the render
+                        current_voutput.loaded_once = True
                         with self._env_lock:
                             has_env = self._env is not None and not self._env.disposed
                         if has_env:
