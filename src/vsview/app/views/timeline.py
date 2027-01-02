@@ -11,7 +11,7 @@ from functools import cache
 from itertools import chain
 from logging import getLogger
 from operator import itemgetter
-from typing import Any, Literal, NamedTuple, Self, override
+from typing import Any, Literal, NamedTuple, Self, overload, override
 
 from jetpytools import clamp, complex_hash
 from PySide6.QtCore import (
@@ -433,7 +433,7 @@ class TimelineHoverPopup(QWidget):
             timeline.mode,
             timeline.rect_f.width(),
             timeline.total_frames,
-            id(timeline.cum_durations),
+            timeline.cum_durations,
             self.zoom_factor,
             self.font().key(),
         )
@@ -2070,12 +2070,33 @@ class PlaybackContainer(QWidget, IconReloadMixin):
         self.audioDelayChanged.emit(global_delay)
 
 
+class CumulativeTimes(Sequence[Time]):
+    """Cumulative durations in seconds as `Time`, each converted only when it is read."""
+
+    def __init__(self, seconds: Sequence[float]) -> None:
+        self._seconds = seconds
+
+    @override
+    def __len__(self) -> int:
+        return len(self._seconds)
+
+    @overload
+    def __getitem__(self, index: int) -> Time: ...
+    @overload
+    def __getitem__(self, index: slice) -> CumulativeTimes: ...
+    @override
+    def __getitem__(self, index: int | slice) -> Time | CumulativeTimes:
+        if isinstance(index, slice):
+            return CumulativeTimes(self._seconds[index])
+        return Time(seconds=self._seconds[index])
+
+
 class TimelineControlBar(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
 
         self._total_frames: int = 0
-        self._cum_durations: list[Time] | None = None
+        self._cum_durations: Sequence[Time] | None = None
 
         # Prevent vertical expansion when window is maximized
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
@@ -2102,11 +2123,11 @@ class TimelineControlBar(QWidget):
         return self._cum_durations[-1] if self._cum_durations else Time()
 
     @property
-    def cum_durations(self) -> list[Time] | None:
+    def cum_durations(self) -> Sequence[Time] | None:
         return self._cum_durations
 
     def set_data(self, total_frames: int, cum_durations: Sequence[float] | None = None) -> None:
-        durations = [Time(seconds=cum) for cum in cum_durations] if cum_durations else None
+        durations = CumulativeTimes(cum_durations) if cum_durations else None
         self._total_frames = total_frames
         self._cum_durations = durations
 
