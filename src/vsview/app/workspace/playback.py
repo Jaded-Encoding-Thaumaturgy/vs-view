@@ -397,6 +397,8 @@ class PlaybackManager(QObject):
 
             if epoch == self._render_epoch and self._tab_manager.tabs.currentIndex() != -1:
                 voutput.last_frame = n
+                if outcome.code == 0:
+                    voutput.loaded_once = True
                 self.state.current_frame = n
                 self.state.current_time = voutput.frame_to_time(n)
 
@@ -898,6 +900,7 @@ class PlaybackManager(QObject):
             self.state.current_frame = res.frame_n
             self.state.current_time = voutput.frame_to_time(res.frame_n)
             voutput.last_frame = res.frame_n
+            voutput.loaded_once = True
 
             self.frameRendered.emit(res.image, res.sar)
             self.timelineCursorChanged.emit(res.frame_n)

@@ -1446,3 +1446,25 @@ def test_a_tab_is_rendered_again_if_its_first_render_was_dropped(qtbot: QtBot, t
     wait_until_settled(qtbot, ws)
 
     assert ws.tab_manager.current_view.pixmap_item.pixmap().toImage().pixelColor(5, 5).name() == "#00ff00"
+def test_a_refused_reload_during_a_seek_finishes_rendering_the_sought_frame(qtbot: QtBot, tmp_path: Path) -> None:
+    script_file = tmp_path / "refused_seek.vpy"
+    script_file.write_text(script_source(dual_output_script), encoding="utf-8")
+    ws = _ShortTaskTimeoutScriptWorkspace()
+    qtbot.addWidget(ws)
+    ws.load_content(script_file)
+    wait_until_settled(qtbot, ws)
+
+    gate = threading.Event()
+    task = ws.loop.to_thread_scoped(ws.env_scope, "SlowPluginTask", gate.wait, 10)
+    ws.playback.seek_to_frame_coalesced(Frame(15))
+    fut_refused = ws.reload_content()
+    qtbot.waitUntil(fut_refused.done, timeout=5000)
+    gate.set()
+    task.result(timeout=5)
+    wait_until_settled(qtbot, ws)
+
+    voutput = ws.outputs_manager.current_voutput
+    assert isinstance(voutput, VideoOutput)
+    assert fut_refused.result() == 2
+    assert ws.playback.state.current_frame == 15
+    assert voutput.loaded_once is True
