@@ -1238,6 +1238,8 @@ class LoaderWorkspace[T](BaseWorkspace):
         logger.debug("Switching to video output: clip=%r", current_voutput.vs_output.clip)
 
         target_frame = self.calculate_target_frame()
+        # A workspace can replace the output while it works out the frame
+        current_voutput = self.outputs_manager.current_voutput or current_voutput
         # Until the frame is rendered, these would still be those of the previous output
         self.playback.state.current_frame = target_frame
         self.playback.state.current_time = current_voutput.frame_to_time(target_frame)
