@@ -1130,7 +1130,8 @@ class LoaderWorkspace[T](BaseWorkspace):
 
         match s := fallback(state, self.tab_manager.sync_playhead_state):
             case PlayHeadToolButton.State.UNLINK:
-                target_frame = voutput.last_frame
+                # It can be past the end if a reload made the clip shorter
+                target_frame = clamp(voutput.last_frame, 0, voutput.vs_output.clip.num_frames - 1)
                 logger.debug("Sync playhead %r, using last frame %d", s, target_frame)
                 return target_frame
             case PlayHeadToolButton.State.LINK_TIME:
@@ -1226,7 +1227,7 @@ class LoaderWorkspace[T](BaseWorkspace):
         self.playback.commit_seek()
         self.outputs_manager.current_video_index = index
 
-        if not self.outputs_manager.current_voutput:
+        if not (current_voutput := self.outputs_manager.current_voutput):
             logger.debug("Invalid tab index %d, ignoring", index)
             if cb_render:
                 f = Future[int]()
@@ -1234,15 +1235,17 @@ class LoaderWorkspace[T](BaseWorkspace):
                 cb_render(f)
             return True
 
-        logger.debug("Switching to video output: clip=%r", self.outputs_manager.current_voutput.vs_output.clip)
+        logger.debug("Switching to video output: clip=%r", current_voutput.vs_output.clip)
 
         target_frame = self.calculate_target_frame()
+        # Until the frame is rendered, these would still be those of the previous output
+        self.playback.state.current_frame = target_frame
+        self.playback.state.current_time = current_voutput.frame_to_time(target_frame)
         self.init_timeline()
         self.update_timeline_cursor(target_frame)
         self._emit_output_info()
 
         previous_voutput = self.outputs_manager.voutputs[self.tab_manager.tabs.previous_tab_index]
-        current_voutput = self.outputs_manager.current_voutput
 
         timer_disable: QTimer | None = None
         if (

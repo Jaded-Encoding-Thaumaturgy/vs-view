@@ -1421,3 +1421,16 @@ def test_a_tab_switch_or_reload_during_a_seek_keeps_its_frame(qtbot: QtBot, tmp_
     wait_until_settled(qtbot, ws)
     assert ws.reload_count == 1
     assert ws.playback.state.current_frame == 30
+
+
+def test_a_step_right_after_a_tab_switch_starts_at_the_frame_of_the_new_tab(qtbot: QtBot, tmp_path: Path) -> None:
+    ws = load_dual_output(qtbot, tmp_path)
+    ws.tab_manager.sync_playhead_btn.set_state(state=PlayHeadToolButton.State.UNLINK)
+    ws.playback.seek_to_frame_coalesced(Frame(15))
+    wait_until_settled(qtbot, ws)
+
+    ws.tab_manager.switch_tab(1)
+    ws.playback.seek_frame(1)
+    wait_until_settled(qtbot, ws)
+
+    assert ws.playback.state.current_frame == 1
