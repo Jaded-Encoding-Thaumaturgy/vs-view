@@ -310,7 +310,7 @@ def test_hot_reload_state_synchronization(
     qtbot.waitUntil(
         lambda: (
             ws.outputs_manager.current_video_index == 1
-            and ws.outputs_manager.voutputs[1].loaded_once
+            and not ws.outputs_manager.voutputs[1].needs_render
             and ws.playback.is_idle
         ),
         timeout=3000,
@@ -1387,3 +1387,106 @@ def test_tab_switch_render_error_restores_loaded_page_enabled(
     qtbot.wait(50)
 
     assert ws.loaded_page.isEnabled() is True
+
+
+def load_dual_output(qtbot: QtBot, tmp_path: Path) -> ConcreteScriptWorkspace:
+    script_file = tmp_path / "dual_output.vpy"
+    script_file.write_text(script_source(dual_output_script), encoding="utf-8")
+    ws = ConcreteScriptWorkspace()
+    qtbot.addWidget(ws)
+    ws.load_content(script_file)
+    wait_until_settled(qtbot, ws)
+    return ws
+
+
+def wait_until_settled(qtbot: QtBot, ws: ConcreteScriptWorkspace) -> None:
+    qtbot.waitUntil(
+        lambda: ws.lifecycle.phase is Phase.LOADED and ws.playback.is_idle and not ws.playback.is_rendering,
+        timeout=3000,
+    )
+
+
+def test_a_tab_switch_or_reload_during_a_seek_keeps_its_frame(qtbot: QtBot, tmp_path: Path) -> None:
+    ws = load_dual_output(qtbot, tmp_path)
+
+    ws.playback.seek_to_frame_coalesced(Frame(15))
+    ws.tab_manager.switch_tab(1)
+    wait_until_settled(qtbot, ws)
+    assert ws.outputs_manager.current_video_index == 1
+    assert ws.playback.state.current_frame == 15
+
+    ws.playback.seek_to_frame_coalesced(Frame(30))
+    fut = ws.reload_content()
+    qtbot.waitUntil(fut.done, timeout=3000)
+    wait_until_settled(qtbot, ws)
+    assert ws.reload_count == 1
+    assert ws.playback.state.current_frame == 30
+
+
+def test_a_step_right_after_a_tab_switch_starts_at_the_frame_of_the_new_tab(qtbot: QtBot, tmp_path: Path) -> None:
+    ws = load_dual_output(qtbot, tmp_path)
+    ws.tab_manager.sync_playhead_btn.set_state(state=PlayHeadToolButton.State.UNLINK)
+    ws.playback.seek_to_frame_coalesced(Frame(15))
+    wait_until_settled(qtbot, ws)
+
+    ws.tab_manager.switch_tab(1)
+    ws.playback.seek_frame(1)
+    wait_until_settled(qtbot, ws)
+
+    assert ws.playback.state.current_frame == 1
+
+
+def test_a_tab_is_rendered_again_if_its_first_render_was_dropped(qtbot: QtBot, tmp_path: Path) -> None:
+    ws = load_dual_output(qtbot, tmp_path)
+
+    ws.tab_manager.switch_tab(1)
+    ws.tab_manager.switch_tab(0)
+    wait_until_settled(qtbot, ws)
+    ws.tab_manager.switch_tab(1)
+    wait_until_settled(qtbot, ws)
+
+    assert ws.tab_manager.current_view.pixmap_item.pixmap().toImage().pixelColor(5, 5).name() == "#00ff00"
+
+
+def test_a_tab_is_rendered_again_if_a_later_render_was_dropped(qtbot: QtBot, tmp_path: Path) -> None:
+    ws = load_dual_output(qtbot, tmp_path)
+    ws.tab_manager.switch_tab(1)
+    wait_until_settled(qtbot, ws)
+    ws.tab_manager.switch_tab(0)
+    wait_until_settled(qtbot, ws)
+    ws.playback.seek_to_frame_coalesced(Frame(15))
+    wait_until_settled(qtbot, ws)
+
+    ws.tab_manager.switch_tab(1)
+    ws.tab_manager.switch_tab(0)
+    wait_until_settled(qtbot, ws)
+    ws.playback.seek_to_frame_coalesced(Frame(0))
+    wait_until_settled(qtbot, ws)
+    ws.tab_manager.switch_tab(1)
+    wait_until_settled(qtbot, ws)
+
+    assert ws.tab_manager.current_view.pixmap_item.pixmap().toImage().pixelColor(5, 5).name() == "#00ff00"
+
+
+def test_a_refused_reload_during_a_seek_finishes_rendering_the_sought_frame(qtbot: QtBot, tmp_path: Path) -> None:
+    script_file = tmp_path / "refused_seek.vpy"
+    script_file.write_text(script_source(dual_output_script), encoding="utf-8")
+    ws = _ShortTaskTimeoutScriptWorkspace()
+    qtbot.addWidget(ws)
+    ws.load_content(script_file)
+    wait_until_settled(qtbot, ws)
+
+    gate = threading.Event()
+    task = ws.loop.to_thread_scoped(ws.env_scope, "SlowPluginTask", gate.wait, 10)
+    ws.playback.seek_to_frame_coalesced(Frame(15))
+    fut_refused = ws.reload_content()
+    qtbot.waitUntil(fut_refused.done, timeout=5000)
+    gate.set()
+    task.result(timeout=5)
+    wait_until_settled(qtbot, ws)
+
+    voutput = ws.outputs_manager.current_voutput
+    assert isinstance(voutput, VideoOutput)
+    assert fut_refused.result() == 2
+    assert ws.playback.state.current_frame == 15
+    assert voutput.needs_render is False

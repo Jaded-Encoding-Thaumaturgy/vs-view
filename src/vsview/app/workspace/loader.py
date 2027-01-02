@@ -215,9 +215,7 @@ class LoaderWorkspace[T](BaseWorkspace):
 
         # Video Area (Tabs)
         self.tab_manager = TabManager(self.plugin_splitter, self.plugin_controller)
-        self.tab_manager.switch_allowed = lambda: (
-            self.lifecycle.phase is Phase.LOADED and not self.playback.is_rendering
-        )
+        self.tab_manager.switch_allowed = lambda: self.lifecycle.phase is Phase.LOADED
         self.tab_manager.tabChanged.connect(self._on_tab_changed)
         self.tab_manager.sarTransformed.connect(lambda _: self._emit_output_info())
         self.plugin_splitter.insert_main_widget(self.tab_manager)
@@ -624,7 +622,7 @@ class LoaderWorkspace[T](BaseWorkspace):
             if run.replacing:
                 # Disable UI interaction so the user can't fuck this up
                 self.playback.stop()
-                self.playback.invalidate_renders(clear_pending=True)
+                self.playback.commit_seek()
                 if run.reload:
                     self.on_before_reload()
                     run.content = self.content
@@ -939,6 +937,10 @@ class LoaderWorkspace[T](BaseWorkspace):
 
         self.content_area.setEnabled(True)
         self.tbar.enable()
+
+        # Finish the seek that the (re)load interrupted
+        if (voutput := self.outputs_manager.current_voutput) and voutput.needs_render:
+            self.playback.seek_to_frame_coalesced(Frame(self.playback.state.current_frame))
         return True
 
     def _refuse_replacement(self, still_running: list[TaskInfo], *, reload: bool) -> None:
@@ -1128,7 +1130,8 @@ class LoaderWorkspace[T](BaseWorkspace):
 
         match s := fallback(state, self.tab_manager.sync_playhead_state):
             case PlayHeadToolButton.State.UNLINK:
-                target_frame = voutput.last_frame
+                # It can be past the end if a reload made the clip shorter
+                target_frame = clamp(voutput.last_frame, 0, voutput.vs_output.clip.num_frames - 1)
                 logger.debug("Sync playhead %r, using last frame %d", s, target_frame)
                 return target_frame
             case PlayHeadToolButton.State.LINK_TIME:
@@ -1221,10 +1224,10 @@ class LoaderWorkspace[T](BaseWorkspace):
         tab_token = self._tab_switch_token
         self.plugin_controller.reset_viewport_cursor()
         self.playback.stop()
-        self.playback.invalidate_renders(clear_pending=True)
+        self.playback.commit_seek()
         self.outputs_manager.current_video_index = index
 
-        if not self.outputs_manager.current_voutput:
+        if not (current_voutput := self.outputs_manager.current_voutput):
             logger.debug("Invalid tab index %d, ignoring", index)
             if cb_render:
                 f = Future[int]()
@@ -1232,22 +1235,23 @@ class LoaderWorkspace[T](BaseWorkspace):
                 cb_render(f)
             return True
 
-        logger.debug("Switching to video output: clip=%r", self.outputs_manager.current_voutput.vs_output.clip)
+        logger.debug("Switching to video output: clip=%r", current_voutput.vs_output.clip)
 
         target_frame = self.calculate_target_frame()
+        # Until the frame is rendered, these would still be those of the previous output
+        self.playback.state.current_frame = target_frame
+        self.playback.state.current_time = current_voutput.frame_to_time(target_frame)
         self.init_timeline()
         self.update_timeline_cursor(target_frame)
         self._emit_output_info()
 
         previous_voutput = self.outputs_manager.voutputs[self.tab_manager.tabs.previous_tab_index]
-        current_voutput = self.outputs_manager.current_voutput
 
         timer_disable: QTimer | None = None
         if (
             not (previous_voutput.last_frame == current_voutput.last_frame == target_frame)
-            or not current_voutput.loaded_once
+            or current_voutput.needs_render
         ):
-            current_voutput.loaded_once = True
             if not seamless:
                 if (prev_pixmap := self.tab_manager.previous_view.pixmap_item.pixmap()).isNull():
                     self.set_loading_page()
@@ -1262,6 +1266,8 @@ class LoaderWorkspace[T](BaseWorkspace):
                         )
                         timer_disable.start(duration)
                     self.tab_manager.update_current_view(prev_pixmap)
+                    # Its view now shows the previous output's pixmap until this render finishes
+                    current_voutput.needs_render = True
 
             def on_complete(f: Future[int]) -> None:
                 if not Shiboken.isValid(self):

@@ -397,6 +397,8 @@ class PlaybackManager(QObject):
 
             if epoch == self._render_epoch and self._tab_manager.tabs.currentIndex() != -1:
                 voutput.last_frame = n
+                if outcome.code == 0:
+                    voutput.needs_render = False
                 self.state.current_frame = n
                 self.state.current_time = voutput.frame_to_time(n)
 
@@ -606,6 +608,21 @@ class PlaybackManager(QObject):
         if clear_pending:
             self._pending_frame = None
             self._rendering_frame = None
+
+    def commit_seek(self) -> None:
+        """Make the frame that is being sought the current one, without waiting for its render, which is dropped."""
+        assert_main_thread("PlaybackManager.commit_seek")
+        target = self._rendering_frame if self._pending_frame is None else self._pending_frame
+        self.invalidate_renders(clear_pending=True)
+
+        if target is None or not (voutput := self._outputs_manager.current_voutput):
+            return
+
+        self.state.current_frame = target
+        self.state.current_time = voutput.frame_to_time(target)
+        voutput.last_frame = target
+        # Its view still shows the frame from before the seek
+        voutput.needs_render = True
 
     def _is_playback_current(self, epoch: int) -> bool:
         return epoch == self._playback_epoch and self.state.is_playing
@@ -883,6 +900,7 @@ class PlaybackManager(QObject):
             self.state.current_frame = res.frame_n
             self.state.current_time = voutput.frame_to_time(res.frame_n)
             voutput.last_frame = res.frame_n
+            voutput.needs_render = False
 
             self.frameRendered.emit(res.image, res.sar)
             self.timelineCursorChanged.emit(res.frame_n)
