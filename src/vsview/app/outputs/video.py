@@ -188,7 +188,9 @@ def compute_output_timing(
     if framedurs:
         cum_durations = tuple(accumulate(framedurs))
     elif clip.fps > 0:
-        cum_durations = tuple(float(1 / clip.fps) * i for i in range(1, clip.num_frames + 1))
+        # PERF: The division is a Fraction, far slower than the multiplication, so it must stay out of the loop
+        duration = float(1 / clip.fps)
+        cum_durations = tuple(duration * i for i in range(1, clip.num_frames + 1))
     else:
         cum_durations = None
 
