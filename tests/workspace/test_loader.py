@@ -1468,6 +1468,35 @@ def test_a_tab_is_rendered_again_if_a_later_render_was_dropped(qtbot: QtBot, tmp
     assert ws.tab_manager.current_view.pixmap_item.pixmap().toImage().pixelColor(5, 5).name() == "#00ff00"
 
 
+def test_an_output_replaced_while_switching_to_its_tab_is_rendered(
+    qtbot: QtBot,
+    tmp_path: Path,
+    mocker: MockerFixture,
+) -> None:
+    ws = load_dual_output(qtbot, tmp_path)
+    ws.tab_manager.switch_tab(1)
+    wait_until_settled(qtbot, ws)
+    ws.tab_manager.switch_tab(0)
+    wait_until_settled(qtbot, ws)
+
+    old = ws.outputs_manager.voutputs[1]
+    with ws.env.use():
+        inverted = old.vs_output._replace(clip=old.source_clip.std.Invert())
+        new = VideoOutput(inverted, old.vs_index, old.packer)
+        new.prepare_video(ws.plugin_controller.api)
+
+    def replace_output() -> int:
+        ws.outputs_manager.voutputs[1] = new
+        return 0
+
+    mocker.patch.object(ws, "calculate_target_frame", side_effect=replace_output)
+    ws.tab_manager.switch_tab(1)
+    wait_until_settled(qtbot, ws)
+    old.clear()
+
+    assert ws.tab_manager.current_view.pixmap_item.pixmap().toImage().pixelColor(5, 5).name() == "#ff00ff"
+
+
 def test_a_refused_reload_during_a_seek_finishes_rendering_the_sought_frame(qtbot: QtBot, tmp_path: Path) -> None:
     script_file = tmp_path / "refused_seek.vpy"
     script_file.write_text(script_source(dual_output_script), encoding="utf-8")
