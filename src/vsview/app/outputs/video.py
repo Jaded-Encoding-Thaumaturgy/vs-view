@@ -78,7 +78,7 @@ class VideoOutput:
         )
 
         self.last_frame = 0
-        self.loaded_once = False
+        self.needs_render = True
 
     @property
     def info(self) -> OutputInfo:

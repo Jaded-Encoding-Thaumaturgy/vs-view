@@ -310,7 +310,7 @@ def test_hot_reload_state_synchronization(
     qtbot.waitUntil(
         lambda: (
             ws.outputs_manager.current_video_index == 1
-            and ws.outputs_manager.voutputs[1].loaded_once
+            and not ws.outputs_manager.voutputs[1].needs_render
             and ws.playback.is_idle
         ),
         timeout=3000,
@@ -1489,4 +1489,4 @@ def test_a_refused_reload_during_a_seek_finishes_rendering_the_sought_frame(qtbo
     assert isinstance(voutput, VideoOutput)
     assert fut_refused.result() == 2
     assert ws.playback.state.current_frame == 15
-    assert voutput.loaded_once is True
+    assert voutput.needs_render is False

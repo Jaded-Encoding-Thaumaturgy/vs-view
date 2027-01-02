@@ -194,7 +194,7 @@ def test_e2e_multi_tab_lifecycle_and_disposal(
         lambda: (
             ws.outputs_manager.current_video_index == 1
             and ws.tab_manager.tabs.currentIndex() == 1
-            and ws.outputs_manager.voutputs[1].loaded_once
+            and not ws.outputs_manager.voutputs[1].needs_render
             and ws.tab_manager.current_view.pixmap_item.pixmap().width() == 128
         ),
         timeout=3000,

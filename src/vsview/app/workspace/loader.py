@@ -939,7 +939,7 @@ class LoaderWorkspace[T](BaseWorkspace):
         self.tbar.enable()
 
         # Finish the seek that the (re)load interrupted
-        if (voutput := self.outputs_manager.current_voutput) and not voutput.loaded_once:
+        if (voutput := self.outputs_manager.current_voutput) and voutput.needs_render:
             self.playback.seek_to_frame_coalesced(Frame(self.playback.state.current_frame))
         return True
 
@@ -1250,7 +1250,7 @@ class LoaderWorkspace[T](BaseWorkspace):
         timer_disable: QTimer | None = None
         if (
             not (previous_voutput.last_frame == current_voutput.last_frame == target_frame)
-            or not current_voutput.loaded_once
+            or current_voutput.needs_render
         ):
             if not seamless:
                 if (prev_pixmap := self.tab_manager.previous_view.pixmap_item.pixmap()).isNull():
@@ -1267,7 +1267,7 @@ class LoaderWorkspace[T](BaseWorkspace):
                         timer_disable.start(duration)
                     self.tab_manager.update_current_view(prev_pixmap)
                     # Its view now shows the previous output's pixmap until this render finishes
-                    current_voutput.loaded_once = False
+                    current_voutput.needs_render = True
 
             def on_complete(f: Future[int]) -> None:
                 if not Shiboken.isValid(self):
