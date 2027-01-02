@@ -1266,6 +1266,8 @@ class LoaderWorkspace[T](BaseWorkspace):
                         )
                         timer_disable.start(duration)
                     self.tab_manager.update_current_view(prev_pixmap)
+                    # Its view now shows the previous output's pixmap until this render finishes
+                    current_voutput.loaded_once = False
 
             def on_complete(f: Future[int]) -> None:
                 if not Shiboken.isValid(self):
@@ -1286,8 +1288,6 @@ class LoaderWorkspace[T](BaseWorkspace):
                     self.set_loaded_page()
 
                     if f.result() == 0:
-                        # Not before, because another switch can drop the render
-                        current_voutput.loaded_once = True
                         with self._env_lock:
                             has_env = self._env is not None and not self._env.disposed
                         if has_env:

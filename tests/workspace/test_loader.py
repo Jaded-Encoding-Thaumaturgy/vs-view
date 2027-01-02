@@ -1446,6 +1446,28 @@ def test_a_tab_is_rendered_again_if_its_first_render_was_dropped(qtbot: QtBot, t
     wait_until_settled(qtbot, ws)
 
     assert ws.tab_manager.current_view.pixmap_item.pixmap().toImage().pixelColor(5, 5).name() == "#00ff00"
+
+
+def test_a_tab_is_rendered_again_if_a_later_render_was_dropped(qtbot: QtBot, tmp_path: Path) -> None:
+    ws = load_dual_output(qtbot, tmp_path)
+    ws.tab_manager.switch_tab(1)
+    wait_until_settled(qtbot, ws)
+    ws.tab_manager.switch_tab(0)
+    wait_until_settled(qtbot, ws)
+    ws.playback.seek_to_frame_coalesced(Frame(15))
+    wait_until_settled(qtbot, ws)
+
+    ws.tab_manager.switch_tab(1)
+    ws.tab_manager.switch_tab(0)
+    wait_until_settled(qtbot, ws)
+    ws.playback.seek_to_frame_coalesced(Frame(0))
+    wait_until_settled(qtbot, ws)
+    ws.tab_manager.switch_tab(1)
+    wait_until_settled(qtbot, ws)
+
+    assert ws.tab_manager.current_view.pixmap_item.pixmap().toImage().pixelColor(5, 5).name() == "#00ff00"
+
+
 def test_a_refused_reload_during_a_seek_finishes_rendering_the_sought_frame(qtbot: QtBot, tmp_path: Path) -> None:
     script_file = tmp_path / "refused_seek.vpy"
     script_file.write_text(script_source(dual_output_script), encoding="utf-8")
