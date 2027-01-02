@@ -1387,3 +1387,37 @@ def test_tab_switch_render_error_restores_loaded_page_enabled(
     qtbot.wait(50)
 
     assert ws.loaded_page.isEnabled() is True
+
+
+def load_dual_output(qtbot: QtBot, tmp_path: Path) -> ConcreteScriptWorkspace:
+    script_file = tmp_path / "dual_output.vpy"
+    script_file.write_text(script_source(dual_output_script), encoding="utf-8")
+    ws = ConcreteScriptWorkspace()
+    qtbot.addWidget(ws)
+    ws.load_content(script_file)
+    wait_until_settled(qtbot, ws)
+    return ws
+
+
+def wait_until_settled(qtbot: QtBot, ws: ConcreteScriptWorkspace) -> None:
+    qtbot.waitUntil(
+        lambda: ws.lifecycle.phase is Phase.LOADED and ws.playback.is_idle and not ws.playback.is_rendering,
+        timeout=3000,
+    )
+
+
+def test_a_tab_switch_or_reload_during_a_seek_keeps_its_frame(qtbot: QtBot, tmp_path: Path) -> None:
+    ws = load_dual_output(qtbot, tmp_path)
+
+    ws.playback.seek_to_frame_coalesced(Frame(15))
+    ws.tab_manager.switch_tab(1)
+    wait_until_settled(qtbot, ws)
+    assert ws.outputs_manager.current_video_index == 1
+    assert ws.playback.state.current_frame == 15
+
+    ws.playback.seek_to_frame_coalesced(Frame(30))
+    fut = ws.reload_content()
+    qtbot.waitUntil(fut.done, timeout=3000)
+    wait_until_settled(qtbot, ws)
+    assert ws.reload_count == 1
+    assert ws.playback.state.current_frame == 30

@@ -622,7 +622,7 @@ class LoaderWorkspace[T](BaseWorkspace):
             if run.replacing:
                 # Disable UI interaction so the user can't fuck this up
                 self.playback.stop()
-                self.playback.invalidate_renders(clear_pending=True)
+                self.playback.commit_seek()
                 if run.reload:
                     self.on_before_reload()
                     run.content = self.content
@@ -937,6 +937,10 @@ class LoaderWorkspace[T](BaseWorkspace):
 
         self.content_area.setEnabled(True)
         self.tbar.enable()
+
+        # Finish the seek that the (re)load interrupted
+        if (voutput := self.outputs_manager.current_voutput) and not voutput.loaded_once:
+            self.playback.seek_to_frame_coalesced(Frame(self.playback.state.current_frame))
         return True
 
     def _refuse_replacement(self, still_running: list[TaskInfo], *, reload: bool) -> None:
@@ -1219,7 +1223,7 @@ class LoaderWorkspace[T](BaseWorkspace):
         tab_token = self._tab_switch_token
         self.plugin_controller.reset_viewport_cursor()
         self.playback.stop()
-        self.playback.invalidate_renders(clear_pending=True)
+        self.playback.commit_seek()
         self.outputs_manager.current_video_index = index
 
         if not self.outputs_manager.current_voutput:

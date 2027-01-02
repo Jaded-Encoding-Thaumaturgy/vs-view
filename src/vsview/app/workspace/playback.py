@@ -607,6 +607,21 @@ class PlaybackManager(QObject):
             self._pending_frame = None
             self._rendering_frame = None
 
+    def commit_seek(self) -> None:
+        """Make the frame that is being sought the current one, without waiting for its render, which is dropped."""
+        assert_main_thread("PlaybackManager.commit_seek")
+        target = self._rendering_frame if self._pending_frame is None else self._pending_frame
+        self.invalidate_renders(clear_pending=True)
+
+        if target is None or not (voutput := self._outputs_manager.current_voutput):
+            return
+
+        self.state.current_frame = target
+        self.state.current_time = voutput.frame_to_time(target)
+        voutput.last_frame = target
+        # Its view still shows the frame from before the seek
+        voutput.loaded_once = False
+
     def _is_playback_current(self, epoch: int) -> bool:
         return epoch == self._playback_epoch and self.state.is_playing
 
